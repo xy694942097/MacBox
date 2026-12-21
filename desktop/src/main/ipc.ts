@@ -598,7 +598,7 @@ export function registerIpcHandlers(
         qualityLabel: 'Spider 解析',
         officialPreviewNotice: ''
       }
-      return view
+      return { type: 'playback' as const, playback: view }
     }
     if (site.compatibility.kind === 'huyaLive') {
       const view: ResolvedPlaybackView = {
