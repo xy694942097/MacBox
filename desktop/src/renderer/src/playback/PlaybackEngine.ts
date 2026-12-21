@@ -8,6 +8,7 @@
  * available yet (see desktop/docs/playback-engine.md).
  */
 
+import type { BufferedRange } from '../../../core/bufferedRanges'
 import type { MediaFormat } from '../../../core/media'
 import type { PlayerChromePlaybackState } from '../../../core/playerChrome'
 
@@ -33,6 +34,8 @@ export interface PlaybackSnapshot {
   volume: number
   muted: boolean
   playbackRate: number
+  /** All currently buffered media intervals, including disjoint ranges. */
+  bufferedRanges: BufferedRange[]
   bufferedEnd: number
   error?: string
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { toBufferedPercentRanges } from '../../../core/bufferedRanges'
 import type { CMSVideoDetail } from '../../../core/cmsModels'
 import {
   clampForwardBufferSeconds,
@@ -555,6 +556,7 @@ export function PlayerView({
   const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
   const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0
   const seekPercent = duration > 0 ? Math.min(100, Math.max(0, (snapshot.currentTime / duration) * 100)) : 0
+  const bufferedRanges = toBufferedPercentRanges(snapshot.bufferedRanges, duration)
   const volumePercent = snapshot.muted ? 0 : Math.round(snapshot.volume * 100)
   const seekStyle = { '--value': `${seekPercent}%` } as CSSProperties
   const volumeStyle = { '--value': `${volumePercent}%` } as CSSProperties
@@ -638,18 +640,35 @@ export function PlayerView({
               <span className="time-label" data-testid="current-time">
                 {formatTime(snapshot.currentTime)}
               </span>
-              <input
-                className="seek-slider"
-                style={seekStyle}
-                type="range"
-                min={0}
-                max={duration}
-                step={0.1}
-                value={Math.min(snapshot.currentTime || 0, snapshot.duration || 0)}
-                onChange={(event) => engine.seek(Number(event.target.value))}
-                aria-label="播放进度"
-                data-testid="seek-slider"
-              />
+              <div className="seek-slider-wrap" style={seekStyle}>
+                <div className="seek-track" aria-hidden="true" data-testid="seek-track">
+                  {bufferedRanges.map((range) => (
+                    <span
+                      key={`${range.startPercent}-${range.endPercent}`}
+                      className="seek-buffered-range"
+                      style={{
+                        left: `${range.startPercent}%`,
+                        width: `${range.endPercent - range.startPercent}%`
+                      }}
+                      data-testid="seek-buffered-range"
+                      data-start-percent={range.startPercent}
+                      data-end-percent={range.endPercent}
+                    />
+                  ))}
+                  <span className="seek-played" data-testid="seek-played" />
+                </div>
+                <input
+                  className="seek-slider"
+                  type="range"
+                  min={0}
+                  max={duration}
+                  step={0.1}
+                  value={Math.min(snapshot.currentTime || 0, snapshot.duration || 0)}
+                  onChange={(event) => engine.seek(Number(event.target.value))}
+                  aria-label="播放进度"
+                  data-testid="seek-slider"
+                />
+              </div>
               <span className="time-label time-duration">{formatTime(snapshot.duration)}</span>
             </div>
             <div className="controls-row">

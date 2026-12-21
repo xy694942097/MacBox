@@ -12,6 +12,7 @@
  */
 
 import Hls, { ErrorData as HlsErrorData, Events as HlsEvents } from 'hls.js'
+import { readBufferedRanges } from '../../../core/bufferedRanges'
 import type { MediaFormat } from '../../../core/media'
 import { clampForwardBufferSeconds } from '../../../core/playbackHistory'
 import {
@@ -82,6 +83,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     volume: 1,
     muted: false,
     playbackRate: 1,
+    bufferedRanges: [],
     bufferedEnd: 0
   }
 
@@ -123,6 +125,8 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     video.addEventListener('durationchange', update)
     video.addEventListener('timeupdate', update)
     video.addEventListener('progress', update)
+    video.addEventListener('seeked', update)
+    video.addEventListener('emptied', update)
     video.addEventListener('canplay', update)
     video.addEventListener('playing', () => {
       this.state = 'playing'
@@ -292,6 +296,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
             }
             this.settleLoad(true)
           })
+          hls.on(HlsEvents.FRAG_BUFFERED, () => this.emit())
           hls.on(HlsEvents.ERROR, (_event, data) => {
             if (!data.fatal) return
             const message = describeHlsError(data)
@@ -433,14 +438,8 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   snapshot(): PlaybackSnapshot {
     const video = this.video
     if (video) {
-      let bufferedEnd = 0
-      try {
-        if (video.buffered.length > 0) {
-          bufferedEnd = video.buffered.end(video.buffered.length - 1)
-        }
-      } catch {
-        bufferedEnd = 0
-      }
+      const bufferedRanges = readBufferedRanges(video.buffered)
+      const bufferedEnd = bufferedRanges.reduce((latest, range) => Math.max(latest, range.end), 0)
       // Keep semantic state in sync with element events even if events were missed.
       let state = this.state
       if (state === 'ready' && !video.paused && video.readyState >= 2) state = 'playing'
@@ -455,6 +454,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
         volume: video.volume,
         muted: video.muted,
         playbackRate: video.playbackRate,
+        bufferedRanges,
         bufferedEnd
       }
       if (this.errorMessage) snapshot.error = this.errorMessage
