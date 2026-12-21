@@ -7,6 +7,7 @@ import { BrowseView } from './components/BrowseView'
 import { DetailView } from './components/DetailView'
 import { PlayerView } from './components/PlayerView'
 import { ConfigModal } from './components/ConfigModal'
+import { Icon } from './components/Icon'
 import { toErrorMessage } from './utils'
 
 type ViewName = 'browse' | 'detail' | 'player'
@@ -57,11 +58,32 @@ export default function App(): JSX.Element {
 
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
 
   const selectedSite: SiteView | undefined = useMemo(() => {
     if (!bootstrap) return undefined
     return bootstrap.sites.find((site) => site.id === bootstrap.selectedSiteId)
   }, [bootstrap])
+
+  // Expose platform for native window chrome spacing.
+  useEffect(() => {
+    document.documentElement.dataset.platform = api.platform
+  }, [])
+
+  // ⌘K / Ctrl+K focuses the library search field (IINA-style quick access).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        const input = searchInputRef.current
+        if (!input || input.disabled) return
+        event.preventDefault()
+        input.focus()
+        input.select()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Boot: load persisted state / preset real sources from main.
   useEffect(() => {
@@ -276,22 +298,30 @@ export default function App(): JSX.Element {
         }}
       />
 
-      <main className="main">
+      <main className={`main view-${view}`}>
         <header className="topbar">
-          <div className="topbar-title" title={selectedSite?.name}>
-            {selectedDisplayName}
+          <div className="topbar-heading">
+            <div className="topbar-title" title={selectedSite?.name}>
+              {selectedDisplayName}
+            </div>
+            <div className="topbar-sub">{selectedSite ? '媒体库' : 'MacBox'}</div>
           </div>
           <form className="search-form" onSubmit={handleSearchSubmit}>
-            <input
-              className="search-input"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder={searchPlaceholder}
-              disabled={!canSearch}
-              data-testid="search-input"
-              aria-label="搜索影片"
-            />
-            <button type="submit" className="btn primary" disabled={!canSearch} data-testid="search-button">
+            <div className="search-field">
+              <Icon name="search" size={15} />
+              <input
+                ref={searchInputRef}
+                className="search-input"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder={searchPlaceholder}
+                disabled={!canSearch}
+                data-testid="search-input"
+                aria-label="搜索影片"
+              />
+              {canSearch && <kbd className="search-kbd">⌘K</kbd>}
+            </div>
+            <button type="submit" className="btn primary search-submit" disabled={!canSearch} data-testid="search-button">
               搜索
             </button>
           </form>

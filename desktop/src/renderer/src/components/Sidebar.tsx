@@ -196,7 +196,9 @@ export function Sidebar({
           >
             <Icon name="expand" />
           </button>
-          <div className="brand-mark">M</div>
+          <div className="brand-mark" aria-hidden="true">
+            <Icon name="brand" size={18} />
+          </div>
           <button
             type="button"
             className="icon-button"
@@ -231,7 +233,9 @@ export function Sidebar({
     <aside className="sidebar" data-testid="sidebar">
       <div className="sidebar-header">
         <div className="brand">
-          <div className="brand-mark">M</div>
+          <div className="brand-mark" aria-hidden="true">
+            <Icon name="brand" size={18} />
+          </div>
           <div className="brand-text">
             <div className="brand-name">MacBox</div>
           </div>
@@ -302,13 +306,15 @@ export function Sidebar({
 
       <div className="sidebar-section-title">
         <span>站点</span>
-        <button type="button" onClick={onOpenConfig} data-testid="open-config">
-          配置管理
+        <button type="button" onClick={onOpenConfig} data-testid="open-config" title="配置管理">
+          <Icon name="settings" size={12} />
+          <span>配置管理</span>
         </button>
       </div>
 
       <div className="sidebar-controls">
         <div className="filter-field">
+          <Icon name="search" size={13} />
           <input
             value={queryInput}
             onChange={(event) => setQueryInput(event.target.value)}

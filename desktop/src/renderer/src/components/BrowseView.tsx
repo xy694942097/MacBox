@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import type { CMSCategory, CMSPage, CMSVideoSummary } from '../../../core/cmsModels'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
+import { Icon } from './Icon'
 
 interface BrowseViewProps {
   site: SiteView
@@ -141,7 +142,12 @@ export function BrowseView({
                 data-testid="video-card"
                 title={summary.name}
               >
-                <Poster siteId={site.id} summary={summary} />
+                <div className="poster-frame">
+                  <Poster siteId={site.id} summary={summary} />
+                  <span className="poster-play" aria-hidden="true">
+                    <Icon name="play" size={16} />
+                  </span>
+                </div>
                 <div className="video-card-body">
                   <div className="video-card-title">{summary.name}</div>
                   <div className="video-card-sub">

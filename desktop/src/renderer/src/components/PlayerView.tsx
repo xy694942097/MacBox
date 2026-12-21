@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
 import type { CMSVideoDetail } from '../../../core/cmsModels'
 import {
   classifyMediaURL,
@@ -19,6 +19,7 @@ import {
   shouldAutoHideControls
 } from '../../../core/playerChrome'
 import { formatTime, toErrorMessage } from '../utils'
+import { Icon } from './Icon'
 
 interface PlayerViewProps {
   site: SiteView
@@ -78,12 +79,15 @@ export function PlayerView({
   const [resolving, setResolving] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
+  const [hud, setHud] = useState<'play' | 'pause' | null>(null)
 
   // Refs mirror the latest render values for timers and window-level events.
   const isFullscreenRef = useRef(false)
   const snapshotStateRef = useRef<PlaybackSnapshot['state']>('idle')
   const controlsVisibleRef = useRef(true)
   const hideTimerRef = useRef<number | null>(null)
+  const hudTimerRef = useRef<number | null>(null)
+  const clickTimerRef = useRef<number | null>(null)
   const pointerHeldRef = useRef(false)
   const keyboardFocusRef = useRef(false)
   isFullscreenRef.current = isFullscreen
@@ -135,6 +139,23 @@ export function PlayerView({
     applyControlsVisible(true)
     scheduleHide()
   }, [applyControlsVisible, clearHideTimer, scheduleHide])
+
+  const showHud = useCallback((kind: 'play' | 'pause') => {
+    setHud(kind)
+    if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
+    hudTimerRef.current = window.setTimeout(() => {
+      hudTimerRef.current = null
+      setHud(null)
+    }, 520)
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
+      if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current)
+    },
+    []
+  )
 
   const source = detail.playSources[sourceIndex] ?? detail.playSources[0]
   const safeSourceIndex = source ? detail.playSources.indexOf(source) : 0
@@ -241,9 +262,15 @@ export function PlayerView({
   const togglePlay = () => {
     if (snapshot.state === 'playing') {
       engine.pause()
+      showHud('pause')
     } else {
+      showHud('play')
       void engine.play().catch((error) => setLocalError(toErrorMessage(error)))
     }
+  }
+
+  const toggleMute = () => {
+    engine.setMuted(!snapshot.muted)
   }
 
   const toggleFullscreen = () => {
@@ -274,6 +301,25 @@ export function PlayerView({
     pointerHeldRef.current = true
     keyboardFocusRef.current = false
     if (isFullscreenRef.current) revealControls()
+  }
+
+  // IINA-style surface: single click toggles playback, double click toggles
+  // fullscreen. Delay the single-click action briefly so a double click does
+  // not flash play/pause first.
+  const handleStageClick = () => {
+    if (clickTimerRef.current !== null) return
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null
+      togglePlay()
+    }, 190)
+  }
+
+  const handleStageDoubleClick = () => {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current)
+      clickTimerRef.current = null
+    }
+    toggleFullscreen()
   }
 
   const handleControlsFocus = () => {
@@ -348,6 +394,8 @@ export function PlayerView({
       }
       switch (event.key) {
         case ' ':
+        case 'k':
+        case 'K':
           event.preventDefault()
           togglePlay()
           break
@@ -366,6 +414,11 @@ export function PlayerView({
         case 'ArrowDown':
           event.preventDefault()
           changeVolumeBy(-0.1)
+          break
+        case 'm':
+        case 'M':
+          event.preventDefault()
+          toggleMute()
           break
         case 'f':
         case 'F':
@@ -391,10 +444,13 @@ export function PlayerView({
 
   if (!source || !episode) {
     return (
-      <div data-testid="player-view">
-        <button type="button" className="btn small ghost" onClick={onBack}>
-          ← 返回详情
-        </button>
+      <div className="player-view" data-testid="player-view">
+        <div className="view-back-row">
+          <button type="button" className="btn small ghost back-button" onClick={onBack}>
+            <Icon name="chevron-left" size={14} />
+            返回详情
+          </button>
+        </div>
         <div className="banner warn" style={{ marginTop: 14 }}>
           当前详情没有可播放的线路或选集。
         </div>
@@ -410,16 +466,26 @@ export function PlayerView({
     errorText ?? (resolving ? '正在解析云盘公开分享播放地址…' : STATE_LABELS[snapshot.state])
   const engineCaps = engine.capabilities()
   const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
+  const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0
+  const seekPercent = duration > 0 ? Math.min(100, Math.max(0, (snapshot.currentTime / duration) * 100)) : 0
+  const volumePercent = snapshot.muted ? 0 : Math.round(snapshot.volume * 100)
+  const seekStyle = { '--value': `${seekPercent}%` } as CSSProperties
+  const volumeStyle = { '--value': `${volumePercent}%` } as CSSProperties
+  const playing = snapshot.state === 'playing'
 
   return (
-    <div data-testid="player-view">
-      <div style={{ marginBottom: 14, display: 'flex', gap: 8, alignItems: 'center' }}>
-        <button type="button" className="btn small ghost" onClick={onBack} data-testid="player-back">
-          ← 返回详情
+    <div className="player-view" data-testid="player-view">
+      <div className="player-head">
+        <button type="button" className="btn small ghost back-button" onClick={onBack} data-testid="player-back">
+          <Icon name="chevron-left" size={14} />
+          返回详情
         </button>
-        <span className="section-meta">
-          {site.name} · {detail.summary.name} · {source.name} · {episode.title}
-        </span>
+        <div className="player-head-copy">
+          <div className="player-head-title">{detail.summary.name}</div>
+          <div className="player-head-meta">
+            {site.name} · {source.name} · {episode.title}
+          </div>
+        </div>
       </div>
 
       {resolvedInfo?.officialPreviewNotice && (
@@ -441,14 +507,27 @@ export function PlayerView({
           onPointerDown={handlePointerDown}
           onTouchStart={handleActivity}
         >
-          <div className="player-stage">
+          <div
+            className="player-stage"
+            onClick={handleStageClick}
+            onDoubleClick={handleStageDoubleClick}
+          >
             <div ref={hostRef} style={{ width: '100%', height: '100%' }} data-testid="engine-host" />
+            <div className="player-stage-top" aria-hidden="true">
+              <div className="player-stage-top-title">{detail.summary.name}</div>
+              <div className="player-stage-top-sub">
+                {source.name} · {episode.title}
+              </div>
+            </div>
             <div
-              className={`player-status-overlay${snapshot.state === 'error' ? ' error' : ''}`}
+              className={`player-status-overlay${errorText ? ' error' : ''}`}
               data-testid="player-status"
               data-state={snapshot.state}
             >
-              {snapshot.state !== 'playing' || errorText ? statusText : `播放中 · ${formatTime(snapshot.currentTime)}`}
+              {statusText}
+            </div>
+            <div className={`player-hud${hud ? ' show' : ''}`} aria-hidden="true">
+              <Icon name={hud === 'pause' ? 'pause' : 'play'} size={28} />
             </div>
           </div>
           <div
@@ -459,90 +538,102 @@ export function PlayerView({
             onBlur={handleControlsBlur}
           >
             <div className="seek-row">
-              <span data-testid="current-time">{formatTime(snapshot.currentTime)}</span>
+              <span className="time-label" data-testid="current-time">
+                {formatTime(snapshot.currentTime)}
+              </span>
               <input
+                className="seek-slider"
+                style={seekStyle}
                 type="range"
                 min={0}
-                max={Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0}
+                max={duration}
                 step={0.1}
                 value={Math.min(snapshot.currentTime || 0, snapshot.duration || 0)}
                 onChange={(event) => engine.seek(Number(event.target.value))}
                 aria-label="播放进度"
                 data-testid="seek-slider"
               />
-              <span>{formatTime(snapshot.duration)}</span>
+              <span className="time-label time-duration">{formatTime(snapshot.duration)}</span>
             </div>
             <div className="controls-row">
               <div className="transport-controls">
                 <button
                   type="button"
-                  className="btn small"
-                  onClick={() => engine.seekBy(-10)}
-                  title="快退 10 秒（←）"
-                  data-testid="seek-back"
-                >
-                  « 10s
-                </button>
-                <button
-                  type="button"
-                  className="btn small primary"
-                  onClick={togglePlay}
-                  title="播放 / 暂停（空格）"
-                  data-testid="play-pause"
-                >
-                  {snapshot.state === 'playing' ? '暂停' : '播放'}
-                </button>
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => engine.seekBy(10)}
-                  title="快进 10 秒（→）"
-                  data-testid="seek-forward"
-                >
-                  10s »
-                </button>
-                <button
-                  type="button"
-                  className="btn small"
+                  className="player-btn"
                   disabled={safeEpisodeIndex <= 0}
                   onClick={() => changeEpisode(-1)}
                   title="上一集（[）"
+                  aria-label="上一集"
                   data-testid="prev-episode"
                 >
-                  上一集
+                  <Icon name="chevron-left" size={17} />
                 </button>
                 <button
                   type="button"
-                  className="btn small"
+                  className="player-btn"
+                  onClick={() => engine.seekBy(-10)}
+                  title="快退 10 秒（←）"
+                  aria-label="快退 10 秒"
+                  data-testid="seek-back"
+                >
+                  <Icon name="skip-back" size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="player-btn primary-icon"
+                  onClick={togglePlay}
+                  title="播放 / 暂停（空格）"
+                  aria-label={playing ? '暂停' : '播放'}
+                  data-testid="play-pause"
+                >
+                  <Icon name={playing ? 'pause' : 'play'} size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="player-btn"
+                  onClick={() => engine.seekBy(10)}
+                  title="快进 10 秒（→）"
+                  aria-label="快进 10 秒"
+                  data-testid="seek-forward"
+                >
+                  <Icon name="skip-forward" size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="player-btn"
                   disabled={safeEpisodeIndex >= source.episodes.length - 1}
                   onClick={() => changeEpisode(1)}
                   title="下一集（]）"
+                  aria-label="下一集"
                   data-testid="next-episode"
                 >
-                  下一集
+                  <Icon name="chevron-right" size={17} />
                 </button>
                 <button
                   type="button"
-                  className="btn small"
+                  className="player-btn subtle"
                   onClick={() => setRetryToken((value) => value + 1)}
+                  title="重新加载"
+                  aria-label="重试"
                   data-testid="retry"
                 >
-                  重试
-                </button>
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={toggleFullscreen}
-                  title="全屏（F）"
-                  data-testid="fullscreen-button"
-                >
-                  {isFullscreen ? '退出全屏' : '全屏'}
+                  <Icon name="retry" size={15} />
                 </button>
               </div>
               <div className="volume-group">
                 <button
                   type="button"
-                  className="btn small"
+                  className="player-btn"
+                  onClick={toggleMute}
+                  aria-label={snapshot.muted ? '取消静音' : '静音'}
+                  title={snapshot.muted ? '取消静音（M）' : '静音（M）'}
+                  data-testid="mute-toggle"
+                >
+                  <Icon name={snapshot.muted || snapshot.volume === 0 ? 'volume-mute' : 'volume'} size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="player-btn volume-step"
                   onClick={() => changeVolumeBy(-0.1)}
                   aria-label="降低音量"
                   title="降低音量（↓）"
@@ -550,16 +641,9 @@ export function PlayerView({
                 >
                   −
                 </button>
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => engine.setMuted(!snapshot.muted)}
-                  aria-label={snapshot.muted ? '取消静音' : '静音'}
-                  data-testid="mute-toggle"
-                >
-                  {snapshot.muted || snapshot.volume === 0 ? '静音中' : '音量'}
-                </button>
                 <input
+                  className="volume-slider"
+                  style={volumeStyle}
                   type="range"
                   min={0}
                   max={1}
@@ -574,7 +658,7 @@ export function PlayerView({
                 />
                 <button
                   type="button"
-                  className="btn small"
+                  className="player-btn volume-step"
                   onClick={() => changeVolumeBy(0.1)}
                   aria-label="提高音量"
                   title="提高音量（↑）"
@@ -596,57 +680,49 @@ export function PlayerView({
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  className="player-btn fullscreen-btn"
+                  onClick={toggleFullscreen}
+                  title="全屏（F）"
+                  aria-label={isFullscreen ? '退出全屏' : '全屏'}
+                  data-testid="fullscreen-button"
+                >
+                  <Icon name={isFullscreen ? 'minimize' : 'maximize'} size={15} />
+                  <span>{isFullscreen ? '退出全屏' : '全屏'}</span>
+                </button>
               </div>
             </div>
             <div className="shortcut-hint" data-testid="player-shortcuts">
-              空格 播放/暂停 · ←/→ 快退/快进 10s · ↑/↓ 音量 · [ / ] 上一集/下一集 · F 全屏 · Esc 退出全屏/返回详情
+              <span>
+                <kbd>空格</kbd> 播放/暂停
+              </span>
+              <span>
+                <kbd>←</kbd>
+                <kbd>→</kbd> 快退/快进 10s
+              </span>
+              <span>
+                <kbd>↑</kbd>
+                <kbd>↓</kbd> 音量
+              </span>
+              <span>
+                <kbd>M</kbd> 静音
+              </span>
+              <span>
+                <kbd>[</kbd>
+                <kbd>]</kbd> 选集
+              </span>
+              <span>
+                <kbd>F</kbd> 全屏
+              </span>
+              <span>
+                <kbd>Esc</kbd> 返回
+              </span>
             </div>
           </div>
         </div>
 
-        <div className="player-info">
-          <h3>{detail.summary.name}</h3>
-          <div className="player-info-row">
-            <span className="player-info-label">当前线路 / 选集</span>
-            <span>
-              {source.name} · {episode.title}
-            </span>
-          </div>
-          <div className="player-info-row">
-            <span className="player-info-label">播放地址格式</span>
-            <span>
-              {isWogg && !resolvedInfo
-                ? resolving
-                  ? '云盘解析中'
-                  : '云盘'
-                : mediaFormatBadge(format)}
-              {format.kind === 'unsupported' && (resolvedInfo || !isWogg)
-                ? ` · ${format.reason}`
-                : ''}
-              {resolvedInfo
-                ? ` · ${resolvedInfo.qualityLabel} · ${
-                    PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider
-                  }`
-                : ''}
-            </span>
-          </div>
-          <div className="player-info-row">
-            <span className="player-info-label">播放地址</span>
-            {isWogg ? (
-              <div className="player-url">
-                {resolvedInfo
-                  ? `${
-                      PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider
-                    } · 临时地址已隐藏`
-                  : resolving
-                    ? '正在解析播放地址…'
-                    : '尚未解析'}
-              </div>
-            ) : (
-              <div className="player-url">{episode.rawURL || '（空）'}</div>
-            )}
-          </div>
-
+        <aside className="player-info">
           <div className="player-info-row">
             <span className="player-info-label">播放线路</span>
             <div className="source-tabs">
@@ -665,18 +741,21 @@ export function PlayerView({
           </div>
 
           <div className="player-info-row">
-            <span className="player-info-label">选集（{source.episodes.length}）</span>
-            <div className="episode-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(88px, 1fr))' }}>
+            <div className="player-info-label-row">
+              <span className="player-info-label">选集</span>
+              <span className="player-info-count">{source.episodes.length}</span>
+            </div>
+            <div className="episode-grid player-episode-grid">
               {source.episodes.map((item, index) => {
                 const itemWogg = isWoggEpisode(item.rawURL)
                 const itemFormat = classifyMediaURL(item.rawURL)
                 const playable = itemWogg || itemFormat.kind !== 'unsupported'
+                const active = index === safeEpisodeIndex
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className="episode-button"
-                    style={index === safeEpisodeIndex ? { borderColor: 'var(--accent)', background: 'var(--accent-dim)' } : undefined}
+                    className={`episode-button${active ? ' active' : ''}`}
                     disabled={!playable}
                     title={
                       itemWogg
@@ -698,22 +777,62 @@ export function PlayerView({
             </div>
           </div>
 
-          <div className="engine-note" data-testid="engine-note">
-            <details>
-              <summary>
+          <div className="player-format-row">
+            <span className="player-info-label">格式</span>
+            <span className={`format-badge${format.kind === 'unsupported' ? ' bad' : ''}`}>
+              {isWogg && !resolvedInfo
+                ? resolving
+                  ? '云盘解析中'
+                  : '云盘'
+                : mediaFormatBadge(format)}
+              {format.kind === 'unsupported' && (resolvedInfo || !isWogg)
+                ? ` · ${format.reason}`
+                : ''}
+            </span>
+            {resolvedInfo && (
+              <span className="format-provider">
+                {resolvedInfo.qualityLabel} · {PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider}
+              </span>
+            )}
+          </div>
+
+          <details className="player-tech">
+            <summary>播放信息与技术细节</summary>
+            <div className="player-tech-body">
+              <div className="player-info-row">
+                <span className="player-info-label">播放地址</span>
+                {isWogg ? (
+                  <div className="player-url">
+                    {resolvedInfo
+                      ? `${PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider} · 临时地址已隐藏`
+                      : resolving
+                        ? '正在解析播放地址…'
+                        : '尚未解析'}
+                  </div>
+                ) : (
+                  <div className="player-url">{episode.rawURL || '（空）'}</div>
+                )}
+              </div>
+              <div className="player-info-row">
+                <span className="player-info-label">当前线路 / 选集</span>
+                <span className="player-tech-value">
+                  {source.name} · {episode.title}
+                </span>
+              </div>
+              <div className="engine-note" data-testid="engine-note">
                 <strong>引擎：</strong>
                 {engineCaps.label}
-              </summary>
-              <div className="engine-note-body">
-                <div>{engineCaps.notes.join('；')}</div>
-                <div style={{ marginTop: 4 }}>
-                  <strong>{PLANNED_MPV_CAPABILITIES.label}：</strong>
-                  {PLANNED_MPV_CAPABILITIES.unavailableReason}
+                <div className="engine-note-body">
+                  <div>{engineCaps.notes.join('；')}</div>
+                  <div style={{ marginTop: 4 }}>
+                    <strong>{PLANNED_MPV_CAPABILITIES.label}：</strong>
+                    {PLANNED_MPV_CAPABILITIES.unavailableReason}
+                  </div>
                 </div>
               </div>
-            </details>
-          </div>
-        </div>
+            </div>
+          </details>
+        </aside>
       </div>
     </div>
   )

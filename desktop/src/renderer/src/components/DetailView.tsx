@@ -4,6 +4,7 @@ import { classifyMediaURL, mediaFormatBadge, resolveMediaURL } from '../../../co
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
+import { Icon } from './Icon'
 
 function isWoggEpisode(rawURL: string): boolean {
   return WoggEpisodeURL.parse(rawURL) !== undefined
@@ -72,10 +73,11 @@ export function DetailView({
     : []
 
   return (
-    <div data-testid="detail-view">
-      <div style={{ marginBottom: 14 }}>
-        <button type="button" className="btn small ghost" onClick={onBack} data-testid="detail-back">
-          ← 返回列表
+    <div className="detail-view" data-testid="detail-view">
+      <div className="view-back-row">
+        <button type="button" className="btn small ghost back-button" onClick={onBack} data-testid="detail-back">
+          <Icon name="chevron-left" size={14} />
+          返回列表
         </button>
       </div>
 
@@ -93,7 +95,7 @@ export function DetailView({
       )}
 
       <div className="detail-layout">
-        <div>
+        <div className="detail-poster-column">
           {info.posterURL ? (
             <CachedPoster
               siteId={site.id}

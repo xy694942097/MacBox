@@ -1,6 +1,19 @@
 import type { JSX } from 'react'
 
 export type IconName =
+  | 'brand'
+  | 'search'
+  | 'close'
+  | 'play'
+  | 'pause'
+  | 'skip-back'
+  | 'skip-forward'
+  | 'retry'
+  | 'volume'
+  | 'volume-mute'
+  | 'maximize'
+  | 'minimize'
+  | 'chevron-left'
   | 'appearance'
   | 'collapse'
   | 'expand'
@@ -14,6 +27,53 @@ export type IconName =
   | 'help'
 
 const ICONS: Record<IconName, JSX.Element> = {
+  brand: (
+    <>
+      <rect x="3" y="4.5" width="18" height="15" rx="4" />
+      <path d="M10 8.8v6.4l5.2-3.2z" fill="currentColor" stroke="none" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4.5 4.5" />
+    </>
+  ),
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  play: <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none" />,
+  pause: (
+    <>
+      <rect x="6.5" y="5" width="3.6" height="14" rx="1.1" fill="currentColor" stroke="none" />
+      <rect x="13.9" y="5" width="3.6" height="14" rx="1.1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  'skip-back': (
+    <path d="M11.5 18V6l-8 6zM20.5 18V6l-8 6z" fill="currentColor" stroke="none" />
+  ),
+  'skip-forward': (
+    <path d="M3.5 18V6l8 6zM12.5 18V6l8 6z" fill="currentColor" stroke="none" />
+  ),
+  retry: (
+    <>
+      <path d="M4 12a8 8 0 1 0 2.4-5.7" />
+      <path d="M4 4.5v4h4" />
+    </>
+  ),
+  volume: (
+    <>
+      <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
+      <path d="M15.2 9a4.2 4.2 0 0 1 0 6M17.8 6.4a7.8 7.8 0 0 1 0 11.2" />
+    </>
+  ),
+  'volume-mute': (
+    <>
+      <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
+      <path d="m16 9.5 4.5 5M20.5 9.5l-4.5 5" />
+    </>
+  ),
+  maximize: <path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15" />,
+  minimize: <path d="M9 4.5V9H4.5M19.5 9H15V4.5M15 19.5V15h4.5M4.5 15H9v4.5" />,
+  'chevron-left': <path d="M15 6l-6 6 6 6" />,
   appearance: (
     <>
       <circle cx="12" cy="12" r="8.5" />
@@ -74,7 +134,7 @@ export function Icon({ name, size = 14 }: { name: IconName; size?: number }): JS
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.7"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
