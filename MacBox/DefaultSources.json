@@ -1,0 +1,30 @@
+{
+  "name": "默认真实源（2026-12-21 实测）",
+  "author": "MacBox · 站点定义取自公开 TVBox 配置 https://www.tvbox.org/cfg/official.json 与 https://tv.203511.xyz/0821.json，并经 2026-12-21 联机实测可用",
+  "sites": [
+    {
+      "key": "taopian",
+      "name": "淘片采集",
+      "type": 1,
+      "api": "https://taopianapi.com/cjapi/mc/vod/json.html",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "huya",
+      "name": "虎牙采集",
+      "type": 1,
+      "api": "https://www.huyaapi.com/api.php/provide/vod/from/hym3u8",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "360zy",
+      "name": "360采集",
+      "type": 1,
+      "api": "https://360zy.com/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1
+    }
+  ]
+}
