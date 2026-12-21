@@ -1,6 +1,7 @@
 import {  useEffect, useState , type JSX } from 'react'
 import type { CMSVideoDetail, CMSVideoSummary } from '../../../core/cmsModels'
 import { classifyMediaURL, mediaFormatBadge, resolveMediaURL } from '../../../core/media'
+import { huyaEpisodeRoom } from '../../../core/huya'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
@@ -11,10 +12,13 @@ function isWoggEpisode(rawURL: string): boolean {
 }
 
 function episodeIsPlayable(rawURL: string): boolean {
-  return isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
+  return !!huyaEpisodeRoom(rawURL) || isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
 }
 
 function episodePresentation(rawURL: string): { playable: boolean; badge: string; tooltip: string } {
+  if (huyaEpisodeRoom(rawURL)) {
+    return { playable: true, badge: 'HLS', tooltip: '播放时获取虎牙公开直播地址' }
+  }
   if (isWoggEpisode(rawURL)) {
     return {
       playable: true,
@@ -98,6 +102,7 @@ export function DetailView({
         <div className="detail-poster-column">
           {info.posterURL ? (
             <CachedPoster
+              direct={site.compatibility.kind === 'huyaLive'}
               siteId={site.id}
               summary={info}
               className="detail-poster"
@@ -145,8 +150,20 @@ export function DetailView({
             </div>
           )}
 
+          {site.compatibility.kind === 'huyaLive' && (
+            <div className="detail-meta">
+              <a className="btn primary" href={`https://www.huya.com/${info.id}`} target="_blank" rel="noreferrer">
+                在虎牙官网观看
+              </a>
+              {detail && detail.playSources.length > 0 && <span>应用内 HLS 播放可能受虎牙线路限制。</span>}
+            </div>
+          )}
           {detail && detail.playSources.length === 0 && (
-            <div className="banner warn">接口没有返回可识别的播放线路。</div>
+            <div className="banner warn">
+              {site.compatibility.kind === 'huyaLive'
+                ? '该房间没有公开 HLS 线路，当前播放器不支持 FLV。'
+                : '接口没有返回可识别的播放线路。'}
+            </div>
           )}
 
           {detail && detail.playSources.length > 0 && (
@@ -169,7 +186,7 @@ export function DetailView({
               </div>
 
               <div className="detail-block">
-                <h3>选集</h3>
+                <h3>{site.compatibility.kind === 'huyaLive' ? '直播' : '选集'}</h3>
                 {source && (
                   <div className="episode-grid" data-testid="episode-grid">
                     {source.episodes.map((episode, episodeIndex) => {

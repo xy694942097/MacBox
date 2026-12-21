@@ -4,6 +4,14 @@ Electron + React + TypeScript 桌面版：在原有 SwiftUI 原型基础上迁�
 
 > 状态边界：这是 Item 76 的**阶段性实现**，不是整个 Item 76 完成。Wogg 当前网络遇到 Cloudflare 403 未绕过；libmpv 原生播放、Windows 真机验证与签名发布等仍留待后续。
 
+## 虎牙直播
+
+已有配置中 `type=3`、`api=./libs/js/drpy2.min.js`、`ext=./libs/js/虎牙直播.js` 的站点使用内置 TypeScript 适配器。启动时会重新识别旧条目。它与预置的「虎牙采集」点播站分开，不执行远程 JS 或 JAR。
+
+支持热门房间、六个分类、分页、详情与「在虎牙官网观看」。仅对免费开播房间提供可选的应用内 HLS 尝试。列表使用虎牙网页 LiveList，详情和点击播放时分别读取 profileRoom。只使用响应自带的虎牙 HLS 地址并升级为 HTTPS，原样保留查询串。临时地址不进入详情或应用缓存。无 HLS、访问受限或仅有 FLV 时请使用[官方观看方式](https://help.huya.com/153)。
+
+2026-12-21 的隔离 Electron 实测中，英雄联盟分类返回 120 个房间，房间 518518 的主清单返回 200，下游 CDN 返回 403，未成功起播。网页接口可能调整。参考了 [Simple Live 的虎牙适配器](https://github.com/xiaoyaocz/dart_simple_live/blob/master/simple_live_core/lib/src/huya_site.dart)（[GPL-3.0](https://github.com/xiaoyaocz/dart_simple_live/blob/master/LICENSE)）的分类和房间模型，独立实现，未移植其播放授权逻辑或引入依赖。
+
 ## 技术选型
 
 - Electron `45.8.2`（`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`）

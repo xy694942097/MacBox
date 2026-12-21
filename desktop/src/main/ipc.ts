@@ -24,6 +24,7 @@ import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
 import { CMSCache, normalizePosterURL } from './cmsCache'
 import { CloudAuthManager } from './cloudAuth'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
+import { HuyaClient, huyaCategories } from '../core/huya'
 import { StateStore } from './store'
 
 function ok<T>(value: T): IpcResult<T> {
@@ -68,6 +69,9 @@ export function registerIpcHandlers(
 ): void {
   const httpClient = createFetchHttpClient()
   const posterHttpClient = createFetchHttpClient({ maxBytes: DEFAULT_POSTER_MAX_BYTES })
+  const huya = new HuyaClient(createFetchHttpClient({
+    fetchImpl: (url, init) => fetch(url, { ...init, redirect: 'error', credentials: 'omit' })
+  }))
   const cms = new CMSClient(httpClient)
   const wogg = new WoggClient(httpClient)
   const credentialStore = new EncryptedFileCredentialStore(
@@ -113,6 +117,7 @@ export function registerIpcHandlers(
     if (site.compatibility.kind === 'woggCloud') {
       throw new Error('该站点是玩偶哥哥云盘聚合站点，请使用搜索/详情接口')
     }
+    if (site.compatibility.kind === 'huyaLive') throw new Error('虎牙直播仅支持分类浏览和房间播放')
     throw new Error(site.compatibility.reason.message)
   }
 
@@ -273,6 +278,7 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsCategories, async (_event, siteId) => {
     const id = requireString(siteId, '站点 ID', 1024)
     const site = resolveSite(id)
+    if (site.compatibility.kind === 'huyaLive') return huyaCategories
     if (site.compatibility.kind === 'woggCloud') return []
     const baseURL = resolveAppleCMSBaseURL(id)
     return cacheThenLoad(
@@ -289,9 +295,10 @@ export function registerIpcHandlers(
     if (site.compatibility.kind === 'woggCloud') {
       throw new Error('玩偶哥哥站点仅支持搜索，不支持分类列表浏览')
     }
-    const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '站点 ID', 1024))
     const categoryId = optionalString(record.categoryId, 200)
     const page = requirePage(record.page)
+    if (site.compatibility.kind === 'huyaLive') return huya.fetchVideos(categoryId, page)
+    const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '站点 ID', 1024))
     return cacheThenLoad(
       () => cache.getVideos(baseURL, categoryId, page),
       (value) => cache.setVideos(baseURL, categoryId, page, value),
@@ -323,6 +330,7 @@ export function registerIpcHandlers(
     const siteId = requireString(record.siteId, '站点 ID', 1024)
     const site = resolveSite(siteId)
     const videoId = requireString(record.videoId, '影片 ID', 200)
+    if (site.compatibility.kind === 'huyaLive') return huya.fetchDetail(videoId)
     if (site.compatibility.kind === 'woggCloud') {
       return wogg.fetchDetail(videoId)
     }
@@ -337,8 +345,16 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsResolvePlayback, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    resolveWoggSiteId(requireString(record.siteId, '站点 ID', 1024))
+    const siteId = requireString(record.siteId, '站点 ID', 1024)
     const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
+    if (resolveSite(siteId).compatibility.kind === 'huyaLive') {
+      const view: ResolvedPlaybackView = {
+        provider: 'huya', url: await huya.resolvePlayback(rawUrl), format: { kind: 'm3u8' },
+        qualityLabel: '直播', officialPreviewNotice: ''
+      }
+      return view
+    }
+    resolveWoggSiteId(siteId)
     if (!rawUrl.toLowerCase().startsWith('wogg://')) {
       throw new Error('仅支持解析玩偶哥哥云盘选集地址')
     }

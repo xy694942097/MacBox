@@ -38,6 +38,7 @@ export interface SiteUnsupportedReason {
 
 export type SiteCompatibility =
   | { kind: 'appleCMSJSON'; baseURL: string }
+  | { kind: 'huyaLive'; baseURL: string }
   | { kind: 'woggCloud'; baseURL: string }
   | { kind: 'unsupported'; reason: SiteUnsupportedReason }
 
@@ -117,6 +118,8 @@ export function compatibilityBadgeText(compatibility: SiteCompatibility): string
   switch (compatibility.kind) {
     case 'appleCMSJSON':
       return 'CMS JSON'
+    case 'huyaLive':
+      return '直播'
     case 'woggCloud':
       return '云盘聚合'
     case 'unsupported':
@@ -136,6 +139,8 @@ export function compatibilitySummaryText(compatibility: SiteCompatibility): stri
   switch (compatibility.kind) {
     case 'appleCMSJSON':
       return `苹果 CMS JSON · ${urlHost(compatibility.baseURL)}`
+    case 'huyaLive':
+      return '虎牙公开直播 · HLS'
     case 'woggCloud':
       return `玩偶哥哥网页 + 云盘 · ${urlHost(compatibility.baseURL)}`
     case 'unsupported':
@@ -315,7 +320,8 @@ export function classifySite(
   key: string,
   type: string | undefined,
   api: string,
-  jar: string | undefined
+  jar: string | undefined,
+  ext?: string
 ): SiteCompatibility {
   const lowerKey = key.toLowerCase()
   const lowerAPI = api.toLowerCase()
@@ -377,6 +383,10 @@ export function classifySite(
   }
 
   if (lowerType === '3') {
+    // Recognize one rule as a descriptor only. Never fetch or evaluate its JS.
+    if (!jar && api === './libs/js/drpy2.min.js' && ext === './libs/js/虎牙直播.js') {
+      return { kind: 'huyaLive', baseURL: 'https://www.huya.com/' }
+    }
     return {
       kind: 'unsupported',
       reason: {
@@ -455,7 +465,7 @@ function parseSite(object: JsonObject, _index: number): TVBoxSite {
   const name = rawName ?? (key === '' ? '未命名站点' : key)
   const jar = getNonEmptyString(object, 'jar')
   const ext = getNonEmptyString(object, 'ext')
-  const compatibility = classifySite(key, rawType, api, jar)
+  const compatibility = classifySite(key, rawType, api, jar, ext)
   const site: TVBoxSite = {
     key,
     name,

@@ -148,7 +148,7 @@ export interface CacheStatsView {
 }
 
 export interface ResolvedPlaybackView {
-  provider: CloudDriveProviderKind
+  provider: CloudDriveProviderKind | 'huya'
   /** Temporary official playback URL. Kept in renderer memory, never logged. */
   url: string
   format: MediaFormat

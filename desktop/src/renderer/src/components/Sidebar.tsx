@@ -52,7 +52,7 @@ const ACCENT_THEMES: Array<{ accent: AppBootstrap['preferences']['accentTheme'];
 ]
 
 function siteBadgeClass(site: SiteView): string {
-  if (site.compatibility.kind === 'appleCMSJSON') return 'badge ok'
+  if (site.compatibility.kind === 'appleCMSJSON' || site.compatibility.kind === 'huyaLive') return 'badge ok'
   if (site.compatibility.kind === 'woggCloud') return 'badge warn'
   return 'badge bad'
 }

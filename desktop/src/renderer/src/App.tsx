@@ -158,9 +158,9 @@ export default function App(): JSX.Element {
   const siteBaseURL =
     selectedSite?.compatibility.kind === 'appleCMSJSON' ? selectedSite.compatibility.baseURL : ''
 
-  // Load categories for the current Apple CMS site.
+  const canBrowse = siteKind === 'appleCMSJSON' || siteKind === 'huyaLive'
   useEffect(() => {
-    if (!siteId || siteKind !== 'appleCMSJSON') {
+    if (!siteId || !canBrowse) {
       setCategories([])
       return
     }
@@ -176,13 +176,12 @@ export default function App(): JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [siteId, siteKind, siteBaseURL, reloadKey])
+  }, [siteId, canBrowse, siteBaseURL, reloadKey])
 
   // Load browse list or search results. Wogg only supports search, not category browsing.
   useEffect(() => {
-    const isAppleCMS = siteKind === 'appleCMSJSON'
     const isWoggSearch = siteKind === 'woggCloud' && searchKeyword !== ''
-    if (!siteId || (!isAppleCMS && !isWoggSearch)) {
+    if (!siteId || (!canBrowse && !isWoggSearch)) {
       setListPage(null)
       setListLoading(false)
       setListError(undefined)
@@ -213,7 +212,7 @@ export default function App(): JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [siteId, siteKind, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey])
+  }, [siteId, siteKind, canBrowse, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey])
 
   useEffect(() => {
     setSelectedCategoryId('')

@@ -22,6 +22,7 @@ import {
   TVBoxConfig,
   TVBoxSite,
   applySourceLibraryPreferencesPatch,
+  classifySite,
   configParentMap,
   createFetchHttpClient,
   isSupportedSite,
@@ -139,6 +140,12 @@ function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string }): Sto
     raw.kind === 'preset' || raw.kind === 'local' || raw.kind === 'remote' ? raw.kind : 'remote'
   const role: StoredConfig['role'] = raw.role === 'repository' ? 'repository' : 'config'
   const sites = Array.isArray(raw.sites) ? cloneSiteArray(raw.sites as TVBoxSite[]) : []
+  // Older installs persisted this JS rule as unsupported. Keep its identity and selection.
+  for (const site of sites) {
+    if (site.type === '3' && (site.compatibility.kind === 'unsupported' || site.compatibility.kind === 'huyaLive')) {
+      site.compatibility = classifySite(site.key, site.type, site.api, site.jar, site.ext)
+    }
+  }
   const stored: StoredConfig = {
     id: raw.id,
     name: typeof raw.name === 'string' && raw.name.trim() !== '' ? raw.name : '未命名配置',
