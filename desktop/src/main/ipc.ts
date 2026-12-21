@@ -4,7 +4,8 @@
  * arbitrary URLs, files or shell commands.
  */
 
-import { BrowserWindow, IpcMainInvokeEvent, dialog, ipcMain, nativeTheme } from 'electron'
+import { BrowserWindow, IpcMainInvokeEvent, dialog, ipcMain, nativeTheme, safeStorage } from 'electron'
+import * as path from 'node:path'
 import { IPC_CHANNELS, IpcResult, ResolvedPlaybackView } from '../shared/ipc'
 import {
   CMSClient,
@@ -21,6 +22,8 @@ import {
 } from '../core'
 import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
 import { CMSCache, normalizePosterURL } from './cmsCache'
+import { CloudAuthManager } from './cloudAuth'
+import { EncryptedFileCredentialStore } from './secureCredentialStore'
 import { StateStore } from './store'
 
 function ok<T>(value: T): IpcResult<T> {
@@ -67,6 +70,18 @@ export function registerIpcHandlers(
   const posterHttpClient = createFetchHttpClient({ maxBytes: DEFAULT_POSTER_MAX_BYTES })
   const cms = new CMSClient(httpClient)
   const wogg = new WoggClient(httpClient)
+  const credentialStore = new EncryptedFileCredentialStore(
+    path.join(path.dirname(store.getStatePath()), 'credentials'),
+    {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (plainText) => safeStorage.encryptString(plainText),
+      decrypt: (encrypted) => safeStorage.decryptString(Buffer.from(encrypted))
+    }
+  )
+  const cloudAuth = new CloudAuthManager({
+    httpClient,
+    credentialStore
+  })
 
   const handle = <T>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) => {
     ipcMain.handle(channel, async (event, ...args): Promise<IpcResult<T>> => {
@@ -389,4 +404,11 @@ export function registerIpcHandlers(
     await cache.clear()
     return cache.getStats()
   })
+
+  handle(IPC_CHANNELS.cloudAuthStatus, async () => cloudAuth.getStatus())
+
+  handle(IPC_CHANNELS.cloudQuarkQrStart, async () => cloudAuth.startQuarkQrLogin())
+  handle(IPC_CHANNELS.cloudQuarkQrPoll, async () => cloudAuth.pollQuarkQrLogin())
+  handle(IPC_CHANNELS.cloudQuarkQrCancel, async () => cloudAuth.cancelQuarkQrLogin())
+  handle(IPC_CHANNELS.cloudQuarkLogout, async () => cloudAuth.logoutQuark())
 }

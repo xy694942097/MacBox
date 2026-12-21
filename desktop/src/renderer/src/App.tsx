@@ -1,5 +1,5 @@
 import {  useEffect, useMemo, useRef, useState , type JSX } from 'react'
-import type { AppBootstrap, SiteView } from '../../shared/ipc'
+import type { AppBootstrap, CloudAuthStatusView, SiteView } from '../../shared/ipc'
 import type { SourceLibraryPreferencesPatch } from '../../core/sourceLibrary'
 import type { CMSCategory, CMSVideoDetail, CMSPage, CMSVideoSummary } from '../../core/cmsModels'
 import { Sidebar } from './components/Sidebar'
@@ -8,6 +8,7 @@ import { DetailView } from './components/DetailView'
 import { PlayerView } from './components/PlayerView'
 import { ConfigModal } from './components/ConfigModal'
 import { Icon } from './components/Icon'
+import { CloudLoginModal } from './components/CloudLoginModal'
 import { toErrorMessage } from './utils'
 
 type ViewName = 'browse' | 'detail' | 'player'
@@ -54,6 +55,8 @@ export default function App(): JSX.Element {
   const [listLoading, setListLoading] = useState(false)
   const [listError, setListError] = useState<string | undefined>()
   const [configOpen, setConfigOpen] = useState(false)
+  const [cloudLoginOpen, setCloudLoginOpen] = useState(false)
+  const [cloudAuthStatus, setCloudAuthStatus] = useState<CloudAuthStatusView | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   const listSeqRef = useRef(0)
@@ -96,6 +99,20 @@ export default function App(): JSX.Element {
       .catch((error) => {
         if (!cancelled) setBootError(toErrorMessage(error))
       })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Load redacted cloud login status for the topbar entry (never any credential material).
+  useEffect(() => {
+    let cancelled = false
+    api
+      .cloudAuthStatus()
+      .then((next) => {
+        if (!cancelled) setCloudAuthStatus(next)
+      })
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
@@ -323,6 +340,20 @@ export default function App(): JSX.Element {
               搜索
             </button>
           </form>
+          <button
+            type="button"
+            className="btn small cloud-login-trigger"
+            onClick={() => setCloudLoginOpen(true)}
+            title="云盘官方扫码登录（凭证仅保存在系统安全存储）"
+            aria-label="打开云盘官方扫码登录"
+            data-testid="open-cloud-login"
+          >
+            <span
+              className={`cloud-login-dot${cloudAuthStatus?.quark.loggedIn ? ' on' : ''}`}
+              aria-hidden="true"
+            />
+            {cloudAuthStatus?.quark.loggedIn ? '夸克已登录' : '云盘登录'}
+          </button>
         </header>
 
         <div className="content">
@@ -404,6 +435,13 @@ export default function App(): JSX.Element {
           )}
         </div>
       </main>
+
+      {cloudLoginOpen && (
+        <CloudLoginModal
+          onClose={() => setCloudLoginOpen(false)}
+          onStatusChange={setCloudAuthStatus}
+        />
+      )}
 
       {configOpen && (
         <ConfigModal

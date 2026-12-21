@@ -14,6 +14,8 @@ export interface HttpRequestInit {
   timeoutMs?: number
   accept?: string
   userAgent?: string
+  /** Defaults to `follow`; login flows pass `manual` so 3xx Set-Cookie headers can be captured. */
+  redirect?: 'follow' | 'manual'
 }
 
 export interface HttpResponse {
@@ -111,7 +113,7 @@ export function createFetchHttpClient(options: FetchHttpClientOptions = {}): Htt
         const method = request.method ?? 'GET'
         const init: RequestInit = {
           method,
-          redirect: 'follow',
+          redirect: request.redirect ?? 'follow',
           signal: controller.signal,
           headers: requestHeaders
         }
@@ -129,8 +131,25 @@ export function createFetchHttpClient(options: FetchHttpClientOptions = {}): Htt
         }
         const responseHeaders: Record<string, string> = {}
         response.headers.forEach((value, key) => {
+          if (key.toLowerCase() === 'set-cookie') return
           responseHeaders[key.toLowerCase()] = value
         })
+        // Preserve every Set-Cookie line (the login flow's manual redirect
+        // handling needs intermediate cookies; a plain forEach joins them
+        // ambiguously because cookie Expires attributes contain commas).
+        const setCookieCapable = response.headers as unknown as {
+          getSetCookie?: () => string[]
+        }
+        const setCookies =
+          typeof setCookieCapable.getSetCookie === 'function'
+            ? setCookieCapable.getSetCookie()
+            : []
+        if (setCookies.length > 0) {
+          responseHeaders['set-cookie'] = setCookies.join('\n')
+        } else {
+          const single = response.headers.get('set-cookie')
+          if (single) responseHeaders['set-cookie'] = single
+        }
         return { status: response.status, body: buffer, headers: responseHeaders }
       } catch (error) {
         if (error instanceof HttpNetworkError) throw error

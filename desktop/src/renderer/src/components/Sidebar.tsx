@@ -613,7 +613,7 @@ export function Sidebar({
             <span>关于与格式支持</span>
           </summary>
           <div className="sidebar-help-body">
-            预置真实源自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。不登录、不转存、不写入云盘；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
+            预置真实源自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。支持夸克官方扫码登录（凭证仅存系统安全存储）；不转存、不写入或删除云盘文件；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
           </div>
         </details>
       </footer>

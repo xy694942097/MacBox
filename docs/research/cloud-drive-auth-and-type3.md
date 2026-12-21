@@ -81,3 +81,10 @@
 - `TestEvidence/real-sources-matrix.json`、`TestEvidence/real-sources-matrix.md`：8 个配置 URL 的联机抓取/解码/兼容矩阵；
 - `TestEvidence/screenshots/fantai-*.png`：之前阻塞阶段的 UI 记录（历史证据）；
 - `Packages/MacBoxCore/Tests/MacBoxCoreTests/ConfigDecoderTests.swift`：base64/JSONC/CRLF/variation selector 回归测试。
+
+## 6. Electron（Item 89/94）夸克官方扫码登录（2026-12-21 更新）
+
+- 详细实现和真实验收记录见 [`docs/research/item89-quark-official-qr-login.md`](item89-quark-official-qr-login.md)。
+- Electron 已接入夸克官方二维码创建、本地渲染、状态轮询/刷新、ticket 交换、会话校验、safeStorage 加密持久化、受限 IPC，以及登录 sheet 的状态和退出 UI。
+- 2026-12-21 20:25 CST 已在隔离状态目录完成真实扫码登录、根目录只读校验和跨进程 safeStorage 解密验证；临时二维码与验证凭证已清理。本次合入沿用该证据，不重复要求扫码。
+- 不包含转存、保存、上传、写入或删除；登录不绕过公开分享试看/时长限制。阿里云盘官方 QR、本人网盘和转存相关进行中的实现不在本次合入范围。

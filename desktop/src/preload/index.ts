@@ -6,6 +6,9 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   AppBootstrap,
+  CloudAuthStatusView,
+  CloudQrLoginPollView,
+  CloudQrLoginStartView,
   CMSDetailQuery,
   CMSPosterQuery,
   CMSPosterView,
@@ -17,7 +20,12 @@ import {
   ResolvePlaybackQuery,
   ResolvedPlaybackView
 } from '../shared/ipc'
-import type { CMSCategory, CMSPage, CMSVideoDetail, SourceLibraryPreferencesPatch } from '../core'
+import type {
+  CMSCategory,
+  CMSPage,
+  CMSVideoDetail,
+  SourceLibraryPreferencesPatch
+} from '../core'
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const result = (await ipcRenderer.invoke(channel, ...args)) as IpcResult<T>
@@ -50,7 +58,12 @@ const bridge: MacBoxBridge = {
     invoke<ResolvedPlaybackView>('macbox:cms:resolve-playback', query),
   cmsPoster: (query: CMSPosterQuery) => invoke<CMSPosterView>('macbox:cms:poster', query),
   cacheStats: () => invoke<CacheStatsView>('macbox:cache:stats'),
-  clearCache: () => invoke<CacheStatsView>('macbox:cache:clear')
+  clearCache: () => invoke<CacheStatsView>('macbox:cache:clear'),
+  cloudAuthStatus: () => invoke<CloudAuthStatusView>('macbox:cloud:auth-status'),
+  cloudQuarkQrStart: () => invoke<CloudQrLoginStartView>('macbox:cloud:quark-qr-start'),
+  cloudQuarkQrPoll: () => invoke<CloudQrLoginPollView>('macbox:cloud:quark-qr-poll'),
+  cloudQuarkQrCancel: () => invoke<CloudAuthStatusView>('macbox:cloud:quark-qr-cancel'),
+  cloudQuarkLogout: () => invoke<CloudAuthStatusView>('macbox:cloud:quark-logout')
 }
 
 contextBridge.exposeInMainWorld('macbox', Object.freeze(bridge))
