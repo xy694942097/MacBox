@@ -19,8 +19,7 @@ interface ActiveQrSession {
   expiresAt: number
 }
 
-interface CloudLoginModalProps {
-  onClose: () => void
+interface CloudLoginPanelProps {
   onStatusChange?: (status: CloudAuthStatusView) => void
 }
 
@@ -32,10 +31,7 @@ function isActivePhase(phase: LoginPhase): boolean {
   return phase === 'starting' || phase === 'waiting' || phase === 'scanned'
 }
 
-export function CloudLoginModal({
-  onClose,
-  onStatusChange
-}: CloudLoginModalProps): JSX.Element {
+export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.Element {
   const [status, setStatus] = useState<CloudAuthStatusView | null>(null)
   const [statusLoading, setStatusLoading] = useState(true)
   const [statusError, setStatusError] = useState<string | undefined>()
@@ -49,7 +45,8 @@ export function CloudLoginModal({
 
   const operationRef = useRef(0)
   const mountedRef = useRef(true)
-  const closeRef = useRef<() => void>(() => undefined)
+  const activeRef = useRef(false)
+  const statusChangeRef = useRef(onStatusChange)
 
   const applyStatus = (next: CloudAuthStatusView) => {
     if (!mountedRef.current) return
@@ -72,11 +69,26 @@ export function CloudLoginModal({
   }
 
   useEffect(() => {
+    statusChangeRef.current = onStatusChange
+  }, [onStatusChange])
+
+  useEffect(() => {
+    activeRef.current = isActivePhase(phase)
+  }, [phase])
+
+  useEffect(() => {
     mountedRef.current = true
     void refreshStatus()
     return () => {
       mountedRef.current = false
       operationRef.current += 1
+      // Closing the settings center (or switching category) must not leave a QR session alive in main.
+      if (activeRef.current) {
+        void api
+          .cloudQuarkQrCancel()
+          .then((next) => statusChangeRef.current?.(next))
+          .catch(() => undefined)
+      }
     }
     // Initial status load only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -246,33 +258,6 @@ export function CloudLoginModal({
     }
   }
 
-  const handleClose = (): void => {
-    const activeProvider = isActivePhase(phase)
-    operationRef.current += 1
-    setSession(null)
-    setQrImageSrc(null)
-    setRemainingSeconds(0)
-    if (activeProvider) {
-      void api.cloudQuarkQrCancel()
-        .then((next) => onStatusChange?.(next))
-        .catch(() => undefined)
-    }
-    onClose()
-  }
-
-  closeRef.current = handleClose
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        closeRef.current()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
-
   const activeProvider = isActivePhase(phase)
   const busy = busyAction !== null
 
@@ -421,31 +406,8 @@ export function CloudLoginModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={handleClose}>
-      <div
-        className="modal cloud-login-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cloud-login-title"
-        onClick={(event) => event.stopPropagation()}
-        data-testid="cloud-login-modal"
-      >
-        <div className="modal-head">
-          <h2 id="cloud-login-title">夸克官方扫码登录</h2>
-          <button
-            type="button"
-            className="btn small ghost"
-            onClick={handleClose}
-            data-testid="cloud-login-close"
-          >
-            关闭
-          </button>
-        </div>
-
-        <div className="cloud-login-intro">
-          仅使用夸克官方扫码登录渠道。登录凭证由主进程使用系统安全存储（Electron safeStorage）加密保存，
-          界面、日志和状态文件都不会出现 token/cookie；二维码只在当前窗口临时展示，不写入磁盘。
-        </div>
+    <div className="cloud-login-panel" data-testid="cloud-login-panel">
+      <div className="settings-hint">仅使用夸克官方扫码；凭证只保存在系统安全存储。</div>
 
         {statusError && (
           <div className="banner error" data-testid="cloud-status-error">
@@ -508,11 +470,7 @@ export function CloudLoginModal({
           </section>
         )}
 
-        <div className="cloud-login-boundary">
-          当前不会转存或保存公开分享文件到网盘，也不会写入、上传或删除任何云盘文件；
-          公开分享的试看/时长限制不会因登录而绕过。
-        </div>
-      </div>
+      <div className="cloud-login-boundary">不会转存、写入或删除任何云盘文件。</div>
     </div>
   )
 }

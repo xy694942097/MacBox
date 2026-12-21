@@ -27,6 +27,7 @@ import {
   resolvePlayerChrome,
   shouldAutoHideControls
 } from '../../../core/playerChrome'
+import { PLAYBACK_RATE_OPTIONS } from '../../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from '../utils'
 import { Icon } from './Icon'
 
@@ -53,8 +54,6 @@ const STATE_LABELS: Record<PlaybackSnapshot['state'], string> = {
   ended: '播放结束',
   error: '播放失败'
 }
-
-const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4]
 
 const PROVIDER_LABELS: Record<string, string> = {
   huya: '虎牙',
@@ -778,7 +777,7 @@ export function PlayerView({
                   title="播放速度"
                   data-testid="rate-select"
                 >
-                  {RATES.map((rate) => (
+                  {PLAYBACK_RATE_OPTIONS.map((rate) => (
                     <option key={rate} value={rate}>
                       {rate}x
                     </option>

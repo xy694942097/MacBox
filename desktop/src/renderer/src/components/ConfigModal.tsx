@@ -11,11 +11,9 @@ import {
   type SourceLibraryPreferencesPatch
 } from '../../../core/sourceLibrary'
 import { toErrorMessage } from '../utils'
-import { Icon } from './Icon'
 
-interface ConfigModalProps {
+export interface ConfigPanelProps {
   bootstrap: AppBootstrap
-  onClose: () => void
   onImportLocal: () => Promise<AppBootstrap>
   onRefresh: () => Promise<AppBootstrap>
   onRefreshOne: (configId: string) => Promise<AppBootstrap>
@@ -118,9 +116,8 @@ function ConfigAliasField({
   )
 }
 
-export function ConfigModal({
+export function ConfigPanel({
   bootstrap,
-  onClose,
   onImportLocal,
   onRefresh,
   onRefreshOne,
@@ -128,7 +125,7 @@ export function ConfigModal({
   onAddRemote,
   onRemove,
   onUpdatePreferences
-}: ConfigModalProps): JSX.Element {
+}: ConfigPanelProps): JSX.Element {
   const [url, setUrl] = useState('')
   const [addAlias, setAddAlias] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -141,19 +138,6 @@ export function ConfigModal({
   useEffect(() => {
     aliasesRef.current = bootstrap.preferences.configAliases
   }, [bootstrap.preferences.configAliases])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      const target = event.target
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
-        return
-      }
-      onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
 
   const run = async (label: string, action: () => Promise<AppBootstrap>, successMessage?: string): Promise<boolean> => {
     setBusy(label)
@@ -372,35 +356,8 @@ export function ConfigModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="config-modal-title"
-        onClick={(event) => event.stopPropagation()}
-        data-testid="config-modal"
-      >
-        <div className="modal-head">
-          <h2 id="config-modal-title">配置管理</h2>
-          <button type="button" className="btn small ghost" onClick={onClose} data-testid="config-close">
-            关闭
-          </button>
-        </div>
-
-        <div className="modal-subtitle-row">
-          <span className="modal-subtitle">更改自动保存；刷新失败保留缓存。</span>
-          <details className="inline-help">
-            <summary>
-              <Icon name="help" size={12} />
-              <span>说明</span>
-            </summary>
-            <div className="inline-help-body">
-              预置真实源启动时自动加载；支持远程 TVBox JSON / JSONC / base64 / FongMi 多仓与本地 JSON。
-              配置、配置别名、排序、隐藏、外观与主题保存在本机状态文件，不读取或存储 Cookie / token。
-            </div>
-          </details>
-        </div>
+    <div className="config-panel" data-testid="config-panel">
+      <div className="settings-hint">更改自动保存；刷新失败保留缓存。</div>
 
         {error && (
           <div className="banner error" style={{ marginBottom: 12 }}>
@@ -586,7 +543,6 @@ export function ConfigModal({
             {busy === 'refresh' ? '刷新中…' : '刷新全部配置'}
           </button>
         </div>
-      </div>
     </div>
   )
 }

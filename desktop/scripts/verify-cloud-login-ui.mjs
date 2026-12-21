@@ -166,7 +166,7 @@ async function main() {
     // 1) Open the cloud login sheet from the topbar.
     await page.waitForSelector('[data-testid="open-cloud-login"]', { timeout: 10_000 })
     await page.click('[data-testid="open-cloud-login"]')
-    await page.waitForSelector('[data-testid="cloud-login-modal"]', { timeout: 10_000 })
+    await page.waitForSelector('[data-testid="settings-center"]', { timeout: 10_000 })
     await page.waitForSelector('[data-testid="cloud-provider-quark"]', { timeout: 10_000 })
     evidence.steps.opened = true
 
@@ -237,7 +237,7 @@ async function main() {
     const cancelText = (await page.locator('[data-testid="cloud-login-message"]').textContent()) ?? ''
     assert(cancelText.includes('已取消'), `cancel message missing: ${cancelText}`)
     assert((await page.locator('[data-testid="cloud-qr-image"]').count()) === 0, 'QR image should clear after cancel')
-    assert(await page.locator('[data-testid="cloud-login-modal"]').isVisible(), 'sheet should remain open after cancel')
+    assert(await page.locator('[data-testid="settings-center"]').isVisible(), 'sheet should remain open after cancel')
     evidence.steps.cancel = true
 
     // 5) Error state from failed start and retry/cancel actions.
@@ -266,9 +266,9 @@ async function main() {
     assert(consoleErrors.length === 0, `unexpected console/page errors: ${consoleErrors.join('\n')}`)
 
     // 7) Close the sheet.
-    await page.click('[data-testid="cloud-login-close"]')
+    await page.click('[data-testid="settings-close"]')
     await page.waitForFunction(
-      () => document.querySelector('[data-testid="cloud-login-modal"]') === null,
+      () => document.querySelector('[data-testid="settings-center"]') === null,
       null,
       { timeout: 10_000 }
     )

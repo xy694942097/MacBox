@@ -19,9 +19,9 @@ import { Sidebar } from './components/Sidebar'
 import { BrowseView } from './components/BrowseView'
 import { DetailView } from './components/DetailView'
 import { PlayerView } from './components/PlayerView'
-import { ConfigModal } from './components/ConfigModal'
+import { SettingsCenter } from './components/SettingsCenter'
 import { Icon } from './components/Icon'
-import { CloudLoginModal } from './components/CloudLoginModal'
+import type { SettingsCategory } from '../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from './utils'
 
 type ViewName = 'browse' | 'detail' | 'player'
@@ -70,8 +70,8 @@ export default function App(): JSX.Element {
   const [listError, setListError] = useState<string | undefined>()
   const [searchWarning, setSearchWarning] = useState<string | undefined>()
   const [searchScopeOpen, setSearchScopeOpen] = useState(false)
-  const [configOpen, setConfigOpen] = useState(false)
-  const [cloudLoginOpen, setCloudLoginOpen] = useState(false)
+  // Single settings state: one center, one active category (null = closed).
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | null>(null)
   const [cloudAuthStatus, setCloudAuthStatus] = useState<CloudAuthStatusView | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [searchHistoryOpen, setSearchHistoryOpen] = useState(false)
@@ -81,6 +81,7 @@ export default function App(): JSX.Element {
 
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
+  const playbackSeqRef = useRef(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   const selectedSite: SiteView | undefined = useMemo(() => {
@@ -138,10 +139,21 @@ export default function App(): JSX.Element {
     document.documentElement.dataset.platform = api.platform
   }, [])
 
+  const openSettings = useCallback((category: SettingsCategory) => {
+    setSearchHistoryOpen(false)
+    setSearchHistoryIndex(-1)
+    setPlaybackHistoryOpen(false)
+    setSearchScopeOpen(false)
+    setSettingsCategory(category)
+  }, [])
+
+  const closeSettings = useCallback(() => setSettingsCategory(null), [])
+
   // ⌘K / Ctrl+K focuses the library search field (IINA-style quick access).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (settingsCategory !== null) return
         const input = searchInputRef.current
         if (!input || input.disabled) return
         event.preventDefault()
@@ -151,7 +163,7 @@ export default function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [settingsCategory])
 
   // Boot: load persisted state / preset real sources from main.
   useEffect(() => {
@@ -337,9 +349,13 @@ export default function App(): JSX.Element {
   }
 
   const handleUpdatePlaybackPreferences = useCallback((patch: PlaybackPreferencesPatch) => {
+    const seq = ++playbackSeqRef.current
     void api
       .updatePlaybackPreferences(patch)
-      .then((next) => setBootstrap(next))
+      .then((next) => {
+        // Ignore a response already superseded by a newer edit so fast changes never show stale state.
+        if (seq === playbackSeqRef.current) setBootstrap(next)
+      })
       .catch((error) => setActionError(toErrorMessage(error)))
   }, [])
 
@@ -496,7 +512,7 @@ export default function App(): JSX.Element {
         bootstrap={bootstrap}
         selectedSiteId={bootstrap.selectedSiteId}
         onSelectSite={(id) => void handleSelectSite(id)}
-        onOpenConfig={() => setConfigOpen(true)}
+        onOpenSettings={openSettings}
         onUpdatePreferences={(patch) => {
           void handleUpdatePreferences(patch).catch(() => undefined)
         }}
@@ -640,13 +656,24 @@ export default function App(): JSX.Element {
               <div className="history-popover search-history" id="search-history-list" data-testid="search-history">
                 <div className="history-popover-head">
                   <span>最近搜索</span>
-                  <button
-                    type="button"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => void api.clearSearchHistory().then(setBootstrap)}
-                  >
-                    清空
-                  </button>
+                  <div className="history-popover-actions">
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => openSettings('history')}
+                      data-testid="open-search-history-settings"
+                    >
+                      管理
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => void api.clearSearchHistory().then(setBootstrap)}
+                      data-testid="clear-search-history"
+                    >
+                      清空
+                    </button>
+                  </div>
                 </div>
                 {bootstrap.searchHistory.map((entry, index) => (
                   <div className={`history-row${index === searchHistoryIndex ? ' active' : ''}`} key={entry.keyword}>
@@ -696,15 +723,24 @@ export default function App(): JSX.Element {
               <div className="history-popover playback-history" data-testid="playback-history">
                 <div className="history-popover-head">
                   <span>最近播放</span>
-                  {bootstrap.playbackHistory.length > 0 && (
+                  <div className="history-popover-actions">
                     <button
                       type="button"
-                      onClick={() => void api.clearPlaybackHistory().then(setBootstrap)}
-                      data-testid="clear-playback-history"
+                      onClick={() => openSettings('history')}
+                      data-testid="open-playback-history-settings"
                     >
-                      清空
+                      管理
                     </button>
-                  )}
+                    {bootstrap.playbackHistory.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void api.clearPlaybackHistory().then(setBootstrap)}
+                        data-testid="clear-playback-history"
+                      >
+                        清空
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {bootstrap.playbackHistory.length === 0 ? (
                   <div className="history-empty">还没有播放记录</div>
@@ -766,7 +802,7 @@ export default function App(): JSX.Element {
           <button
             type="button"
             className="btn small cloud-login-trigger"
-            onClick={() => setCloudLoginOpen(true)}
+            onClick={() => openSettings('cloud')}
             title="云盘官方扫码登录（凭证仅保存在系统安全存储）"
             aria-label="打开云盘官方扫码登录"
             data-testid="open-cloud-login"
@@ -789,7 +825,7 @@ export default function App(): JSX.Element {
             <div
               className="banner warn"
               data-testid="zero-compatible-warning"
-              title="可切换到“全部”查看不支持原因，或在配置管理中刷新 / 启用其他配置。"
+              title="可切换到“全部”查看不支持原因，或在“设置 → 源管理”中刷新 / 启用其他配置。"
             >
               当前没有兼容仓，已暂停自动选择。
             </div>
@@ -798,7 +834,7 @@ export default function App(): JSX.Element {
 
           {noEnabledSites && (
             <div className="empty-state" data-testid="no-sites-state">
-              暂无启用仓。请在配置管理中添加或启用配置。
+              暂无启用仓。请在“设置 → 源管理”中添加或启用配置。
             </div>
           )}
 
@@ -864,17 +900,12 @@ export default function App(): JSX.Element {
         </div>
       </main>
 
-      {cloudLoginOpen && (
-        <CloudLoginModal
-          onClose={() => setCloudLoginOpen(false)}
-          onStatusChange={setCloudAuthStatus}
-        />
-      )}
-
-      {configOpen && (
-        <ConfigModal
+      {settingsCategory !== null && (
+        <SettingsCenter
           bootstrap={bootstrap}
-          onClose={() => setConfigOpen(false)}
+          category={settingsCategory}
+          onCategoryChange={setSettingsCategory}
+          onClose={closeSettings}
           onImportLocal={async () => {
             const next = await api.importLocalConfig()
             applyBootstrap(next)
@@ -906,6 +937,16 @@ export default function App(): JSX.Element {
             return next
           }}
           onUpdatePreferences={handleUpdatePreferences}
+          onUpdatePlaybackPreferences={handleUpdatePlaybackPreferences}
+          onClearSearchHistory={() => api.clearSearchHistory().then((next) => {
+            setBootstrap(next)
+            return next
+          })}
+          onClearPlaybackHistory={() => api.clearPlaybackHistory().then((next) => {
+            setBootstrap(next)
+            return next
+          })}
+          onCloudStatusChange={setCloudAuthStatus}
         />
       )}
     </div>

@@ -15,13 +15,15 @@ import {
   sidebarFilterCounts
 } from '../../../core/sourceLibrary'
 import { compatibilityBadgeText, compatibilitySummaryText } from '../../../core/tvbox'
+import type { SettingsCategory } from '../../../shared/settingsCenter'
 import { Icon } from './Icon'
 
 interface SidebarProps {
   bootstrap: AppBootstrap
   selectedSiteId?: string
   onSelectSite: (siteId: string) => void
-  onOpenConfig: () => void
+  /** Every settings entry point opens the same settings center at one category. */
+  onOpenSettings: (category: SettingsCategory) => void
   onUpdatePreferences: (patch: SourceLibraryPreferencesPatch) => void
 }
 
@@ -38,19 +40,6 @@ const SORT_OPTIONS: Array<{ mode: SiteSortMode; label: string }> = [
   { mode: 'availability', label: '可用' }
 ]
 
-const APPEARANCE_MODES: Array<{ mode: AppBootstrap['preferences']['appearanceMode']; label: string }> = [
-  { mode: 'system', label: '跟随系统' },
-  { mode: 'light', label: '浅色' },
-  { mode: 'dark', label: '深色' }
-]
-
-const ACCENT_THEMES: Array<{ accent: AppBootstrap['preferences']['accentTheme']; label: string }> = [
-  { accent: 'blue', label: '蓝色' },
-  { accent: 'violet', label: '紫罗兰' },
-  { accent: 'teal', label: '青绿' },
-  { accent: 'amber', label: '琥珀' }
-]
-
 function siteBadgeClass(site: SiteView): string {
   if (site.compatibility.kind === 'appleCMSJSON' || site.compatibility.kind === 'huyaLive') return 'badge ok'
   if (site.compatibility.kind === 'woggCloud') return 'badge warn'
@@ -65,12 +54,11 @@ export function Sidebar({
   bootstrap,
   selectedSiteId,
   onSelectSite,
-  onOpenConfig,
+  onOpenSettings,
   onUpdatePreferences
 }: SidebarProps): JSX.Element {
   const prefs = bootstrap.preferences
   const [queryInput, setQueryInput] = useState('')
-  const [appearanceOpen, setAppearanceOpen] = useState(false)
 
   const siteById = useMemo(() => new Map(bootstrap.sites.map((site) => [site.id, site])), [bootstrap.sites])
 
@@ -209,20 +197,17 @@ export function Sidebar({
           <button
             type="button"
             className="icon-button"
-            onClick={onOpenConfig}
-            title="配置管理"
-            aria-label="配置管理"
-            data-testid="open-config-collapsed"
+            onClick={() => onOpenSettings('sources')}
+            title="设置"
+            aria-label="打开设置"
+            data-testid="open-settings-collapsed"
           >
             <Icon name="settings" />
           </button>
           <button
             type="button"
             className="icon-button"
-            onClick={() => {
-              onUpdatePreferences({ sidebarCollapsed: false })
-              setAppearanceOpen(true)
-            }}
+            onClick={() => onOpenSettings('appearance')}
             title="外观设置"
             aria-label="外观设置"
             data-testid="appearance-button-collapsed"
@@ -249,11 +234,20 @@ export function Sidebar({
           <div className="brand-actions">
             <button
               type="button"
-              className={`icon-button${appearanceOpen ? ' active' : ''}`}
-              onClick={() => setAppearanceOpen((value) => !value)}
+              className="icon-button"
+              onClick={() => onOpenSettings('sources')}
+              title="设置"
+              aria-label="打开设置"
+              data-testid="open-settings"
+            >
+              <Icon name="settings" />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => onOpenSettings('appearance')}
               title="外观与主题色"
               aria-label="外观与主题色"
-              aria-expanded={appearanceOpen}
               data-testid="appearance-button"
             >
               <Icon name="appearance" />
@@ -270,52 +264,12 @@ export function Sidebar({
             </button>
           </div>
         </div>
-        {appearanceOpen && (
-          <div className="appearance-panel" data-testid="appearance-panel">
-            <div className="appearance-row">
-              <span className="appearance-label">外观</span>
-              <div className="chip-row">
-                {APPEARANCE_MODES.map((item) => (
-                  <button
-                    key={item.mode}
-                    type="button"
-                    className={`mini-chip${prefs.appearanceMode === item.mode ? ' active' : ''}`}
-                    onClick={() => onUpdatePreferences({ appearanceMode: item.mode })}
-                    data-testid={`appearance-mode-${item.mode}`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="appearance-row">
-              <span className="appearance-label">主题色</span>
-              <div className="chip-row">
-                {ACCENT_THEMES.map((item) => (
-                  <button
-                    key={item.accent}
-                    type="button"
-                    className={`accent-chip${prefs.accentTheme === item.accent ? ' active' : ''}`}
-                    onClick={() => onUpdatePreferences({ accentTheme: item.accent })}
-                    data-testid={`accent-theme-${item.accent}`}
-                    title={item.label}
-                    aria-label={`主题色：${item.label}`}
-                  >
-                    <span className={`accent-dot accent-${item.accent}`} />
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="sidebar-section-title">
         <span>仓</span>
-        <button type="button" onClick={onOpenConfig} data-testid="open-config" title="配置管理">
-          <Icon name="settings" size={12} />
-          <span>配置管理</span>
+        <button type="button" onClick={() => onOpenSettings('sources')} data-testid="open-config" title="源管理">
+          <span>源管理</span>
         </button>
       </div>
 
@@ -436,9 +390,9 @@ export function Sidebar({
             </div>
           )
         ) : bootstrap.configs.length === 0 ? (
-          <div className="empty-state small">暂无配置。打开“配置管理”添加或导入。</div>
+          <div className="empty-state small">暂无配置。打开“设置 → 源管理”添加或导入。</div>
         ) : bootstrap.sites.length === 0 ? (
-          <div className="empty-state small">暂无启用仓。请在配置管理中启用配置。</div>
+          <div className="empty-state small">暂无启用仓。请在“设置 → 源管理”中启用配置。</div>
         ) : groups.length === 0 ? (
           <div className="empty-state small">
             {queryInput.trim() !== ''

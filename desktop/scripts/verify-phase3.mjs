@@ -223,7 +223,7 @@ async function main() {
     evidence.steps.cleanBoot = { configs: boot.configs.length, sites: boot.sites.length }
 
     await page.click('[data-testid="open-config"]')
-    await page.waitForSelector('[data-testid="config-modal"]')
+    await page.waitForSelector('[data-testid="settings-center"]')
 
     // 1) Remote single config
     await page.fill('[data-testid="config-url-input"]', `${fixture.base}/single.json`)
@@ -238,7 +238,7 @@ async function main() {
     assert(singleConfig.siteCount === 2 && singleConfig.supportedCount === 1, 'single count mismatch')
     assert(siteByName(boot, '单文件 CMS 站'), 'single supported site missing')
     assert(singleConfig.id, 'single id missing')
-    await page.click('[data-testid="config-close"]')
+    await page.click('[data-testid="settings-close"]')
 
     // 2) Remote multi-repo with one failed child
     await page.click('[data-testid="open-config"]')
@@ -277,7 +277,7 @@ async function main() {
     assert(localConfig && localConfig.fileName === 'local-config.json', 'local config metadata mismatch')
     assert(!JSON.stringify(localConfig).includes(localPath), 'absolute local path should not be exposed to renderer')
     assert(boot.sites.some((site) => site.name === '本地 CMS 站点'), 'local site missing')
-    await page.click('[data-testid="config-close"]')
+    await page.click('[data-testid="settings-close"]')
 
     // First supported site is selected automatically after first config is added.
     assert(boot.selectedSiteId === siteByName(boot, '单文件 CMS 站').id, 'default selection should be first compatible site')
@@ -376,7 +376,7 @@ async function main() {
 
     // Appearance: light + violet, persisted across restart.
     await page.click('[data-testid="appearance-button"]')
-    await page.waitForSelector('[data-testid="appearance-panel"]')
+    await page.waitForSelector('[data-testid="settings-center"]')
     await page.click('[data-testid="appearance-mode-light"]')
     await waitForBootstrap(page, (b) => b.preferences.appearanceMode === 'light', 'light mode saved')
     await page.click('[data-testid="accent-theme-violet"]')
@@ -387,6 +387,8 @@ async function main() {
         document.documentElement.dataset.accent === 'violet',
       { timeout: 8_000 }
     )
+    await page.click('[data-testid="settings-close"]')
+    await page.waitForSelector('[data-testid="settings-center"]', { state: 'detached', timeout: 10_000 })
     const theme = await page.evaluate(() => ({
       theme: document.documentElement.dataset.theme,
       accent: document.documentElement.dataset.accent,
@@ -473,7 +475,7 @@ async function main() {
 
     // Refresh all during outage: errors recorded, cached sites preserved.
     await page2.click('[data-testid="open-config"]')
-    await page2.waitForSelector('[data-testid="config-modal"]')
+    await page2.waitForSelector('[data-testid="settings-center"]')
     const singleId = configByName(boot, '单文件远程配置').id
     const localId = local2.id
     await page2.click('[data-testid="refresh-configs"]')
@@ -531,7 +533,7 @@ async function main() {
       childOneLastError: boot.configs.find((config) => config.id === childOne2.id).lastError ?? null,
       permanentChildError: childFailedRecovered.lastError
     }
-    await page2.click('[data-testid="config-close"]')
+    await page2.click('[data-testid="settings-close"]')
 
     // Restore hidden repo from UI after restart.
     await page2.click('[data-testid="site-filter-hidden"]')
@@ -566,7 +568,7 @@ async function main() {
 
     // 0-compatible warning + automatic fallback to showing unsupported sites.
     await corrupt.page.click('[data-testid="open-config"]')
-    await corrupt.page.waitForSelector('[data-testid="config-modal"]')
+    await corrupt.page.waitForSelector('[data-testid="settings-center"]')
     await corrupt.page.fill('[data-testid="config-url-input"]', `${fixture.base}/unsupported-only.json`)
     await corrupt.page.click('[data-testid="config-add-remote"]')
     boot = await waitForBootstrap(
@@ -576,7 +578,7 @@ async function main() {
     )
     assert(!boot.selectedSiteId, '0-compatible config must not auto-select an unsupported site')
     assert(boot.preferences.siteFilterMode === 'available', 'requested filter should remain available')
-    await corrupt.page.click('[data-testid="config-close"]')
+    await corrupt.page.click('[data-testid="settings-close"]')
     await corrupt.page.waitForSelector('[data-testid="zero-compatible-warning"]')
     await corrupt.page.waitForSelector('[data-testid="site-filter-fallback-hint"]')
     const zeroView = await corrupt.page.evaluate(() => ({

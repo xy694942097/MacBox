@@ -135,7 +135,7 @@ async function main() {
 
     // Add first remote config without alias: card and sidebar show original config name/hostname.
     await page.click('[data-testid="open-config"]')
-    await page.waitForSelector('[data-testid="config-modal"]')
+    await page.waitForSelector('[data-testid="settings-center"]')
     await page.fill('[data-testid="config-url-input"]', `${fixture.base}/single.json`)
     await page.click('[data-testid="config-add-remote"]')
     boot = await waitForBootstrap(page, (b) => b.configs.length === 1, 'first remote config added')
@@ -292,8 +292,8 @@ async function main() {
     await page.screenshot({ path: path.join(artifactsDir, 'item108-config-alias.png') })
 
     // Hidden site restore still works and keeps original site name + config alias context.
-    await page.click('[data-testid="config-close"]')
-    await page.waitForSelector('[data-testid="config-modal"]', { state: 'detached' })
+    await page.click('[data-testid="settings-close"]')
+    await page.waitForSelector('[data-testid="settings-center"]', { state: 'detached' })
     await page.locator('[data-testid="site-hide-single_ok"]').focus()
     await page.keyboard.press('Enter')
     await waitForBootstrap(page, (b) => b.preferences.hiddenSiteIds.includes(originalSite.id), 'site hidden')
@@ -341,7 +341,7 @@ async function main() {
       { timeout: 8_000 }
     )
     await page2.click('[data-testid="open-config"]')
-    await page2.waitForSelector('[data-testid="config-modal"]')
+    await page2.waitForSelector('[data-testid="settings-center"]')
     await waitForText(page2, `[data-testid="config-card-${config.id}"] .config-item-name`, '老刘贝')
     await waitForText(page2, `[data-testid="config-card-${secondConfig.id}"] .config-item-name`, '老刘贝')
     await waitForText(page2, '[data-testid="site-single_ok"] .site-name', originalSiteName)
