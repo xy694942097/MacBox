@@ -111,6 +111,7 @@ class DetectionTest(FixtureMixin, unittest.TestCase):
         self.assertEqual(electron["status"], "ready")
         self.assertEqual(electron["note"], "")
         text = harness.render_preflight(report)
+        self.assertIn(f"root: {self.root}", text)
         self.assertIn("electron: present [selected; ready] — desktop/package.json", text)
         self.assertNotIn("desktop/package.json not found", text)
         self.assertNotIn("Electron checks/build are skipped", text)
@@ -477,7 +478,7 @@ class SweepTest(FixtureMixin, unittest.TestCase):
             "profile": "fast",
             "root": str(self.root),
             "platform": "macos",
-            "git": {"head": "abc123", "dirty": False},
+            "git": {"branch": "item-77", "head": "abc123", "dirty": False},
             "startedAt": "2026-01-01T00:00:00+00:00",
             "finishedAt": "2026-01-01T00:00:01+00:00",
             "requestedTarget": "auto",
@@ -508,7 +509,7 @@ class SweepTest(FixtureMixin, unittest.TestCase):
             "executeDisabled": execute_disabled,
             "root": str(self.root),
             "platform": "macos",
-            "git": {"head": "abc123", "dirty": False},
+            "git": {"branch": "item-77", "head": "abc123", "dirty": False},
             "generatedAt": "2026-01-01T00:00:00+00:00",
             "requestedTarget": "auto",
             "targets": {
@@ -561,6 +562,9 @@ class SweepTest(FixtureMixin, unittest.TestCase):
         self.assertIn("Verdict: **All clear**", digest)
         self.assertIn("No external production traces", digest)
         self.assertIn("no Langfuse/Grok integration", digest)
+        self.assertIn(
+            f"candidate=item-77@abc123 dirty=no root={self.root}", digest
+        )
         report = json.loads((out_dir / "report-sweep.json").read_text(encoding="utf-8"))
         self.assertEqual(report["status"], "all_clear")
         self.assertEqual(report["reportsReviewed"], 2)
@@ -726,6 +730,28 @@ class SweepTest(FixtureMixin, unittest.TestCase):
         kinds = {issue["kind"] for issue in report["issues"]}
         self.assertIn("missing-evidence-log", kinds)
         self.assertIn("missing-real-smoke", kinds)
+
+    def test_sweep_flags_missing_candidate_metadata(self):
+        report = self.make_verify_report(self.passing_steps())
+        report.pop("root")
+        report.pop("git")
+        evidence = self.write_evidence(
+            "evidence",
+            {"report-verify.json": report},
+        )
+        out_dir = self.root / "sweep-out"
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = harness.main([
+                "sweep", "--root", str(self.root),
+                "--evidence-dir", str(evidence),
+                "--output-dir", str(out_dir),
+            ])
+        self.assertEqual(code, harness.EXIT_FAILED)
+        sweep = json.loads((out_dir / "report-sweep.json").read_text(encoding="utf-8"))
+        self.assertIn(
+            "missing-candidate-metadata",
+            {issue["kind"] for issue in sweep["issues"]},
+        )
 
     def test_sweep_no_evidence_is_not_all_clear(self):
         empty = self.root / "empty-evidence"

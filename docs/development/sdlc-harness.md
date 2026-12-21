@@ -2,7 +2,9 @@
 
 One local/CI entry point for the SwiftUI reference app and the in-progress Electron
 (`desktop/`) app. It borrows the useful shape of ZeroOps' SDLC without copying its
-Java/Plus-specific gates or heavy release pipeline.
+Java/Plus-specific gates or heavy release pipeline. The owner's working style and
+the living quality standard are recorded in `docs/development/agent-quality.md`
+under "Owner working style".
 
 ## What was borrowed from ZeroOps
 
@@ -45,15 +47,32 @@ already uses GitHub, but keeps the same fast/heavy split and no auto-release.
 - **Electron**: `desktop/package.json`. Package manager is detected from lockfiles
   (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`; npm fallback).
 
-If Electron is not present (current `main` before the migration branch merges),
-Electron steps are reported as `skipped` with a clear note and **not** treated as a
-pass. Explicitly requesting an absent/unsupported target exits `3` (skipped). The
-CI workflow writes a `SKIPPED` notice to the job summary instead of a green check
-pretending Electron was built.
+If `desktop/package.json` is absent in this checkout/worktree (for example an older
+branch before the Electron merge), Electron steps are reported as `skipped` with a
+clear note and **not** treated as a pass. Explicitly requesting an absent/unsupported
+target exits `3` (skipped). The CI workflow writes a `SKIPPED` notice to the job
+summary instead of a green check pretending Electron was built.
 
 `--platform auto|host|macos|windows|linux` must match the host for `verify`/`build`;
 cross-building is refused (exit `2`). macOS CI runs Swift plus Electron when present;
 Windows CI runs only Electron when present.
+
+## Multiple worktrees / parallel agents
+
+- **Each worktree is its own candidate.** Run the script from that worktree (its
+  default `--root` is the parent of `scripts/sdlc`) or pass `--root <worktree>`.
+  `preflight` prints `root`, branch, head and dirty state; reports record them too.
+- **Use one `--output-dir` per worktree/run** (or the default unique temp dir) so
+  concurrent worktrees do not overwrite each other's `logs/` or `report-*.json`.
+  `sweep --evidence-dir` can take multiple directories; each trace/digest line
+  shows `candidate=<branch>@<head> dirty=<yes|no|unknown> root=<worktree>`.
+- **Evidence belongs to one candidate.** A green report from another worktree, or
+  from a dirty tree, is local iteration evidence only and must not be treated as
+  clean review/release evidence for a different branch. Reports without root/head
+  are flagged by `sweep` as `missing-candidate-metadata`.
+- **Do not merge cross-worktree source through the harness.** Electron detection is
+  per `--root`; an unmerged `desktop/` in another worktree is never copied, and
+  missing `desktop/package.json` still skips explicitly (not a pass).
 
 ## Stages and commands
 
@@ -171,11 +190,11 @@ Reads existing out-of-repo `report-*.json` and referenced `logs/*.log`; never ru
 checks, never changes code, never commits/pushes/PRs, never sends messages or
 creates schedules. It is explicitly local Harness evidence review (no external
 production traces/Langfuse/Grok). Outputs a short `digest-sweep.md` and
-`report-sweep.json` with the complete trace summary, anomaly samples, at most 3
-clear issues, gray areas with up to 3 concrete evidence examples awaiting owner
-judgment, or `All clear` when no issue is worth reporting. See
-`docs/development/agent-quality.md` for the living standard and feedback/graduation
-process.
+`report-sweep.json` with the complete trace summary (bound candidate metadata per
+trace), anomaly samples, at most 3 clear issues, gray areas with up to 3 concrete
+evidence examples awaiting owner judgment, or `All clear` when no issue is worth
+reporting. See `docs/development/agent-quality.md` for the living standard and
+feedback/graduation process.
 
 ## Exit codes
 
@@ -217,8 +236,11 @@ core default-sources smoke. Heavy UI/real-matrix/cloud-write were not run.
 
 ## Merge notes
 
-- When the Electron branch merges `desktop/package.json`, `--target auto` starts
-  selecting Electron automatically; CI macOS will install dependencies and run
-  Electron fast checks, and Windows CI will become active.
+- Electron is present in current worktrees: `--target auto` selects both Swift and
+  Electron when `desktop/package.json` exists; macOS CI installs Electron deps and
+  runs Electron fast checks, and Windows CI runs Electron checks. An older checkout
+  without `desktop/package.json` still skips Electron explicitly (not a pass).
 - Keep workflow filenames separate from the Electron worker's `desktop-build.yml`.
+- Across parallel worktrees, review each candidate's own evidence; do not reuse one
+  worktree's green report for another branch (see "Multiple worktrees" above).
 - No commit/push/PR is performed by this harness task.

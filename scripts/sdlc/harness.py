@@ -331,6 +331,7 @@ def render_preflight(report: Dict[str, Any]) -> str:
     lines: List[str] = []
     git = report["git"]
     lines.append("MacBox SDLC Harness — preflight")
+    lines.append(f"root: {report.get('root') or 'unknown'}")
     lines.append(
         f"repository: branch={git.get('branch') or 'unknown'} "
         f"head={git.get('head') or 'unknown'} "
@@ -1771,6 +1772,7 @@ def analyze_evidence_report(
 
     trace: Dict[str, Any] = {
         "report": str(report_path),
+        "root": report.get("root"),
         "stage": stage if stage in ("verify", "build", "release") else "unknown",
         "profile": report.get("profile"),
         "platform": report.get("platform"),
@@ -1796,6 +1798,18 @@ def analyze_evidence_report(
             for step in steps
         ],
     }
+
+    git_meta = report.get("git") if isinstance(report.get("git"), dict) else {}
+    if stage in ("verify", "build", "release") and (
+        not report.get("root") or not git_meta.get("head")
+    ):
+        issues.append((2, make_sweep_issue(
+            "missing-candidate-metadata",
+            "Evidence is not bound to a worktree candidate",
+            "Report must record its worktree root and git head so evidence from parallel "
+            "worktrees/branches cannot be mistaken for another candidate.",
+            report_path,
+        )))
 
     if stage == "release":
         violations: List[str] = []
@@ -2025,6 +2039,16 @@ def analyze_evidence_report(
     }
 
 
+def format_candidate_metadata(trace: Dict[str, Any]) -> str:
+    git = trace.get("git") if isinstance(trace.get("git"), dict) else {}
+    branch = git.get("branch") or "unknown"
+    head = git.get("head") or "unknown"
+    dirty_value = git.get("dirty")
+    dirty = "yes" if dirty_value else ("no" if dirty_value is False else "unknown")
+    root = trace.get("root") or "unknown"
+    return f"candidate={branch}@{head} dirty={dirty} root={root}"
+
+
 def render_sweep_digest(report: Dict[str, Any], max_traces: int = 10) -> str:
     lines: List[str] = [
         "# MacBox local Harness evidence sweep",
@@ -2075,9 +2099,10 @@ def render_sweep_digest(report: Dict[str, Any], max_traces: int = 10) -> str:
         lines.append("No local Harness reports were found; this is **not All clear**.")
     else:
         for trace in report["traces"][:max_traces]:
+            candidate = format_candidate_metadata(trace)
             if trace.get("stage") == "release":
                 lines.append(
-                    f"- release {trace.get('status')} — {trace.get('report')}"
+                    f"- release {trace.get('status')} ({candidate}) — {trace.get('report')}"
                 )
                 continue
             counts = trace.get("counts") or {}
@@ -2086,7 +2111,7 @@ def render_sweep_digest(report: Dict[str, Any], max_traces: int = 10) -> str:
                 f"- {trace.get('stage')} {trace.get('status')} "
                 f"(exit={trace.get('exitCode')}, targets={targets}; "
                 f"{counts.get('passed', 0)} passed, {counts.get('failed', 0)} failed, "
-                f"{counts.get('skipped', 0)} skipped) — {trace.get('report')}"
+                f"{counts.get('skipped', 0)} skipped; {candidate}) — {trace.get('report')}"
             )
         if len(report["traces"]) > max_traces:
             lines.append(f"- ... {len(report['traces']) - max_traces} more trace(s) in the JSON report.")

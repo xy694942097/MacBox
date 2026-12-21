@@ -16,6 +16,20 @@
   commit/push/PR。`sweep`/`review` 只读证据，唯一写入是调用者指定的 digest 输出目录。
 - 机械检查是初筛；灰色地带只输出证据路径和建议问题，由主人判断。
 
+## 主人做事方式（Owner working style）
+
+这些是主人反复明确的工作偏好，写进活文档供每次 Harness/Agent 工作沿用：
+
+- **先看真实依据，不凭空想象。** 先读真实脚本、配置、文档、CI 和失败证据；参考外部做法只取适合 MacBox 的骨架，不照搬重型流程，避免过度实现。
+- **轻量优先，边界清楚。** 默认做最小可复用版本；fast 只做预检、静态/类型检查、核心单测、必要构建和一次真实 smoke；重型 UI、真实源矩阵、完整 xcresult、云盘写入和打包必须显式 opt-in。release 只做 dry-run，永不自动 push、打 tag、发布 Release 或写云盘。
+- **测试点到即止。** 只跑和改动直接相关的聚焦测试与一次轻量 smoke，不为了形式重跑 Swift 全量、Electron 全量、UI、真实源矩阵或云盘测试；真实协议与播放主流程优先，skip 不是通过，环境受阻如实报告，不伪造通过。
+- **多 worktree 隔离。** 每个 worktree 是独立候选；只动自己负责的 Harness/文档/文件，不跨工作区合并或复制未提交源码，不改 desktop/、SwiftUI 源码或别人的 desktop-build.yml；证据绑定 worktree root、branch、head 和 dirty。
+- **默认只读，动作要授权。** 不发外部消息、不收集密钥、不接 Langfuse/Grok 或任何外部服务、不建定时任务、不自动改代码或 commit/push/PR；需要产品代码修改、合并或其他外部动作时，先由主人明确批准。
+- **灰色地带交给人判断，不硬找毛病。** 巡检最多报 3 个明确问题；灰色地带给 2-3 个具体例子和证据路径，只提建议问题并等待主人判断；没有值得报告的问题就明确 `All clear`，不硬找 nit。
+- **交付要说清楚。** 报告实际文件、实际命令、实际结果和限制；失败或未验证就直说，不把 skip、推测或部分验证包装成通过。
+- **改值或改 UI 布局先给真实截图。** 涉及数值/尺寸/间距/颜色/文案显示等改值或界面布局调整时，尽量先启动真实改动后的应用或页面，截一张真实运行截图给主人看是否合适；不用代码 diff 或口头描述代替，不伪造截图。环境受限无法截图时，说明原因并给出可复现命令或替代证据。
+- **从反馈生长，案例毕业后删规则。** 主人确认的典型案例写回本活文档，或沉淀为聚焦回归测试；规则毕业后从 Active standards 删除，避免文档越写越重。
+
 ## 当前质量标准（Active standards）
 
 每条标准都来自真实运行反馈；修改前先读这里的证据和判定方式。
@@ -36,7 +50,7 @@
 
 ### 2. 不得把 skip 当通过
 
-- **要求：** 缺失的目标（例如 Electron 尚未合并）、不支持的平台、未 opt-in 的重型检查和
+- **要求：** 缺失的目标（例如旧 worktree/checkout 没有 `desktop/package.json`）、不支持的平台、未 opt-in 的重型检查和
   环境阻塞都可以 skip，但 skip 必须明确写“skipped / not a pass”，不能计入通过；显式请求
   不存在的 target 退出码是 `3`，不是 `0`。`passed_with_skips` 只是“核心步骤通过但存在
   明确标注的 skip”，不是全量通过。
@@ -76,6 +90,18 @@
   打 tag、发布 GitHub Release 或写入云盘。真正发布需 harness 之外的人工审批和单独流程。
 - **机械提示（sweep）：** release 报告 `mode != dry-run`、`executedActions` 非空、
   `executeDisabled=false` 或缺少执行列表 -> `release-boundary` 明确问题。
+
+### 6. 证据绑定到独立 worktree / 候选提交
+
+- **要求：** 多 worktree 并行时，每个 worktree 是独立候选：在对应 worktree 内运行或传
+  `--root <worktree>`，每次运行使用独立 `--output-dir`；报告必须带 root、branch、head、
+  dirty，供 `sweep`/`review` 在多证据目录汇总时区分来源。一个 worktree 的通过证据不能当作
+  另一个分支的证据；dirty 树上的证据只用于本地迭代，不能直接作为审阅/发布依据。
+- **机械提示（sweep）：** 每份 verify/build/release 报告必须有 root 与 `git.head`，缺失则报
+  `missing-candidate-metadata` 明确问题；trace 摘要逐条显示
+  `candidate=<branch>@<head> dirty=<yes|no|unknown> root=<worktree>`。
+- **边界：** Electron 检测按当前 `--root` 进行；不从其他 worktree 合并或复制未提交源码，
+  `desktop/package.json` 缺失时仍明确 skip（不是通过）。
 
 ## 手动巡检入口（sweep / review）
 
@@ -127,7 +153,7 @@ python3 scripts/sdlc/harness.py review \
 - **毕业动作：** 测试通过后，从上面的 `Active standards` 删除该规则正文，由聚焦测试承担
   约束；变更记录只保留一行日期、测试名和决定。测试失败时按当前代码重新开规则，而不是
   默默放宽标准。
-- **当前毕业规则：** 暂无（首批 5 条标准仍在活文档中，机械检查已在 `SweepTest` 覆盖）。
+- **当前毕业规则：** 暂无（首批 6 条标准仍在活文档中，机械检查已在 `SweepTest` 覆盖）。
 
 ## 限制
 
