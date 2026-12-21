@@ -64,11 +64,29 @@ describe('playback preferences', () => {
     expect(clampForwardBufferSeconds(1)).toBe(10)
     expect(clampForwardBufferSeconds(44.6)).toBe(45)
     expect(clampForwardBufferSeconds(Number.NaN)).toBe(30)
+    expect(normalizePlaybackPreferences({
+      danmakuOpacity: 5,
+      danmakuFontScale: 0,
+      danmakuSpeed: -1,
+      danmakuDisplayArea: 0.75,
+      danmakuEnabled: 'yes'
+    })).toMatchObject({
+      danmakuEnabled: true,
+      danmakuOpacity: 1,
+      danmakuFontScale: 0.7,
+      danmakuSpeed: 0.5,
+      danmakuDisplayArea: 0.5
+    })
     expect(applyPlaybackPreferencesPatch(defaultPlaybackPreferences(), { playbackRate: 1.5, muted: true })).toEqual({
       playbackRate: 1.5,
       volume: 1,
       muted: true,
-      forwardBufferSeconds: 30
+      forwardBufferSeconds: 30,
+      danmakuEnabled: true,
+      danmakuOpacity: 0.85,
+      danmakuFontScale: 1,
+      danmakuSpeed: 1,
+      danmakuDisplayArea: 0.5
     })
   })
 })

@@ -16,6 +16,12 @@ export interface PlaybackPreferences {
   volume: number
   muted: boolean
   forwardBufferSeconds: number
+  danmakuEnabled: boolean
+  danmakuOpacity: number
+  danmakuFontScale: number
+  danmakuSpeed: number
+  /** Fraction of the upper video area occupied by comments. */
+  danmakuDisplayArea: number
 }
 
 export type PlaybackPreferencesPatch = Partial<PlaybackPreferences>
@@ -94,7 +100,12 @@ export function defaultPlaybackPreferences(): PlaybackPreferences {
     playbackRate: 1,
     volume: 1,
     muted: false,
-    forwardBufferSeconds: DEFAULT_FORWARD_BUFFER_SECONDS
+    forwardBufferSeconds: DEFAULT_FORWARD_BUFFER_SECONDS,
+    danmakuEnabled: true,
+    danmakuOpacity: 0.85,
+    danmakuFontScale: 1,
+    danmakuSpeed: 1,
+    danmakuDisplayArea: 0.5
   }
 }
 
@@ -106,7 +117,14 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
     playbackRate: clamp(finiteNumber(record.playbackRate, defaults.playbackRate), 0.25, 4),
     volume: clamp(finiteNumber(record.volume, defaults.volume), 0, 1),
     muted: typeof record.muted === 'boolean' ? record.muted : defaults.muted,
-    forwardBufferSeconds: clampForwardBufferSeconds(record.forwardBufferSeconds)
+    forwardBufferSeconds: clampForwardBufferSeconds(record.forwardBufferSeconds),
+    danmakuEnabled: typeof record.danmakuEnabled === 'boolean' ? record.danmakuEnabled : defaults.danmakuEnabled,
+    danmakuOpacity: clamp(finiteNumber(record.danmakuOpacity, defaults.danmakuOpacity), 0.1, 1),
+    danmakuFontScale: clamp(finiteNumber(record.danmakuFontScale, defaults.danmakuFontScale), 0.7, 1.6),
+    danmakuSpeed: clamp(finiteNumber(record.danmakuSpeed, defaults.danmakuSpeed), 0.5, 2),
+    danmakuDisplayArea: [0.25, 0.5, 1].includes(record.danmakuDisplayArea as number)
+      ? record.danmakuDisplayArea as number
+      : defaults.danmakuDisplayArea
   }
 }
 
@@ -119,7 +137,12 @@ export function applyPlaybackPreferencesPatch(
     playbackRate: patch.playbackRate ?? current.playbackRate,
     volume: patch.volume ?? current.volume,
     muted: patch.muted ?? current.muted,
-    forwardBufferSeconds: patch.forwardBufferSeconds ?? current.forwardBufferSeconds
+    forwardBufferSeconds: patch.forwardBufferSeconds ?? current.forwardBufferSeconds,
+    danmakuEnabled: patch.danmakuEnabled ?? current.danmakuEnabled,
+    danmakuOpacity: patch.danmakuOpacity ?? current.danmakuOpacity,
+    danmakuFontScale: patch.danmakuFontScale ?? current.danmakuFontScale,
+    danmakuSpeed: patch.danmakuSpeed ?? current.danmakuSpeed,
+    danmakuDisplayArea: patch.danmakuDisplayArea ?? current.danmakuDisplayArea
   })
 }
 

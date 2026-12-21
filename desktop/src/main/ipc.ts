@@ -9,6 +9,8 @@ import * as path from 'node:path'
 import { IPC_CHANNELS, IpcResult, ResolvedPlaybackView } from '../shared/ipc'
 import {
   CMSClient,
+  BilibiliDanmakuProvider,
+  DanmakuQuery,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
   SourceLibraryPreferencesPatch,
@@ -91,6 +93,8 @@ export function registerIpcHandlers(
     fetchImpl: (url, init) => fetch(url, { ...init, redirect: 'error', credentials: 'omit' })
   }))
   const cms = new CMSClient(httpClient)
+  const danmaku = new BilibiliDanmakuProvider(createFetchHttpClient({ maxBytes: 4 * 1024 * 1024 }))
+  const danmakuRequests = new Map<number, AbortController>()
   const wogg = new WoggClient(httpClient)
   const scopedSearches = new Map<number, AbortController>()
   const credentialStore = new EncryptedFileCredentialStore(
@@ -303,6 +307,23 @@ export function registerIpcHandlers(
     }
     if ('forwardBufferSeconds' in record) {
       allowed.forwardBufferSeconds = requireFiniteNumber(record.forwardBufferSeconds, '提前缓冲秒数', 10, 120)
+    }
+    if ('danmakuEnabled' in record) {
+      if (typeof record.danmakuEnabled !== 'boolean') throw new Error('弹幕开关参数无效')
+      allowed.danmakuEnabled = record.danmakuEnabled
+    }
+    if ('danmakuOpacity' in record) {
+      allowed.danmakuOpacity = requireFiniteNumber(record.danmakuOpacity, '弹幕不透明度', 0.1, 1)
+    }
+    if ('danmakuFontScale' in record) {
+      allowed.danmakuFontScale = requireFiniteNumber(record.danmakuFontScale, '弹幕字号', 0.7, 1.6)
+    }
+    if ('danmakuSpeed' in record) {
+      allowed.danmakuSpeed = requireFiniteNumber(record.danmakuSpeed, '弹幕速度', 0.5, 2)
+    }
+    if ('danmakuDisplayArea' in record) {
+      if (![0.25, 0.5, 1].includes(record.danmakuDisplayArea as number)) throw new Error('弹幕显示区域参数无效')
+      allowed.danmakuDisplayArea = record.danmakuDisplayArea as number
     }
     await store.updatePlaybackPreferences(allowed)
     return store.bootstrapPayload()
@@ -556,6 +577,40 @@ export function registerIpcHandlers(
     if (response.body.length === 0) throw new Error('海报响应为空')
     await cache.setPoster(baseURL, normalized, response.body, contentType)
     return { dataURL: `data:${contentType};base64,${Buffer.from(response.body).toString('base64')}` }
+  })
+
+  handle(IPC_CHANNELS.danmakuLoad, async (event, rawQuery) => {
+    if (!rawQuery || typeof rawQuery !== 'object' || Array.isArray(rawQuery)) throw new Error('弹幕查询参数无效')
+    const record = rawQuery as Record<string, unknown>
+    const episodeNumber = requireFiniteNumber(record.episodeNumber, '选集', 1, 10000)
+    if (!Number.isInteger(episodeNumber)) throw new Error('弹幕匹配选集必须是整数')
+    const query: DanmakuQuery = {
+      title: requireString(record.title, '影片名称', 300),
+      episodeNumber
+    }
+    const episodeTitle = optionalString(record.episodeTitle, 300)
+    const keyword = optionalString(record.keyword, 100)
+    if (episodeTitle) query.episodeTitle = episodeTitle
+    if (keyword) query.keyword = keyword
+
+    // One public-source request chain per window. Episode changes and teardown
+    // abort all obsolete network work before it can reach the renderer.
+    danmakuRequests.get(event.sender.id)?.abort()
+    const controller = new AbortController()
+    danmakuRequests.set(event.sender.id, controller)
+    const abortOnDestroy = (): void => controller.abort()
+    event.sender.once('destroyed', abortOnDestroy)
+    try {
+      return await danmaku.load(query, controller.signal)
+    } finally {
+      event.sender.removeListener('destroyed', abortOnDestroy)
+      if (danmakuRequests.get(event.sender.id) === controller) danmakuRequests.delete(event.sender.id)
+    }
+  })
+
+  handle(IPC_CHANNELS.danmakuCancel, async (event) => {
+    danmakuRequests.get(event.sender.id)?.abort()
+    danmakuRequests.delete(event.sender.id)
   })
 
   handle(IPC_CHANNELS.cacheStats, async () => cache.getStats())
