@@ -16,11 +16,11 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "package:mac": "npm run build && electron-builder --mac --dir",
-    "package:win": "npm run build && electron-builder --win --x64",
+    "package:mac": "npm run build && electron-builder --mac --dir --publish never",
+    "package:win": "npm run build && electron-builder --win --x64 --publish never",
     "verify:real": "npm run build && node scripts/verify-real-playback.mjs",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "verify:phase3": "npm run build && node scripts/verify-phase3.mjs"
   },
   "dependencies": {

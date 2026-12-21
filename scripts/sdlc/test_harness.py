@@ -209,6 +209,16 @@ class EnvironmentTest(unittest.TestCase):
             harness.resolve_platform(other)
         self.assertEqual(harness.resolve_platform("auto"), host)
 
+    def test_windows_batch_commands_use_shell_only_on_windows(self):
+        def which(name):
+            return "C:/nodejs/npm.cmd" if name == "npm" else "C:/nodejs/node.exe"
+
+        with mock.patch.object(harness.os, "name", "nt"), \
+             mock.patch.object(harness.shutil, "which", side_effect=which):
+            self.assertTrue(harness.windows_needs_shell(["npm", "run", "test"]))
+            self.assertFalse(harness.windows_needs_shell(["C:/nodejs/node.exe", "x"]))
+        self.assertFalse(harness.windows_needs_shell(["npm", "run", "test"]))
+
 
 class PlanTest(FixtureMixin, unittest.TestCase):
     def electron_steps(self, opts=None, phase="verify"):

@@ -946,6 +946,14 @@ def display_cmd(command: Optional[Sequence[str]]) -> str:
     return shlex.join(list(command))
 
 
+def windows_needs_shell(command: Optional[Sequence[str]]) -> bool:
+    """Batch commands such as npm.cmd cannot be started directly by CreateProcess."""
+    if os.name != "nt" or not command:
+        return False
+    executable = shutil.which(command[0]) or command[0]
+    return Path(executable).suffix.lower() in (".cmd", ".bat")
+
+
 def execute_command_step(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, str]) -> None:
     command = spec.get("command")
     if not command:
@@ -967,6 +975,7 @@ def execute_command_step(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str
                 list(command),
                 cwd=str(cwd),
                 env=env,
+                shell=windows_needs_shell(command),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
