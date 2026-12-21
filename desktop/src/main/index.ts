@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { StateStore } from './store'
 import { registerIpcHandlers } from './ipc'
 import { CMSCache } from './cmsCache'
+import { configureConfigNetwork, createConfigHttpClient } from './configNetwork'
 
 // Keep Electron's userData at ~/Library/Application Support/MacBox on macOS
 // (matching the Swift prototype's state location).
@@ -90,7 +91,8 @@ app.whenReady().then(async () => {
     allowedPlaybackPermissions.has(permission)
   )
 
-  const store = new StateStore()
+  await configureConfigNetwork()
+  const store = new StateStore(createConfigHttpClient)
   await store.init()
   const cache = new CMSCache({
     cacheDir: store.getCacheDir(),

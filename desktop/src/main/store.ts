@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AppBootstrap, ConfigView, PlaybackCapabilities, SiteView } from '../shared/ipc'
 import {
   DEFAULT_SOURCES_RAW,
+  HttpClient,
   LoadedRepoNode,
   LibraryConfigMeta,
   LibrarySiteDescriptor,
@@ -205,8 +206,10 @@ export class StateStore {
   private stateWarning: string | undefined
   private persistQueue: Promise<void> = Promise.resolve()
   private persistSequence = 0
+  private readonly httpClientFactory: () => HttpClient
 
-  constructor() {
+  constructor(httpClientFactory: () => HttpClient = createFetchHttpClient) {
+    this.httpClientFactory = httpClientFactory
     this.stateDir = process.env.MACBOX_STATE_DIR
       ? path.resolve(process.env.MACBOX_STATE_DIR)
       : app.getPath('userData')
@@ -712,12 +715,12 @@ export class StateStore {
 
   private createLoader(origin: ConfigOrigin): MultiRepoLoader {
     if (origin === 'local') {
-      return new MultiRepoLoader(createFetchHttpClient(), {
+      return new MultiRepoLoader(this.httpClientFactory(), {
         allowFileURLs: true,
         readFileURL: (url) => this.readLocalFileBytes(url)
       })
     }
-    return new MultiRepoLoader(createFetchHttpClient())
+    return new MultiRepoLoader(this.httpClientFactory())
   }
 
   private buildNodeConfig(

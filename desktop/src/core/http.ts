@@ -24,6 +24,8 @@ export interface HttpResponse {
   status: number
   body: Uint8Array
   headers?: Record<string, string>
+  /** Final URL after redirects; callers use it to resolve relative references. */
+  finalUrl?: string
 }
 
 export interface HttpClient {
@@ -155,7 +157,12 @@ export function createFetchHttpClient(options: FetchHttpClientOptions = {}): Htt
           const single = response.headers.get('set-cookie')
           if (single) responseHeaders['set-cookie'] = single
         }
-        return { status: response.status, body: buffer, headers: responseHeaders }
+        return {
+          status: response.status,
+          body: buffer,
+          headers: responseHeaders,
+          finalUrl: response.url || url.toString()
+        }
       } catch (error) {
         if (error instanceof HttpNetworkError) throw error
         throw new HttpNetworkError(describeFetchError(error))

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import {
   HttpClient,
   HttpRequestInit,
@@ -12,7 +13,13 @@ import {
 
 const encoder = new TextEncoder()
 
-function mockClient(handler: (url: string) => { status: number; body: string } | never): {
+function imageWrappedConfig(text: string): Uint8Array {
+  const prefix = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  const payload = encoder.encode(`alFoySJl**${Buffer.from(text, 'utf8').toString('base64')}`)
+  return new Uint8Array([...prefix, ...payload])
+}
+
+function mockClient(handler: (url: string) => { status: number; body: string | Uint8Array; finalUrl?: string } | never): {
   client: HttpClient
   requested: string[]
 } {
@@ -21,7 +28,12 @@ function mockClient(handler: (url: string) => { status: number; body: string } |
     async send(request: HttpRequestInit): Promise<HttpResponse> {
       requested.push(request.url)
       const result = handler(request.url)
-      return { status: result.status, body: encoder.encode(result.body) }
+      const response: HttpResponse = {
+        status: result.status,
+        body: typeof result.body === 'string' ? encoder.encode(result.body) : result.body
+      }
+      if (result.finalUrl !== undefined) response.finalUrl = result.finalUrl
+      return response
     }
   }
   return { client, requested }
@@ -137,6 +149,24 @@ describe('MultiRepoConfigParser', () => {
     expect(text).not.toContain('// comment')
     const doc = MultiRepoConfigParser.parseString(text, base)
     expect(doc.kind).toBe('directory')
+  })
+
+  it('decodes image/base64 multi-repo indexes and rejects HTML or plain images clearly', () => {
+    const doc = MultiRepoConfigParser.parseBytes(
+      imageWrappedConfig('{"name":"图片多仓","urls":[{"name":"子仓","url":"./child.json"}]}'),
+      base
+    )
+    expect(doc.kind).toBe('directory')
+    if (doc.kind === 'directory') {
+      expect(doc.directory.entries[0].resolvedURL).toBe('https://root.example.com/dir/child.json')
+    }
+
+    expect(() => parseMultiRepoString('<!DOCTYPE html><html><title>导航</title></html>')).toThrowError(
+      /HTML 页面，不是 TVBox 配置/
+    )
+    expect(() => MultiRepoConfigParser.parseBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00]))).toThrowError(
+      /服务器返回了图片/
+    )
   })
 })
 
@@ -323,5 +353,48 @@ describe('MultiRepoLoader', () => {
       '/tmp/macbox-local/child.json',
       '/tmp/macbox-local/missing.json'
     ])
+  })
+
+  it('normalizes Unicode hosts and resolves relative children against the final redirect URL', async () => {
+    const { client, requested } = mockClient((url) => {
+      if (url === 'http://www.xn--sss604efuw.cc/tv') {
+        return {
+          status: 200,
+          finalUrl: 'https://cdn.example.com/config/root',
+          body: '{"name":"跳转多仓","urls":[{"name":"子仓","url":"./child"}]}'
+        }
+      }
+      if (url === 'https://cdn.example.com/config/child') {
+        return {
+          status: 200,
+          body: '{"sites":[{"key":"ok","name":"可选择站点","type":1,"api":"https://cms.example.com/api.php/provide/vod/"}]}'
+        }
+      }
+      throw new Error(`Unexpected request ${url}`)
+    })
+    const root = await new MultiRepoLoader(client).loadNode('http://www.饭太硬.cc/tv')
+    expect(root.urlString).toBe('https://cdn.example.com/config/root')
+    expect(root.children[0].urlString).toBe('https://cdn.example.com/config/child')
+    expect(root.children[0].content.kind).toBe('config')
+    expect(requested).toEqual([
+      'http://www.xn--sss604efuw.cc/tv',
+      'https://cdn.example.com/config/child'
+    ])
+  })
+
+  it('loads the preserved 49-site 饭太硬 image/base64 JSONC fixture through the full loader', async () => {
+    const raw = readFileSync(
+      new URL('../../Packages/MacBoxCore/Tests/MacBoxCoreTests/Fixtures/real-fantaiying-49.json', import.meta.url),
+      'utf8'
+    )
+    const { client, requested } = mockClient(() => ({ status: 200, body: imageWrappedConfig(raw) }))
+    const root = await new MultiRepoLoader(client).loadNode('http://www.饭太硬.cc/tv')
+    expect(root.content.kind).toBe('config')
+    if (root.content.kind === 'config') {
+      expect(root.content.config.sites).toHaveLength(49)
+      const wogg = root.content.config.sites.find((site) => site.key === '玩偶')
+      expect(wogg?.compatibility.kind).toBe('woggCloud')
+    }
+    expect(requested).toEqual(['http://www.xn--sss604efuw.cc/tv'])
   })
 })

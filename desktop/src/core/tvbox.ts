@@ -67,6 +67,7 @@ export type TVBoxConfigErrorCode =
   | 'emptyContent'
   | 'invalidEncoding'
   | 'invalidJSON'
+  | 'unsupportedContent'
   | 'invalidRoot'
   | 'missingSites'
   | 'invalidSites'
@@ -91,6 +92,8 @@ export function formatTVBoxConfigError(code: TVBoxConfigErrorCode, detail?: stri
       return '配置文件不是有效的 UTF-8 文本'
     case 'invalidJSON':
       return `配置不是有效的 JSON：${detail ?? ''}`
+    case 'unsupportedContent':
+      return detail ?? '服务器返回的内容不是可识别的 TVBox 配置'
     case 'invalidRoot':
       return '配置根节点必须是 JSON 对象'
     case 'missingSites':
@@ -188,8 +191,17 @@ export function unwrapBase64Payload(text: string): string | undefined {
   const bytes = base64DecodeLenient(payload)
   if (!bytes) return undefined
   const decoded = decodeUtf8(bytes)
-  if (!decoded.includes('"sites"')) return undefined
-  return decoded
+  // FongMi wraps both regular configs and multi-repo indexes. Validate that
+  // the payload is JSON/JSONC without requiring a single-config `sites` key.
+  const normalized = normalizeConfigText(decoded).trim()
+  if (!normalized.startsWith('{') && !normalized.startsWith('[')) return undefined
+  try {
+    const value = JSON.parse(normalized) as unknown
+    if (value !== null && typeof value === 'object') return decoded
+  } catch {
+    // An arbitrary image can contain marker-like bytes; it is not a wrapper.
+  }
+  return undefined
 }
 
 /**
@@ -255,6 +267,20 @@ export function normalizeConfigText(text: string): string {
   return stripJsonComments(value)
 }
 
+function isImageResponse(bytes: Uint8Array): boolean {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) return true
+  if (bytes.length >= 6) {
+    const prefix = String.fromCharCode(...bytes.subarray(0, 6))
+    if (prefix === 'GIF87a' || prefix === 'GIF89a') return true
+  }
+  return bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d
+}
+
 export function decodeConfigTextFromBytes(bytes: Uint8Array): string {
   if (!bytes || bytes.length === 0) {
     throw new TVBoxConfigError('emptyContent')
@@ -263,6 +289,14 @@ export function decodeConfigTextFromBytes(bytes: Uint8Array): string {
   const unwrapped = unwrapBase64Payload(lossy)
   if (unwrapped !== undefined) {
     return normalizeConfigText(unwrapped)
+  }
+  // Content-Type is not authoritative for TVBox sources. Inspect bytes only
+  // after the supported image/base64 wrapper has had a chance to decode.
+  if (isImageResponse(bytes)) {
+    throw new TVBoxConfigError(
+      'unsupportedContent',
+      '服务器返回了图片，但未找到可识别的 TVBox base64 配置内容'
+    )
   }
   const decoded = decodeTextBytes(bytes)
   if (decoded === undefined) {
@@ -512,6 +546,19 @@ export function parseTVBoxConfigJSON(json: JsonValue): TVBoxConfig {
   return parseJsonValue(json)
 }
 
+export function invalidConfigJSONError(text: string, error: unknown): TVBoxConfigError {
+  // Do not echo the document: navigation/error pages can contain sensitive
+  // query data, and raw parser excerpts are not actionable for source users.
+  if (/<\s*(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])/i.test(text.slice(0, 1024))) {
+    return new TVBoxConfigError(
+      'unsupportedContent',
+      '服务器返回 HTML 页面，不是 TVBox 配置（可能是导航页、错误页或访问验证页）'
+    )
+  }
+  const detail = error instanceof Error ? error.message : String(error)
+  return new TVBoxConfigError('invalidJSON', detail)
+}
+
 export function parseTVBoxConfigText(jsonString: string): TVBoxConfig {
   const cleaned = normalizeConfigText(jsonString)
   const trimmed = cleaned.trim()
@@ -520,8 +567,7 @@ export function parseTVBoxConfigText(jsonString: string): TVBoxConfig {
   try {
     value = JSON.parse(trimmed) as JsonValue
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    throw new TVBoxConfigError('invalidJSON', detail)
+    throw invalidConfigJSONError(trimmed, error)
   }
   return parseJsonValue(value)
 }

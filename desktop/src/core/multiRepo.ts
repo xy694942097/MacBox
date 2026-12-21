@@ -13,6 +13,7 @@ import {
   TVBoxConfig,
   TVBoxConfigError,
   decodeConfigTextFromBytes,
+  invalidConfigJSONError,
   normalizeConfigText,
   parseTVBoxConfigJSON
 } from './tvbox'
@@ -379,8 +380,7 @@ export function parseMultiRepoString(jsonString: string, baseURL?: string): Conf
   try {
     value = JSON.parse(trimmed) as JsonValue
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    throw new TVBoxConfigError('invalidJSON', detail)
+    throw invalidConfigJSONError(trimmed, error)
   }
   return parseMultiRepoJSON(value, baseURL)
 }
@@ -441,6 +441,17 @@ function normalizedURLString(urlString: string): string | undefined {
   }
 }
 
+function responseBaseURL(requestedURL: string, finalUrl?: string): string {
+  if (!finalUrl) return requestedURL
+  try {
+    const url = new URL(finalUrl)
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && url.hostname) return url.toString()
+  } catch {
+    // An injected transport returned an invalid final URL; retain the request.
+  }
+  return requestedURL
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message
   return String(error)
@@ -477,17 +488,25 @@ export class MultiRepoLoader {
     ancestorURLs: Set<string> = new Set()
   ): Promise<LoadedRepoNode> {
     const session = new LoaderSession(this, new Set(ancestorURLs))
+    let normalizedURL = url
     let fallback = name
     if (!fallback) {
       try {
         const parsed = new URL(url)
+        normalizedURL = parsed.toString()
         fallback = parsed.host || urlLastPathComponent(url) || url
       } catch {
         fallback = url
       }
+    } else {
+      try {
+        normalizedURL = new URL(url).toString()
+      } catch {
+        // loadEntry reports the original invalid address with a stable name.
+      }
     }
     return session.loadEntry(
-      { name: fallback, rawURL: url, resolvedURL: url },
+      { name: fallback, rawURL: normalizedURL, resolvedURL: normalizedURL },
       url,
       depth
     )
@@ -506,21 +525,14 @@ export class MultiRepoLoader {
     }
     if (!url.hostname) throw new MultiRepoConfigError('invalidURL', url.toString())
     const request = buildHttpRequest(url.toString(), Math.max(this.options.timeoutMs, 25_000))
-    let response
-    try {
-      response = await this.httpClient.send(request)
-    } catch (error) {
-      if (error instanceof Error && error.name === 'HttpNetworkError') {
-        throw new MultiRepoConfigError('invalidURL', error.message)
-      }
-      throw error
-    }
+    const response = await this.httpClient.send(request)
     if (response.status < 200 || response.status >= 300) {
       throw new MultiRepoConfigError('httpStatus', response.status)
     }
     if (response.body.length === 0) throw new MultiRepoConfigError('missingContent')
     const raw = decodeConfigTextFromBytes(response.body)
-    const document = parseMultiRepoString(raw, url.toString())
+    const finalURL = responseBaseURL(url.toString(), response.finalUrl)
+    const document = parseMultiRepoString(raw, finalURL)
     return { rawContent: raw, document }
   }
 }
@@ -624,6 +636,7 @@ class LoaderSession {
     }
 
     this.seen.add(normalized)
+    let responseURL = url
     try {
       const request = buildHttpRequest(url, this.loader.options.timeoutMs)
       const response = await this.loader.httpClient.send(request)
@@ -631,11 +644,14 @@ class LoaderSession {
         throw new MultiRepoConfigError('httpStatus', response.status)
       }
       if (response.body.length === 0) throw new MultiRepoConfigError('missingContent')
+      responseURL = responseBaseURL(url, response.finalUrl)
+      const finalNormalized = normalizedURLString(responseURL) ?? normalized
+      this.seen.add(finalNormalized)
       const raw = decodeConfigTextFromBytes(response.body)
-      const document = parseMultiRepoString(raw, url)
-      return await this.buildLoadedNode(displayName, url, depth, normalized, raw, document)
+      const document = parseMultiRepoString(raw, responseURL)
+      return await this.buildLoadedNode(displayName, responseURL, depth, finalNormalized, raw, document)
     } catch (error) {
-      return this.failedNode(displayName, url, depth, errorMessage(error))
+      return this.failedNode(displayName, responseURL, depth, errorMessage(error))
     }
   }
 

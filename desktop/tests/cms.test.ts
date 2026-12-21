@@ -341,7 +341,7 @@ describe('RemoteConfigService', () => {
     const html = mockHttp(() => ({ body: '<html>nope</html>' }))
     await expect(
       new RemoteConfigService(html.client).fetchConfig('https://config.example.com/tvbox.json')
-    ).rejects.toMatchObject({ code: 'invalidJSON' })
+    ).rejects.toMatchObject({ code: 'unsupportedContent' })
 
     const notFound = mockHttp(() => ({ status: 404, body: 'missing' }))
     await expect(
