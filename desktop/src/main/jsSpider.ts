@@ -6,6 +6,7 @@
  */
 
 import * as fs from 'node:fs/promises'
+import { isIP } from 'node:net'
 import * as path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -23,6 +24,8 @@ import {
   CMSVideoDetail,
   HttpClient,
   HttpMethod,
+  HttpRequestInit,
+  HttpResponse,
   MediaFormat,
   createFetchHttpClient,
   decodeTextBytes,
@@ -101,7 +104,112 @@ function publicError(error: unknown, fallback: string): Error {
   return new Error(truncateMessage(redactSensitiveText(raw || fallback), 320))
 }
 
-function assertHttpURL(raw: string): URL {
+function ipv4Number(value: string): number | undefined {
+  if (isIP(value) !== 4) return undefined
+  return value.split('.').reduce((result, part) => result * 256 + Number(part), 0)
+}
+
+function inIPv4Range(address: number, network: string, prefix: number): boolean {
+  const base = ipv4Number(network)
+  if (base === undefined) return false
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0
+  return ((address & mask) >>> 0) === ((base & mask) >>> 0)
+}
+
+const PRIVATE_IPV4_RANGES: Array<[string, number]> = [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4]
+]
+
+function isPrivateIPv4(address: number): boolean {
+  return PRIVATE_IPV4_RANGES.some(([network, prefix]) => inIPv4Range(address, network, prefix))
+}
+
+function ipv6Bytes(value: string): Uint8Array | undefined {
+  if (isIP(value) !== 6) return undefined
+  let normalized = value.toLowerCase()
+  const lastColon = normalized.lastIndexOf(':')
+  const lastPart = normalized.slice(lastColon + 1)
+  if (lastPart.includes('.')) {
+    const ipv4 = ipv4Number(lastPart)
+    if (ipv4 === undefined) return undefined
+    const high = (ipv4 >>> 16).toString(16)
+    const low = (ipv4 & 0xffff).toString(16)
+    normalized = `${normalized.slice(0, lastColon + 1)}${high}:${low}`
+  }
+  const halves = normalized.split('::')
+  if (halves.length > 2) return undefined
+  const left = halves[0] ? halves[0].split(':') : []
+  const right = halves[1] ? halves[1].split(':') : []
+  const missing = 8 - left.length - right.length
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return undefined
+  const groups = [...left, ...Array.from({ length: missing }, () => '0'), ...right]
+  const bytes = new Uint8Array(16)
+  for (let index = 0; index < groups.length; index += 1) {
+    const group = Number.parseInt(groups[index], 16)
+    bytes[index * 2] = group >>> 8
+    bytes[index * 2 + 1] = group & 0xff
+  }
+  return bytes
+}
+
+function inIPv6Range(address: Uint8Array, network: string, prefix: number): boolean {
+  const base = ipv6Bytes(network)
+  if (!base) return false
+  const wholeBytes = Math.floor(prefix / 8)
+  for (let index = 0; index < wholeBytes; index += 1) {
+    if (address[index] !== base[index]) return false
+  }
+  const remaining = prefix % 8
+  if (remaining === 0) return true
+  const mask = (0xff << (8 - remaining)) & 0xff
+  return (address[wholeBytes] & mask) === (base[wholeBytes] & mask)
+}
+
+const PRIVATE_IPV6_RANGES: Array<[string, number]> = [
+  ['::', 96], // Unspecified, loopback and deprecated IPv4-compatible addresses.
+  ['64:ff9b:1::', 48],
+  ['100::', 64],
+  ['2001::', 32],
+  ['2001:2::', 48],
+  ['2001:10::', 28],
+  ['2001:db8::', 32],
+  ['2002::', 16],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8]
+]
+
+function isPrivateIPv6(hostname: string): boolean {
+  const bytes = ipv6Bytes(hostname)
+  if (!bytes) return true
+  const mapped = bytes.subarray(0, 10).every((value) => value === 0) && bytes[10] === 0xff && bytes[11] === 0xff
+  if (mapped) {
+    const address = (bytes[12] * 2 ** 24) + (bytes[13] * 2 ** 16) + (bytes[14] * 2 ** 8) + bytes[15]
+    return isPrivateIPv4(address)
+  }
+  if (inIPv6Range(bytes, '64:ff9b::', 96)) {
+    const address = (bytes[12] * 2 ** 24) + (bytes[13] * 2 ** 16) + (bytes[14] * 2 ** 8) + bytes[15]
+    if (isPrivateIPv4(address)) return true
+  }
+  return PRIVATE_IPV6_RANGES.some(([network, prefix]) => inIPv6Range(bytes, network, prefix))
+}
+
+/** Exported for sanitized URL-policy tests; no network request is made here. */
+export function assertSpiderHttpURL(raw: string): URL {
   if (raw.length > 4096) throw new Error('Spider 请求地址过长')
   let url: URL
   try {
@@ -113,6 +221,17 @@ function assertHttpURL(raw: string): URL {
     throw new Error('Spider 网络桥仅允许 HTTP(S) 地址')
   }
   if (url.username || Reflect.get(url, 'pass' + 'word')) throw new Error('Spider 请求地址不得包含用户凭据')
+  const hostname = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase()
+  const forbiddenHostname =
+    hostname === 'localhost' || hostname.endsWith('.localhost') ||
+    hostname === 'local' || hostname.endsWith('.local')
+  const ipVersion = isIP(hostname)
+  const forbiddenAddress =
+    (ipVersion === 4 && isPrivateIPv4(ipv4Number(hostname)!)) ||
+    (ipVersion === 6 && isPrivateIPv6(hostname))
+  if (forbiddenHostname || forbiddenAddress) {
+    throw new Error('Spider 网络地址不得指向本机、私网、链路本地或保留地址')
+  }
   url.hash = ''
   return url
 }
@@ -277,7 +396,7 @@ export class JSSpiderService {
         }
         throw new Error('assets:// 依赖缺少配置根目录')
       }
-      if (/^https?:\/\//i.test(reference)) return assertHttpURL(reference).toString()
+      if (/^https?:\/\//i.test(reference)) return assertSpiderHttpURL(reference).toString()
       if (reference.startsWith('file://')) {
         const parsed = new URL(reference)
         return pathToFileURL(await resolveLocal(fileURLPath(parsed))).toString()
@@ -287,9 +406,9 @@ export class JSSpiderService {
         return pathToFileURL(await resolveLocal(path.resolve(path.dirname(basePath), reference))).toString()
       }
       if (baseModule && /^https?:\/\//i.test(baseModule)) {
-        return assertHttpURL(new URL(reference, baseModule).toString()).toString()
+        return assertSpiderHttpURL(new URL(reference, baseModule).toString()).toString()
       }
-      if (target.configURL) return assertHttpURL(new URL(reference, target.configURL).toString()).toString()
+      if (target.configURL) return assertSpiderHttpURL(new URL(reference, target.configURL).toString()).toString()
       if (target.configPath) {
         return pathToFileURL(
           await resolveLocal(path.resolve(path.dirname(target.configPath), reference))
@@ -298,17 +417,62 @@ export class JSSpiderService {
       throw new Error('相对 Spider 脚本缺少远程配置地址或本地配置目录')
     }
 
+    const sendWithRedirects = async (
+      request: HttpRequestInit,
+      accountResponse?: (response: HttpResponse) => void
+    ): Promise<{ response: HttpResponse; finalURL: string }> => {
+      let current = assertSpiderHttpURL(request.url)
+      let method = request.method ?? 'GET'
+      let body = request.body
+      let headers = { ...request.headers }
+      for (let redirectCount = 0; ; ) {
+        checkDeadline()
+        const response = await this.httpClient.send({
+          ...request,
+          url: current.toString(),
+          method,
+          headers,
+          body,
+          redirect: 'manual',
+          timeoutMs: Math.max(1, Math.min(10_000, deadline - Date.now()))
+        })
+        accountResponse?.(response)
+        checkDeadline()
+        if (![301, 302, 303, 307, 308].includes(response.status)) {
+          return { response, finalURL: current.toString() }
+        }
+        if (redirectCount >= 5) throw new Error('Spider 网络重定向超过 5 跳限制')
+        const location = Object.entries(response.headers ?? {})
+          .find(([name]) => name.toLowerCase() === 'location')?.[1]
+        if (!location) throw new Error(`Spider HTTP ${response.status} 响应缺少 Location`)
+        let next: URL
+        try {
+          next = assertSpiderHttpURL(new URL(location, current).toString())
+        } catch (error) {
+          throw publicError(error, 'Spider 重定向地址无效')
+        }
+        redirectCount += 1
+        if ((response.status === 301 || response.status === 302 || response.status === 303) && method === 'POST') {
+          method = 'GET'
+          body = undefined
+          headers = Object.fromEntries(Object.entries(headers).filter(([name]) =>
+            !['content-length', 'content-type', 'transfer-encoding'].includes(name.toLowerCase())
+          ))
+        }
+        current = next
+      }
+    }
+
     const loadById = async (id: string): Promise<LoadedScript> => {
       checkDeadline()
       scriptCount += 1
       if (scriptCount > this.limits.maxScripts) throw new Error('Spider 依赖脚本数量超过限制')
       let bytes: Uint8Array
       if (/^https?:\/\//i.test(id)) {
-        const url = assertHttpURL(id)
-        const response = await this.httpClient.send({
+        const url = assertSpiderHttpURL(id)
+        const { response } = await sendWithRedirects({
           url: url.toString(),
           method: 'GET',
-          timeoutMs: Math.max(1, Math.min(10_000, deadline - Date.now())),
           signal,
           headers: { Accept: 'text/javascript, application/javascript, text/plain, */*' },
           userAgent: 'MacBox/0.3 (JS Spider sandbox)'
@@ -344,7 +508,7 @@ export class JSSpiderService {
       checkDeadline()
       requestCount += 1
       if (requestCount > this.limits.maxRequests) throw new Error('Spider 单次操作网络请求数超过限制')
-      const url = assertHttpURL(rawURL)
+      const url = assertSpiderHttpURL(rawURL)
       const method = String(rawOptions.method ?? 'GET').toUpperCase()
       if (method !== 'GET' && method !== 'POST') {
         throw new Error('Spider 网络桥仅允许 GET/POST 请求')
@@ -374,20 +538,20 @@ export class JSSpiderService {
         body = typeof rawOptions.body === 'string' ? rawOptions.body : JSON.stringify(rawOptions.body)
         if (Buffer.byteLength(body, 'utf8') > 256 * 1024) throw new Error('Spider 请求体超过大小限制')
       }
-      const response = await this.httpClient.send({
+      const { response, finalURL } = await sendWithRedirects({
         url: url.toString(),
         method: method as HttpMethod,
         headers,
         body,
-        timeoutMs: Math.max(1, Math.min(10_000, deadline - Date.now())),
         signal,
         accept: headers.Accept ?? headers.accept ?? '*/*',
         userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? 'MacBox/0.3 (JS Spider sandbox)'
+      }, (current) => {
+        responseBytes += current.body.length
+        if (current.body.length > this.limits.maxResponseBytes || responseBytes > this.limits.maxTotalResponseBytes) {
+          throw new Error('Spider 网络响应超过大小限制')
+        }
       })
-      responseBytes += response.body.length
-      if (response.body.length > this.limits.maxResponseBytes || responseBytes > this.limits.maxTotalResponseBytes) {
-        throw new Error('Spider 网络响应超过大小限制')
-      }
       if (response.status < 200 || response.status >= 400) {
         throw new Error(`Spider 请求失败：HTTP ${response.status}`)
       }
@@ -408,7 +572,7 @@ export class JSSpiderService {
         if (key.toLowerCase() === 'set-cookie') continue
         responseHeaders[key] = value.slice(0, 4096)
       }
-      return JSON.stringify({ content, headers: responseHeaders, status: response.status, url: response.finalUrl ?? url.toString() })
+      return JSON.stringify({ content, headers: responseHeaders, status: response.status, url: finalURL })
     }
 
     try {

@@ -12,7 +12,7 @@ Electron + React + TypeScript 桌面版：在原有 SwiftUI 原型基础上迁�
 - **当前协议子集**：普通全局脚本与 ES module；同步 `init` / `home` / `homeVod` / `category` / `search` / `detail` / `play`，并复用现有 CMS 分类、列表、详情、选集与缓存模型。提供有界 `req`、文本 `fetch`、`http.get/post(...).json()/text()`、基础 drpy2 Cheerio `pdfh/pdfa/pd`、字符串和同步定时器兼容层。异步 Promise 方法、完整浏览器事件循环和全部 drpy2 扩展 API 尚不支持。
 - **依赖边界**：支持远程 HTTP(S) 相对模块、配置根下的 `assets://` 和限制在已导入配置目录内的本地依赖。不会静默改下第三方脚本，也不内置 TVBox 的 `assets://js/lib/*` 副本；配置缺少这些依赖时会明确失败。本地 realpath 与路径包含校验共同阻止目录逃逸。
 - **资源限制**：每次操作使用全新 runtime/context，默认 25 秒、64 MiB QuickJS 堆、1 MiB 栈；另有独立 WASM 内存硬上限，覆盖 QuickJS 不计入堆限制的 `ArrayBuffer` 后备存储。单次最多 16 个请求，单响应 2 MiB、聚合响应 10 MiB；脚本数量/大小和返回值也有上限。HTTP 流达到上限即取消，不先分配完整响应。
-- **能力与播放边界**：guest 没有 Node、process、Buffer、文件系统、Shell、IPC 或云盘凭据对象；console 仅是无输出兼容层。网络桥只允许 HTTP(S) GET/POST，拒绝 URL 凭据和危险请求头，响应不向 guest 暴露 `Set-Cookie`。播放仅接受可校验的公开 MP4/HLS 直链；外部解析、嗅探和自定义媒体请求头明确报错，不绕过登录、DRM、Cloudflare、付费或访问控制。
+- **能力与播放边界**：guest 没有 Node、process、Buffer、文件系统、Shell、IPC 或云盘凭据对象；console 仅是无输出兼容层。网络桥和模块下载只允许公网 HTTP(S) 地址，拒绝 localhost、`.local`、回环、私网、链路本地、保留地址及 IPv4-mapped 私网地址；重定向最多 5 跳并逐跳重新校验。网络桥仅允许 GET/POST，拒绝 URL 凭据和危险请求头，响应不向 guest 暴露 `Set-Cookie`。播放仅接受可校验的公开 MP4/HLS 直链；外部解析、嗅探和自定义媒体请求头明确报错，不绕过登录、DRM、Cloudflare、付费或访问控制。
 
 验证：`tests/jsSpider.test.ts` 使用脱敏 fixture 覆盖模型映射、ES module/drpy2 初始化、HTTP 包装、CSS helper、Node/文件隔离、死循环、QuickJS 堆与 WASM 后备存储上限、请求/响应上限、本地路径逃逸和播放拒绝；`tests/statePersistence.test.ts` 覆盖逐源授权持久化与搜索排除。默认测试不执行远程脚本。
 

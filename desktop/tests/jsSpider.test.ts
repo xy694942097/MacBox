@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { HttpClient, HttpRequestInit, HttpResponse } from '../src/core'
 import { createFetchHttpClient } from '../src/core'
-import { JSSpiderService, type JSSpiderTarget } from '../src/main/jsSpider'
+import { assertSpiderHttpURL, JSSpiderService, type JSSpiderTarget } from '../src/main/jsSpider'
 
 const encoder = new TextEncoder()
 
@@ -43,6 +43,126 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, recursiveOptions)))
 })
 const recursiveOptions = { recursive: true, force: true } as const
+
+describe('JSSpiderService network destination policy', () => {
+  it.each([
+    'http://localhost/rule.js',
+    'http://sub.localhost/rule.js',
+    'http://printer.local/rule.js',
+    'http://127.0.0.1/rule.js',
+    'http://127.1/rule.js',
+    'http://10.0.0.1/rule.js',
+    'http://172.16.0.1/rule.js',
+    'http://172.31.255.255/rule.js',
+    'http://192.168.1.1/rule.js',
+    'http://169.254.169.254/latest',
+    'http://100.64.0.1/rule.js',
+    'http://0.0.0.0/rule.js',
+    'http://224.0.0.1/rule.js',
+    'http://240.0.0.1/rule.js',
+    'http://192.0.2.1/rule.js',
+    'http://198.18.0.1/rule.js',
+    'http://[::1]/rule.js',
+    'http://[::]/rule.js',
+    'http://[fc00::1]/rule.js',
+    'http://[fd12::1]/rule.js',
+    'http://[fe80::1]/rule.js',
+    'http://[::ffff:127.0.0.1]/rule.js',
+    'http://[::ffff:10.0.0.1]/rule.js',
+    'http://[::ffff:a9fe:a9fe]/rule.js'
+  ])('rejects a non-public script or request destination: %s', (rawURL) => {
+    expect(() => assertSpiderHttpURL(rawURL)).toThrow('本机、私网、链路本地或保留地址')
+  })
+
+  it('allows public IPv4, IPv6 and DNS destinations without changing them', () => {
+    expect(assertSpiderHttpURL('https://8.8.8.8/rule.js').toString()).toBe('https://8.8.8.8/rule.js')
+    expect(assertSpiderHttpURL('https://[2606:4700:4700::1111]/rule.js').toString()).toBe('https://[2606:4700:4700::1111]/rule.js')
+    expect(assertSpiderHttpURL('https://fixture.test/rule.js').toString()).toBe('https://fixture.test/rule.js')
+    expect(assertSpiderHttpURL('http://172.32.0.1/rule.js').toString()).toBe('http://172.32.0.1/rule.js')
+    expect(assertSpiderHttpURL('http://100.128.0.1/rule.js').toString()).toBe('http://100.128.0.1/rule.js')
+    expect(assertSpiderHttpURL('https://[::ffff:8.8.8.8]/rule.js').toString()).toBe('https://[::ffff:808:808]/rule.js')
+  })
+
+  it('rejects private module and guest HTTP destinations before sending them', async () => {
+    const requests: HttpRequestInit[] = []
+    const client = fixtureClient({}, requests)
+    const privateModule: JSSpiderTarget = {
+      siteId: 'private-module', name: 'Private module', api: 'http://127.0.0.1/rule.js'
+    }
+    await expect(new JSSpiderService({ httpClient: client }).categories(privateModule))
+      .rejects.toThrow('本机、私网')
+    expect(requests).toHaveLength(0)
+
+    const fixture = target(`globalThis.spider = { home() { return req('http://192.168.1.1/admin') } }`)
+    await expect(new JSSpiderService({ httpClient: fixtureClient(fixture.scripts, requests) }).categories(fixture.target))
+      .rejects.toThrow('本机、私网')
+    expect(requests.map((request) => request.url)).toEqual(['https://fixture.test/rule.js'])
+  })
+
+  it('rejects a redirect to a private address before following it', async () => {
+    const fixture = target(`globalThis.spider = { home() { return req('https://fixture.test/start') } }`)
+    const requests: HttpRequestInit[] = []
+    const client: HttpClient = {
+      async send(request) {
+        requests.push(request)
+        if (request.url === 'https://fixture.test/rule.js') return response(fixture.scripts[request.url], request.url)
+        if (request.url === 'https://fixture.test/start') {
+          return { ...response('', request.url), status: 302, headers: { location: 'http://127.0.0.1/admin' } }
+        }
+        throw new Error('unexpected request')
+      }
+    }
+    await expect(new JSSpiderService({ httpClient: client }).categories(fixture.target))
+      .rejects.toThrow('本机、私网')
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://fixture.test/rule.js',
+      'https://fixture.test/start'
+    ])
+    expect(requests.every((request) => request.redirect === 'manual')).toBe(true)
+  })
+
+  it('rejects more than five redirect hops', async () => {
+    const fixture = target(`globalThis.spider = { home() { return req('https://fixture.test/hop/0') } }`)
+    const requests: HttpRequestInit[] = []
+    const client: HttpClient = {
+      async send(request) {
+        requests.push(request)
+        if (request.url === 'https://fixture.test/rule.js') return response(fixture.scripts[request.url], request.url)
+        const match = request.url.match(/^https:\/\/fixture\.test\/hop\/(\d+)$/)
+        if (match) {
+          const hop = Number(match[1])
+          return { ...response('', request.url), status: 302, headers: { location: `/hop/${hop + 1}` } }
+        }
+        throw new Error('unexpected request')
+      }
+    }
+    await expect(new JSSpiderService({ httpClient: client }).categories(fixture.target))
+      .rejects.toThrow('重定向超过 5 跳')
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://fixture.test/rule.js',
+      ...Array.from({ length: 6 }, (_, hop) => `https://fixture.test/hop/${hop}`)
+    ])
+  })
+
+  it.each([301, 302, 303, 307, 308])('supports HTTP %s redirects with relative Location values', async (status) => {
+    const fixture = target(`globalThis.spider = { home() { return req('https://fixture.test/start') } }`)
+    const requests: HttpRequestInit[] = []
+    const client: HttpClient = {
+      async send(request) {
+        requests.push(request)
+        if (request.url === 'https://fixture.test/rule.js') return response(fixture.scripts[request.url], request.url)
+        if (request.url === 'https://fixture.test/start') {
+          return { ...response('', request.url), status, headers: { location: '/final' } }
+        }
+        if (request.url === 'https://fixture.test/final') return response('{"ok":true}', request.url)
+        throw new Error('unexpected request')
+      }
+    }
+    const raw = await new JSSpiderService({ httpClient: client }).invoke(fixture.target, 'home', [])
+    expect(JSON.parse(raw)).toMatchObject({ status: 200, url: 'https://fixture.test/final', content: '{"ok":true}' })
+  })
+})
+
 
 describe('JSSpiderService model mapping', () => {
   it('maps a plain Spider into existing CMS models and play resolution', async () => {
