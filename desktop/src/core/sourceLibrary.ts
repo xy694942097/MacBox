@@ -10,7 +10,7 @@ export type SiteMoveDirection = 'up' | 'down'
 export type AppAppearanceMode = 'system' | 'light' | 'dark'
 export type AppAccentTheme = 'blue' | 'violet' | 'teal' | 'amber'
 
-export const SITE_ALIAS_MAX_LENGTH = 80
+export const CONFIG_ALIAS_MAX_LENGTH = 80
 
 export interface SourceLibraryPreferences {
   sidebarCollapsed: boolean
@@ -23,8 +23,8 @@ export interface SourceLibraryPreferences {
   appearanceMode: AppAppearanceMode
   accentTheme: AppAccentTheme
   siteFilterMode: SiteFilterMode
-  /** Editable display aliases keyed by site ID. Empty/blank falls back to the original site name. */
-  siteAliases: Record<string, string>
+  /** Editable display aliases keyed by stable config ID. Empty/blank falls back to the original config name or hostname. */
+  configAliases: Record<string, string>
 }
 
 export type SourceLibraryPreferencesPatch = Partial<SourceLibraryPreferences>
@@ -40,7 +40,7 @@ export function defaultSourceLibraryPreferences(): SourceLibraryPreferences {
     appearanceMode: 'system',
     accentTheme: 'blue',
     siteFilterMode: 'available',
-    siteAliases: {}
+    configAliases: {}
   }
 }
 
@@ -76,6 +76,10 @@ function stringRecord(value: unknown): Record<string, string[]> {
   return result
 }
 
+export function normalizeConfigAlias(value: unknown): string {
+  return typeof value === 'string' ? value.trim().slice(0, CONFIG_ALIAS_MAX_LENGTH) : ''
+}
+
 function aliasRecord(value: unknown): Record<string, string> {
   const result: Record<string, string> = {}
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
@@ -84,7 +88,7 @@ function aliasRecord(value: unknown): Record<string, string> {
     const normalizedKey = key.trim()
     if (normalizedKey === '' || normalizedKey.length > 1024) continue
     if (typeof entry !== 'string') continue
-    const alias = entry.trim().slice(0, SITE_ALIAS_MAX_LENGTH)
+    const alias = normalizeConfigAlias(entry)
     if (alias === '') continue
     result[normalizedKey] = alias
     count += 1
@@ -112,7 +116,7 @@ export function normalizeSourceLibraryPreferences(raw: unknown): SourceLibraryPr
     appearanceMode: pickEnum(record.appearanceMode, APPEARANCE_MODES, defaults.appearanceMode),
     accentTheme: pickEnum(record.accentTheme, ACCENT_THEMES, defaults.accentTheme),
     siteFilterMode: pickEnum(record.siteFilterMode, FILTER_MODES, defaults.siteFilterMode),
-    siteAliases: aliasRecord(record.siteAliases)
+    configAliases: aliasRecord(record.configAliases)
   }
 }
 
@@ -143,15 +147,20 @@ export function applySourceLibraryPreferencesPatch(
       patch.siteFilterMode !== undefined
         ? pickEnum(patch.siteFilterMode, FILTER_MODES, current.siteFilterMode)
         : current.siteFilterMode,
-    siteAliases: patch.siteAliases !== undefined ? aliasRecord(patch.siteAliases) : current.siteAliases
+    configAliases: patch.configAliases !== undefined ? aliasRecord(patch.configAliases) : current.configAliases
   }
   return merged
 }
 
-export interface LibraryConfigMeta {
+export interface ConfigDisplaySource {
   id: string
   name: string
   parentId?: string
+  url?: string
+  fileName?: string
+}
+
+export interface LibraryConfigMeta extends ConfigDisplaySource {
   enabled: boolean
   /** True when the configuration is a multi-repo container with child configs. */
   isRepository?: boolean
@@ -163,17 +172,102 @@ export interface LibrarySiteDescriptor {
   configId: string
   configName: string
   name: string
-  /** Optional user-entered alias; the original name/key/api stay untouched. */
-  alias?: string
   key: string
   api: string
   isSupported: boolean
 }
 
-/** Sidebar/sort/query-facing name: trimmed alias when present, otherwise the original name. */
-export function siteDisplayName(descriptor: Pick<LibrarySiteDescriptor, 'name' | 'alias'>): string {
-  const alias = typeof descriptor.alias === 'string' ? descriptor.alias.trim() : ''
-  return alias === '' ? descriptor.name : alias
+function configURLHost(url?: string): string {
+  const trimmed = url?.trim() ?? ''
+  if (trimmed === '') return ''
+  try {
+    return new URL(trimmed).host
+  } catch {
+    return ''
+  }
+}
+
+/** Fallback config label: original config name, otherwise remote hostname or local file name. */
+export function configFallbackName(config: Pick<ConfigDisplaySource, 'name' | 'url' | 'fileName'>): string {
+  const name = config.name.trim()
+  if (name !== '') return name
+  const host = configURLHost(config.url)
+  if (host !== '') return host
+  const fileName = config.fileName?.trim() ?? ''
+  if (fileName !== '') return fileName
+  return '未命名配置'
+}
+
+export function configAliasFor(configId: string, aliases: Record<string, string> | undefined): string {
+  return normalizeConfigAlias(aliases?.[configId])
+}
+
+/** Display name for a whole configuration (alias when set, otherwise fallback name). */
+export function configDisplayName(
+  config: Pick<ConfigDisplaySource, 'id' | 'name' | 'url' | 'fileName'>,
+  aliases: Record<string, string> | undefined
+): string {
+  const alias = configAliasFor(config.id, aliases)
+  return alias !== '' ? alias : configFallbackName(config)
+}
+
+/** Concise source identity (host + path for remote URLs, or local file name). */
+export function configSourceLabel(config: Pick<ConfigDisplaySource, 'url' | 'fileName'>): string {
+  const rawURL = config.url?.trim() ?? ''
+  if (rawURL !== '') {
+    try {
+      const parsed = new URL(rawURL)
+      const pathname = parsed.pathname === '/' ? '' : parsed.pathname
+      return `${parsed.host}${pathname}`
+    } catch {
+      return rawURL
+    }
+  }
+  return config.fileName?.trim() ?? ''
+}
+
+export interface ConfigDisplayInfo {
+  id: string
+  displayName: string
+  originalName: string
+  fallbackName: string
+  alias: string
+  sourceLabel: string
+  /** True when another configuration resolves to the same display name. */
+  duplicate: boolean
+}
+
+export function buildConfigDisplayInfo(
+  configs: ConfigDisplaySource[],
+  preferences: Pick<SourceLibraryPreferences, 'configAliases'>
+): Map<string, ConfigDisplayInfo> {
+  const aliases = preferences.configAliases
+  const base = configs.map((config) => {
+    const alias = configAliasFor(config.id, aliases)
+    const fallbackName = configFallbackName(config)
+    const originalName = config.name.trim() !== '' ? config.name.trim() : fallbackName
+    return {
+      id: config.id,
+      displayName: alias !== '' ? alias : fallbackName,
+      originalName,
+      fallbackName,
+      alias,
+      sourceLabel: configSourceLabel(config)
+    }
+  })
+  const counts = new Map<string, number>()
+  for (const item of base) {
+    const key = item.displayName.toLocaleLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const result = new Map<string, ConfigDisplayInfo>()
+  for (const item of base) {
+    result.set(item.id, {
+      ...item,
+      duplicate: (counts.get(item.displayName.toLocaleLowerCase()) ?? 0) > 1
+    })
+  }
+  return result
 }
 
 export interface SelectionCandidate {
@@ -191,10 +285,17 @@ export interface SidebarFilterCounts {
 
 export interface SidebarSiteGroup {
   configId: string
+  /** Sidebar config display name: alias when set, otherwise original config name/hostname. */
   configName: string
+  /** Stored original config name, retained so aliases stay identifiable. */
+  originalConfigName: string
+  configAlias?: string
+  configSourceHint?: string
+  configNameDuplicate: boolean
   entries: LibrarySiteDescriptor[]
   hiddenByRepoId?: string
   hiddenRepoName?: string
+  hiddenRepoSourceHint?: string
   isHiddenRepo: boolean
   isCollapsed: boolean
   totalSupported: number
@@ -268,7 +369,6 @@ function apiHost(api: string): string {
 function siteMatchesQuery(descriptor: LibrarySiteDescriptor, query: string): boolean {
   const q = normalized(query)
   if (q === '') return true
-  if (siteDisplayName(descriptor).toLowerCase().includes(q)) return true
   if (descriptor.name.toLowerCase().includes(q)) return true
   if (descriptor.key !== '' && descriptor.key.toLowerCase().includes(q)) return true
   if (descriptor.api.toLowerCase().includes(q)) return true
@@ -356,17 +456,13 @@ function ordered(
       return manualOrdered(descriptors, configurationId, preferences)
     case 'name':
       return [...descriptors].sort((lhs, rhs) => {
-        const lhsName = siteDisplayName(lhs)
-        const rhsName = siteDisplayName(rhs)
-        if (lhsName !== rhsName) return compareNames(lhsName, rhsName)
+        if (lhs.name !== rhs.name) return compareNames(lhs.name, rhs.name)
         return lhs.id < rhs.id ? -1 : lhs.id > rhs.id ? 1 : 0
       })
     case 'availability':
       return [...descriptors].sort((lhs, rhs) => {
         if (lhs.isSupported !== rhs.isSupported) return lhs.isSupported ? -1 : 1
-        const lhsName = siteDisplayName(lhs)
-        const rhsName = siteDisplayName(rhs)
-        if (lhsName !== rhsName) return compareNames(lhsName, rhsName)
+        if (lhs.name !== rhs.name) return compareNames(lhs.name, rhs.name)
         return lhs.id < rhs.id ? -1 : lhs.id > rhs.id ? 1 : 0
       })
   }
@@ -454,12 +550,18 @@ export function configParentMap(configs: LibraryConfigMeta[]): Record<string, st
   return map
 }
 
-function rootConfigName(config: LibraryConfigMeta, byId: Map<string, LibraryConfigMeta>): string | undefined {
+function rootConfigName(
+  config: LibraryConfigMeta,
+  byId: Map<string, LibraryConfigMeta>,
+  displays: Map<string, ConfigDisplayInfo>
+): string | undefined {
   const visited = new Set<string>()
   let current: LibraryConfigMeta | undefined = config
   while (current && !visited.has(current.id)) {
     visited.add(current.id)
-    if (!current.parentId) return current.name
+    if (!current.parentId) {
+      return displays.get(current.id)?.displayName ?? configFallbackName(current)
+    }
     current = byId.get(current.parentId)
   }
   return undefined
@@ -506,9 +608,12 @@ export function buildSidebarGroups(
 ): SidebarSiteGroup[] {
   const groups: SidebarSiteGroup[] = []
   const parentMap = configParentMap(configs)
-  const byConfigId = new Map(configs.map((config) => [config.id, config]))
   const byId = new Map(configs.map((config) => [config.id, config]))
+  const displays = buildConfigDisplayInfo(configs, {
+    configAliases: preferences.configAliases
+  })
   const trimmedQuery = query.trim()
+  const trimmedQueryLower = trimmedQuery.toLowerCase()
   const sitesByConfig = new Map<string, LibrarySiteDescriptor[]>()
   for (const site of sites) {
     const list = sitesByConfig.get(site.configId) ?? []
@@ -523,10 +628,19 @@ export function buildSidebarGroups(
     const totalUnsupported = descriptors.length - totalSupported
     const hiddenRepoId = hidingRepoId(config.id, preferences, parentMap)
     const isMultiRepoChild = config.parentId !== undefined
-    const rootName = isMultiRepoChild ? rootConfigName(config, byId) : undefined
+    const display = displays.get(config.id)
+    const configName = display?.displayName ?? configFallbackName(config)
+    const originalConfigName = display?.originalName ?? config.name
+    const configAlias = display?.alias ?? ''
+    const configSourceHint = display?.sourceLabel ?? ''
+    const rootName = isMultiRepoChild ? rootConfigName(config, byId, displays) : undefined
     const base = {
       configId: config.id,
-      configName: config.name,
+      configName,
+      originalConfigName,
+      ...(configAlias !== '' ? { configAlias } : {}),
+      ...(configSourceHint !== '' ? { configSourceHint } : {}),
+      configNameDuplicate: display?.duplicate ?? false,
       entries: [] as LibrarySiteDescriptor[],
       isHiddenRepo: false,
       isCollapsed: false,
@@ -539,17 +653,32 @@ export function buildSidebarGroups(
 
     if (filter === 'hidden') {
       if (hiddenRepoId) {
-        const hiddenRepoName = byConfigId.get(hiddenRepoId)?.name
+        const hiddenDisplay = displays.get(hiddenRepoId)
+        const hiddenConfig = byId.get(hiddenRepoId)
+        const hiddenRepoName =
+          hiddenDisplay?.displayName ?? (hiddenConfig ? configFallbackName(hiddenConfig) : undefined)
+        const hiddenRepoSourceHint = hiddenDisplay?.sourceLabel
         const queryMatches =
-          trimmedQuery === '' ||
-          config.name.toLowerCase().includes(trimmedQuery.toLowerCase()) ||
+          trimmedQueryLower === '' ||
+          configName.toLowerCase().includes(trimmedQueryLower) ||
+          originalConfigName.toLowerCase().includes(trimmedQueryLower) ||
+          (configSourceHint !== '' && configSourceHint.toLowerCase().includes(trimmedQueryLower)) ||
+          (rootName !== undefined && rootName.toLowerCase().includes(trimmedQueryLower)) ||
+          (hiddenRepoName !== undefined && hiddenRepoName.toLowerCase().includes(trimmedQueryLower)) ||
+          (hiddenDisplay !== undefined &&
+            hiddenDisplay.originalName.toLowerCase().includes(trimmedQueryLower)) ||
+          (hiddenRepoSourceHint !== undefined &&
+            hiddenRepoSourceHint.toLowerCase().includes(trimmedQueryLower)) ||
           descriptors.some((site) => siteMatchesQuery(site, trimmedQuery))
         if (queryMatches) {
           groups.push({
             ...base,
             isHiddenRepo: true,
             hiddenByRepoId: hiddenRepoId,
-            ...(hiddenRepoName !== undefined ? { hiddenRepoName } : {})
+            ...(hiddenRepoName !== undefined ? { hiddenRepoName } : {}),
+            ...(hiddenRepoSourceHint !== undefined && hiddenRepoSourceHint !== ''
+              ? { hiddenRepoSourceHint }
+              : {})
           })
         }
       } else {

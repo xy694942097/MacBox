@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CONFIG_ALIAS_MAX_LENGTH,
   SiteSelectionResolver,
   SourceLibraryQuery,
   applySourceLibraryPreferencesPatch,
+  buildConfigDisplayInfo,
   buildSidebarGroups,
+  configAliasFor,
+  configDisplayName,
+  configFallbackName,
+  configSourceLabel,
   defaultSourceLibraryPreferences,
   effectiveSiteFilter,
+  normalizeConfigAlias,
   normalizeSourceLibraryPreferences,
   selectionCandidates,
   sidebarFilterCounts,
-  siteDisplayName,
   type LibraryConfigMeta,
   type LibrarySiteDescriptor,
   type SourceLibraryPreferences
@@ -51,7 +57,8 @@ describe('SourceLibraryPreferences', () => {
       appearanceMode: 'blue',
       accentTheme: 'pink',
       siteFilterMode: 'hidden',
-      siteAliases: { s1: '  我的主站  ', s2: '   ', s3: 42, '  ': 'bad' }
+      configAliases: { 'remote-a': '  老刘贝  ', 'remote-b': '   ', 'remote-c': 42, '  ': 'bad' },
+      siteAliases: { s1: '旧的逐站别名应被忽略' }
     })
     expect(normalized.hiddenSiteIds).toEqual(['s1'])
     expect(normalized.hiddenRepoIds).toEqual(['child-a'])
@@ -61,7 +68,8 @@ describe('SourceLibraryPreferences', () => {
     expect(normalized.appearanceMode).toBe('system')
     expect(normalized.accentTheme).toBe('blue')
     expect(normalized.siteFilterMode).toBe('hidden')
-    expect(normalized.siteAliases).toEqual({ s1: '我的主站' })
+    expect(normalized.configAliases).toEqual({ 'remote-a': '老刘贝' })
+    expect('siteAliases' in normalized).toBe(false)
   })
 
   it('applies partial patches including appearance and accent themes', () => {
@@ -78,19 +86,204 @@ describe('SourceLibraryPreferences', () => {
     expect(patched.sortMode).toBe('name')
     expect(patched.siteFilterMode).toBe('available')
     const withAliases = applySourceLibraryPreferencesPatch(base, {
-      siteAliases: { s1: '  主站别名  ', s2: '', s3: '   ' }
+      configAliases: { 'remote-a': '  老刘贝  ', 'remote-b': '', 'remote-c': '   ' }
     })
-    expect(withAliases.siteAliases).toEqual({ s1: '主站别名' })
-    const cleared = applySourceLibraryPreferencesPatch(withAliases, { siteAliases: {} })
-    expect(cleared.siteAliases).toEqual({})
-    expect(applySourceLibraryPreferencesPatch(cleared, { sortMode: 'name' }).siteAliases).toEqual({})
+    expect(withAliases.configAliases).toEqual({ 'remote-a': '老刘贝' })
+    const cleared = applySourceLibraryPreferencesPatch(withAliases, { configAliases: {} })
+    expect(cleared.configAliases).toEqual({})
+    expect(applySourceLibraryPreferencesPatch(cleared, { sortMode: 'name' }).configAliases).toEqual({})
+  })
+})
+
+describe('configuration aliases', () => {
+  it('normalizes alias input and falls back to original config name or hostname', () => {
+    expect(normalizeConfigAlias('  老刘贝  ')).toBe('老刘贝')
+    expect(normalizeConfigAlias('   ')).toBe('')
+    expect(normalizeConfigAlias(42)).toBe('')
+    expect(normalizeConfigAlias('x'.repeat(CONFIG_ALIAS_MAX_LENGTH + 20))).toHaveLength(CONFIG_ALIAS_MAX_LENGTH)
+    const raw = {
+      id: 'remote-a',
+      name: '单文件远程配置',
+      url: 'https://raw.liucn.cc/box/m.json'
+    }
+    expect(configFallbackName(raw)).toBe('单文件远程配置')
+    expect(configDisplayName(raw, { 'remote-a': '  老刘贝  ' })).toBe('老刘贝')
+    expect(configAliasFor('remote-a', { 'remote-a': ' 老刘贝 ' })).toBe('老刘贝')
+    // Alias is keyed by stable config ID, so refresh/rename keeps it.
+    expect(configDisplayName({ ...raw, name: '刷新后的配置名' }, { 'remote-a': '老刘贝' })).toBe('老刘贝')
+    // Blank/whitespace alias falls back to the original name.
+    expect(configDisplayName(raw, { 'remote-a': '   ' })).toBe('单文件远程配置')
+    expect(configDisplayName(raw, {})).toBe('单文件远程配置')
+    // Missing/blank original name falls back to hostname, then local file name.
+    expect(
+      configDisplayName({ id: 'remote-host', name: '   ', url: 'https://raw.liucn.cc/box/m.json' }, {})
+    ).toBe('raw.liucn.cc')
+    expect(
+      configDisplayName({ id: 'local-a', name: '', fileName: 'my-config.json' }, {})
+    ).toBe('my-config.json')
+    expect(configDisplayName({ id: 'empty', name: '' }, {})).toBe('未命名配置')
+    expect(configSourceLabel(raw)).toBe('raw.liucn.cc/box/m.json')
+    expect(configSourceLabel({ url: 'https://example.com/', fileName: 'ignored.json' })).toBe('example.com')
+    expect(configSourceLabel({ fileName: 'local.json' })).toBe('local.json')
   })
 
-  it('uses trimmed alias for display and falls back to the original name when blank', () => {
-    expect(siteDisplayName({ name: '原始站点', alias: '  别名站点  ' })).toBe('别名站点')
-    expect(siteDisplayName({ name: '原始站点', alias: '' })).toBe('原始站点')
-    expect(siteDisplayName({ name: '原始站点', alias: '   ' })).toBe('原始站点')
-    expect(siteDisplayName({ name: '原始站点' })).toBe('原始站点')
+  it('selects sidebar config display names by stable config ID with fallback and duplicate hints', () => {
+    const aliasConfigs: LibraryConfigMeta[] = [
+      {
+        id: 'remote-a',
+        name: '单文件远程配置',
+        url: 'https://raw.liucn.cc/box/m.json',
+        enabled: true
+      },
+      {
+        id: 'remote-b',
+        name: '另一个远程配置',
+        url: 'https://other.example.com/box/other.json',
+        enabled: true
+      },
+      {
+        id: 'remote-host',
+        name: '   ',
+        url: 'https://host-only.example.com/config.json',
+        enabled: true
+      },
+      {
+        id: 'repo-root',
+        name: '多仓总入口',
+        url: 'https://repo.example.com/list.json',
+        enabled: true,
+        isRepository: true
+      },
+      {
+        id: 'child-a',
+        name: '甲仓',
+        parentId: 'repo-root',
+        url: 'https://repo.example.com/a.json',
+        enabled: true
+      }
+    ]
+    const aliasSites: LibrarySiteDescriptor[] = [
+      { id: 'ra', configId: 'remote-a', configName: '单文件远程配置', name: '站点 A', key: 'a', api: '', isSupported: true },
+      { id: 'rb', configId: 'remote-b', configName: '另一个远程配置', name: '站点 B', key: 'b', api: '', isSupported: true },
+      { id: 'rh', configId: 'remote-host', configName: '   ', name: '主机站点', key: 'h', api: '', isSupported: true },
+      { id: 'ca', configId: 'child-a', configName: '甲仓', name: '子仓站点', key: 'c', api: '', isSupported: true }
+    ]
+    const aliased = buildSidebarGroups(
+      aliasSites,
+      aliasConfigs,
+      prefs({ configAliases: { 'remote-a': '老刘贝', 'repo-root': '我的多仓' } }),
+      'available',
+      ''
+    )
+    const remoteA = aliased.find((group) => group.configId === 'remote-a')!
+    expect(remoteA.configName).toBe('老刘贝')
+    expect(remoteA.originalConfigName).toBe('单文件远程配置')
+    expect(remoteA.configAlias).toBe('老刘贝')
+    expect(remoteA.configSourceHint).toBe('raw.liucn.cc/box/m.json')
+    expect(remoteA.configNameDuplicate).toBe(false)
+    expect(remoteA.entries[0].name).toBe('站点 A')
+
+    const remoteB = aliased.find((group) => group.configId === 'remote-b')!
+    expect(remoteB.configName).toBe('另一个远程配置')
+    expect(remoteB.originalConfigName).toBe('另一个远程配置')
+    expect(remoteB.configAlias).toBeUndefined()
+
+    const hostOnly = aliased.find((group) => group.configId === 'remote-host')!
+    expect(hostOnly.configName).toBe('host-only.example.com')
+
+    const childA = aliased.find((group) => group.configId === 'child-a')!
+    expect(childA.configName).toBe('甲仓')
+    expect(childA.rootName).toBe('我的多仓')
+    expect(childA.entries[0].name).toBe('子仓站点')
+
+    // A child alias changes only that config entry; root alias stays available for multi-repo context.
+    const childAliased = buildSidebarGroups(
+      aliasSites,
+      aliasConfigs,
+      prefs({ configAliases: { 'child-a': '甲仓别名', 'repo-root': '我的多仓' } }),
+      'available',
+      ''
+    )
+    const childAliasGroup = childAliased.find((group) => group.configId === 'child-a')!
+    expect(childAliasGroup.configName).toBe('甲仓别名')
+    expect(childAliasGroup.originalConfigName).toBe('甲仓')
+    expect(childAliasGroup.rootName).toBe('我的多仓')
+
+    // Blank/whitespace aliases fall back rather than hiding the config's fallback name.
+    const blankAlias = buildSidebarGroups(
+      aliasSites,
+      aliasConfigs,
+      prefs({ configAliases: { 'remote-a': '   ', 'remote-host': '' } }),
+      'available',
+      ''
+    )
+    expect(blankAlias.find((group) => group.configId === 'remote-a')!.configName).toBe('单文件远程配置')
+    expect(blankAlias.find((group) => group.configId === 'remote-host')!.configName).toBe('host-only.example.com')
+
+    // Duplicate aliases are allowed and each entry carries a distinct source hint.
+    const duplicatePrefs = prefs({
+      configAliases: { 'remote-a': '老刘贝', 'remote-b': ' 老刘贝 ', 'child-a': '老刘贝' }
+    })
+    const duplicateGroups = buildSidebarGroups(aliasSites, aliasConfigs, duplicatePrefs, 'available', '')
+    const duplicateA = duplicateGroups.find((group) => group.configId === 'remote-a')!
+    const duplicateB = duplicateGroups.find((group) => group.configId === 'remote-b')!
+    const duplicateChild = duplicateGroups.find((group) => group.configId === 'child-a')!
+    expect(duplicateA.configName).toBe('老刘贝')
+    expect(duplicateB.configName).toBe('老刘贝')
+    expect(duplicateChild.configName).toBe('老刘贝')
+    expect(duplicateA.configNameDuplicate).toBe(true)
+    expect(duplicateB.configNameDuplicate).toBe(true)
+    expect(duplicateChild.configNameDuplicate).toBe(true)
+    expect(duplicateA.configSourceHint).toBe('raw.liucn.cc/box/m.json')
+    expect(duplicateB.configSourceHint).toBe('other.example.com/box/other.json')
+    expect(duplicateChild.configSourceHint).toBe('repo.example.com/a.json')
+    expect(configFallbackName(aliasConfigs[2])).toBe('host-only.example.com')
+
+    const info = buildConfigDisplayInfo(aliasConfigs, duplicatePrefs)
+    expect(info.get('remote-a')?.duplicate).toBe(true)
+    expect(info.get('remote-host')?.duplicate).toBe(false)
+  })
+
+  it('keeps hidden repo restore labels aliased without breaking hidden filtering', () => {
+    const hiddenConfigs: LibraryConfigMeta[] = [
+      { id: 'repo-root', name: '多仓总入口', url: 'https://repo.example.com/list.json', enabled: true, isRepository: true },
+      { id: 'child-a', name: '甲仓', parentId: 'repo-root', url: 'https://repo.example.com/a.json', enabled: true }
+    ]
+    const hiddenSites: LibrarySiteDescriptor[] = [
+      { id: 'ca', configId: 'child-a', configName: '甲仓', name: '子仓站点', key: 'c', api: '', isSupported: true }
+    ]
+    const groups = buildSidebarGroups(
+      hiddenSites,
+      hiddenConfigs,
+      prefs({ hiddenRepoIds: ['repo-root'], configAliases: { 'repo-root': '我的多仓' } }),
+      'hidden',
+      ''
+    )
+    expect(groups).toHaveLength(1)
+    expect(groups[0].isHiddenRepo).toBe(true)
+    expect(groups[0].hiddenRepoName).toBe('我的多仓')
+    expect(groups[0].hiddenRepoSourceHint).toBe('repo.example.com/list.json')
+    // Hidden repo search matches the alias, original name, and source hint.
+    for (const query of ['我的多仓', '总入口', 'repo.example.com/list.json']) {
+      expect(
+        buildSidebarGroups(
+          hiddenSites,
+          hiddenConfigs,
+          prefs({ hiddenRepoIds: ['repo-root'], configAliases: { 'repo-root': '我的多仓' } }),
+          'hidden',
+          query
+        )
+      ).toHaveLength(1)
+    }
+    expect(
+      buildSidebarGroups(
+        hiddenSites,
+        hiddenConfigs,
+        prefs({ hiddenRepoIds: ['repo-root'], configAliases: { 'repo-root': '我的多仓' } }),
+        'hidden',
+        '不存在的配置'
+      )
+    ).toHaveLength(0)
   })
 })
 
@@ -102,14 +295,6 @@ describe('SourceLibraryQuery', () => {
     expect(SourceLibraryQuery.matches(sites[2], 'alpha.example.com/api')).toBe(true)
     expect(SourceLibraryQuery.matches(sites[2], 'nope')).toBe(false)
     expect(SourceLibraryQuery.matches(sites[2], '   ')).toBe(true)
-  })
-
-  it('matches aliases while keeping original name, key and api searchable', () => {
-    const aliased = { ...sites[0], alias: '客厅主源' }
-    expect(SourceLibraryQuery.matches(aliased, '客厅')).toBe(true)
-    expect(SourceLibraryQuery.matches(aliased, '360采集')).toBe(true)
-    expect(SourceLibraryQuery.matches(aliased, '360zy')).toBe(true)
-    expect(SourceLibraryQuery.matches(aliased, '360.example.com')).toBe(true)
   })
 
   it('hides a config when itself or an ancestor repository is hidden', () => {
@@ -124,23 +309,23 @@ describe('SourceLibraryQuery', () => {
 
   it('orders manually, by name, and by availability with manual fallback', () => {
     const presetSites = sites.filter((site) => site.configId === 'preset')
-    const aliasOrder: LibrarySiteDescriptor[] = [
-      { id: 'a', configId: 'preset', configName: '预置', name: 'Beta', alias: 'Zulu', key: 'b', api: '', isSupported: false },
-      { id: 'b', configId: 'preset', configName: '预置', name: 'Alpha', alias: '   ', key: 'a', api: '', isSupported: true }
+    const orderSites: LibrarySiteDescriptor[] = [
+      { id: 'a', configId: 'preset', configName: '预置', name: 'Beta', key: 'b', api: '', isSupported: false },
+      { id: 'b', configId: 'preset', configName: '预置', name: 'Alpha', key: 'a', api: '', isSupported: true }
     ]
     expect(
-      SourceLibraryQuery.ordered(aliasOrder, 'preset', prefs({ sortMode: 'name' })).map(siteDisplayName)
-    ).toEqual(['Alpha', 'Zulu'])
+      SourceLibraryQuery.ordered(orderSites, 'preset', prefs({ sortMode: 'name' })).map((site) => site.name)
+    ).toEqual(['Alpha', 'Beta'])
     expect(
-      SourceLibraryQuery.ordered(aliasOrder, 'preset', prefs({ sortMode: 'availability' })).map(siteDisplayName)
-    ).toEqual(['Alpha', 'Zulu'])
-    const availabilityAlias: LibrarySiteDescriptor[] = [
-      { id: 'a', configId: 'preset', configName: '预置', name: 'Beta', alias: 'Zulu', key: 'b', api: '', isSupported: true },
-      { id: 'b', configId: 'preset', configName: '预置', name: 'Alpha', alias: '', key: 'a', api: '', isSupported: false }
+      SourceLibraryQuery.ordered(orderSites, 'preset', prefs({ sortMode: 'availability' })).map((site) => site.name)
+    ).toEqual(['Alpha', 'Beta'])
+    const availabilitySites: LibrarySiteDescriptor[] = [
+      { id: 'a', configId: 'preset', configName: '预置', name: 'Beta', key: 'b', api: '', isSupported: true },
+      { id: 'b', configId: 'preset', configName: '预置', name: 'Alpha', key: 'a', api: '', isSupported: false }
     ]
     expect(
-      SourceLibraryQuery.ordered(availabilityAlias, 'preset', prefs({ sortMode: 'availability' })).map(siteDisplayName)
-    ).toEqual(['Zulu', 'Alpha'])
+      SourceLibraryQuery.ordered(availabilitySites, 'preset', prefs({ sortMode: 'availability' })).map((site) => site.name)
+    ).toEqual(['Beta', 'Alpha'])
     const manual = SourceLibraryQuery.ordered(
       presetSites,
       'preset',

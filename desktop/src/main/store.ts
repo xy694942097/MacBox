@@ -25,6 +25,7 @@ import {
   configParentMap,
   createFetchHttpClient,
   isSupportedSite,
+  normalizeConfigAlias,
   normalizeSourceLibraryPreferences,
   parseDefaultSources,
   parseMultiRepoString,
@@ -356,6 +357,8 @@ export class StateStore {
       }
       if (config.parentId) meta.parentId = config.parentId
       if (config.lastError) meta.lastError = config.lastError
+      if (config.url) meta.url = config.url
+      if (config.fileName) meta.fileName = config.fileName
       return meta
     })
   }
@@ -469,7 +472,7 @@ export class StateStore {
         siteOrderByRepo: Object.fromEntries(
           Object.entries(this.state.preferences?.siteOrderByRepo ?? {}).map(([key, value]) => [key, [...value]])
         ),
-        siteAliases: { ...(this.state.preferences?.siteAliases ?? {}) }
+        configAliases: { ...(this.state.preferences?.configAliases ?? {}) }
       },
       playback: PLAYBACK_CAPABILITIES
     }
@@ -532,7 +535,7 @@ export class StateStore {
     prefs.collapsedRepoIds = prefs.collapsedRepoIds.filter((id) => !ids.has(id))
     prefs.hiddenSiteIds = prefs.hiddenSiteIds.filter((id) => !removedSiteIds.has(id))
     for (const id of ids) delete prefs.siteOrderByRepo[id]
-    for (const siteId of removedSiteIds) delete prefs.siteAliases[siteId]
+    for (const id of ids) delete prefs.configAliases[id]
   }
 
   async removeConfig(configId: string): Promise<void> {
@@ -829,7 +832,7 @@ export class StateStore {
     return replacement
   }
 
-  async addRemoteConfig(rawUrl: string): Promise<void> {
+  async addRemoteConfig(rawUrl: string, rawAlias?: string): Promise<void> {
     let url: URL
     try {
       url = new URL(rawUrl.trim())
@@ -849,7 +852,15 @@ export class StateStore {
     const existingRoot = this.state.configs.find(
       (config) => !config.parentId && config.kind !== 'preset' && config.url && sameRemoteUrl(config.url, urlString)
     )
-    this.installRootNode(rootNode, 'remote', { url: urlString }, existingRoot)
+    const replacement = this.installRootNode(rootNode, 'remote', { url: urlString }, existingRoot)
+    const alias = normalizeConfigAlias(rawAlias)
+    if (alias !== '') {
+      const preferences = this.getPreferences()
+      this.state.preferences = {
+        ...preferences,
+        configAliases: { ...preferences.configAliases, [replacement[0].id]: alias }
+      }
+    }
     this.reconcileSelection()
     await this.persist()
   }

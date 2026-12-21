@@ -131,8 +131,9 @@ export function registerIpcHandlers(
 
   handle(IPC_CHANNELS.bootstrap, async () => store.bootstrapPayload())
 
-  handle(IPC_CHANNELS.addRemoteConfig, async (_event, rawUrl) => {
+  handle(IPC_CHANNELS.addRemoteConfig, async (_event, rawUrl, rawAlias) => {
     const url = requireString(rawUrl, '配置地址', 2048)
+    const alias = optionalString(rawAlias, 200)
     let parsed: URL
     try {
       parsed = new URL(url)
@@ -142,7 +143,7 @@ export function registerIpcHandlers(
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new Error('仅支持 HTTP(S) 配置地址')
     }
-    await store.addRemoteConfig(url)
+    await store.addRemoteConfig(url, alias)
     return store.bootstrapPayload()
   })
 
@@ -219,15 +220,15 @@ export function registerIpcHandlers(
       if (typeof record.accentTheme !== 'string') throw new Error('主题色设置参数无效')
       allowed.accentTheme = record.accentTheme as SourceLibraryPreferencesPatch['accentTheme']
     }
-    if ('siteAliases' in record) {
-      const value = record.siteAliases
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('源别名参数无效')
-      for (const [siteId, alias] of Object.entries(value as Record<string, unknown>)) {
-        if (siteId.trim().length === 0 || siteId.length > 1024 || typeof alias !== 'string' || alias.length > 200) {
-          throw new Error('源别名参数无效')
+    if ('configAliases' in record) {
+      const value = record.configAliases
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('配置别名参数无效')
+      for (const [configId, alias] of Object.entries(value as Record<string, unknown>)) {
+        if (configId.trim().length === 0 || configId.length > 1024 || typeof alias !== 'string' || alias.length > 200) {
+          throw new Error('配置别名参数无效')
         }
       }
-      allowed.siteAliases = value as Record<string, string>
+      allowed.configAliases = value as Record<string, string>
     }
     if ('siteOrderByRepo' in record) {
       const value = record.siteOrderByRepo

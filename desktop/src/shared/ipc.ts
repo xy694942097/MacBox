@@ -163,7 +163,7 @@ export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 export interface MacBoxBridge {
   bootstrap(): Promise<AppBootstrap>
-  addRemoteConfig(url: string): Promise<AppBootstrap>
+  addRemoteConfig(url: string, alias?: string): Promise<AppBootstrap>
   importLocalConfig(): Promise<AppBootstrap>
   refreshConfigs(): Promise<AppBootstrap>
   refreshConfig(configId: string): Promise<AppBootstrap>

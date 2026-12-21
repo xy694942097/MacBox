@@ -2579,110 +2579,62 @@ input[type='range'].volume-slider:hover::-webkit-slider-thumb {
   border-color: var(--border-strong);
 }
 
-.alias-editor {
+.config-alias-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   margin-top: 12px;
-}
-
-.config-item > .alias-editor {
   padding-left: 23px;
 }
 
-.config-child .alias-editor {
+.config-child .config-alias-field {
   padding-left: 0;
 }
 
-.alias-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 4px 7px;
-  margin-left: -7px;
-  color: var(--text-secondary);
+.config-alias-field label {
+  flex: none;
   font-size: 11.5px;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.alias-toggle:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.config-item > .alias-editor > .alias-toggle {
-  margin-left: -7px;
-}
-
-.alias-count {
-  font-size: 10px;
   color: var(--text-tertiary);
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  padding: 0 6px;
-  line-height: 16px;
 }
 
-.alias-list {
-  margin-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.alias-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(150px, 210px);
-  gap: 12px;
-  align-items: center;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--surface-panel) 55%, transparent);
-  border: 1px solid var(--border-subtle);
-}
-
-.alias-original {
-  min-width: 0;
-}
-
-.alias-original-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.alias-original-meta {
-  font-size: 10.5px;
-  color: var(--text-tertiary);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.alias-input {
-  width: 100%;
+.config-alias-field input {
+  width: 190px;
+  max-width: 55%;
   background: var(--surface-input);
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  padding: 7px 10px;
+  padding: 6px 10px;
   font-size: 12px;
   color: var(--text-primary);
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.alias-input::placeholder {
+.config-alias-field input::placeholder {
   color: var(--text-tertiary);
 }
 
-.alias-input:focus {
+.config-alias-field input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-dim);
+}
+
+.config-alias-field input:disabled {
+  opacity: 0.65;
+}
+
+.config-alias-hint {
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-original-name {
+  color: var(--text-secondary);
 }
 
 .config-children {
@@ -2724,6 +2676,12 @@ input[type='range'].volume-slider:hover::-webkit-slider-thumb {
 .config-add-row input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-dim);
+}
+
+.config-add-row .config-alias-add-input {
+  flex: 0 1 160px;
+  min-width: 120px;
+  max-width: 190px;
 }
 
 .config-footer-actions {

@@ -282,9 +282,7 @@ export default function App(): JSX.Element {
     selectedSite?.compatibility.kind === 'appleCMSJSON' ||
     selectedSite?.compatibility.kind === 'woggCloud'
   const searchPlaceholder = canSearch ? '搜索影片' : '当前站点不支持搜索'
-  const selectedDisplayName = selectedSite
-    ? bootstrap.preferences.siteAliases[selectedSite.id]?.trim() || selectedSite.name
-    : 'MacBox'
+  const selectedDisplayName = selectedSite ? selectedSite.name : 'MacBox'
 
   return (
     <div className="app-shell" data-testid="app-shell">
@@ -431,8 +429,8 @@ export default function App(): JSX.Element {
             applyBootstrap(next)
             return next
           }}
-          onAddRemote={async (url) => {
-            const next = await api.addRemoteConfig(url)
+          onAddRemote={async (url, alias) => {
+            const next = await api.addRemoteConfig(url, alias)
             applyBootstrap(next)
             return next
           }}

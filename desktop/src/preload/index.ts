@@ -31,7 +31,8 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 const bridge: MacBoxBridge = {
   platform: process.platform,
   bootstrap: () => invoke<AppBootstrap>('macbox:app:bootstrap'),
-  addRemoteConfig: (url: string) => invoke<AppBootstrap>('macbox:config:add-remote', url),
+  addRemoteConfig: (url: string, alias?: string) =>
+    invoke<AppBootstrap>('macbox:config:add-remote', url, alias),
   importLocalConfig: () => invoke<AppBootstrap>('macbox:config:import-local'),
   refreshConfigs: () => invoke<AppBootstrap>('macbox:config:refresh'),
   refreshConfig: (configId: string) => invoke<AppBootstrap>('macbox:config:refresh-one', configId),
