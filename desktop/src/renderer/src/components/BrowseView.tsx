@@ -68,12 +68,20 @@ export function BrowseView({
   }
 
   const isWogg = site.compatibility.kind === 'woggCloud'
+  let requestHost = ''
+  if ('baseURL' in site.compatibility) {
+    try {
+      requestHost = new URL(site.compatibility.baseURL).host
+    } catch {
+      requestHost = '地址无效'
+    }
+  }
 
   if (site.compatibility.kind === 'woggCloud' && !isSearch) {
     return (
       <div className="banner warn" data-testid="wogg-banner">
         <strong>玩偶哥哥</strong>
-        <div className="banner-line">在上方搜索影片；仅解析公开分享，不登录、不转存。</div>
+        <div className="banner-line">在上方搜索影片；公开分享解析本身无需登录，不转存。</div>
         <details className="banner-details">
           <summary>格式与限制</summary>
           <div className="banner-details-body">
@@ -134,7 +142,13 @@ export function BrowseView({
 
       {error && (
         <div className="banner error" data-testid="list-error">
-          {error}
+          <strong data-testid="list-error-site">
+            站点“{site.name}”{requestHost ? `（${requestHost}）` : ''}请求失败
+          </strong>
+          <div className="banner-line" data-testid="list-error-reason">{error}</div>
+          <div className="banner-meta" data-testid="list-error-switch-hint">
+            可从左侧切换其他可用站点；当前站点的失败不会影响其他 CMS。
+          </div>
         </div>
       )}
 

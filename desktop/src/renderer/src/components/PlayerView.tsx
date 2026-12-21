@@ -74,6 +74,12 @@ function episodeIsPlayable(rawURL: string): boolean {
   return !!huyaEpisodeRoom(rawURL) || isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${Math.ceil(bytes / 1024)} KB`
+}
+
 export function PlayerView({
   site,
   detail,
@@ -101,6 +107,13 @@ export function PlayerView({
   const [retryToken, setRetryToken] = useState(0)
   const [resolvedInfo, setResolvedInfo] = useState<ResolvedPlaybackView | null>(null)
   const [resolving, setResolving] = useState(false)
+  const [cleaningTemporary, setCleaningTemporary] = useState(false)
+  const [cleanupMessage, setCleanupMessage] = useState<string>()
+  const [debugLog, setDebugLog] = useState<Array<{ id: number; time: string; message: string }>>([])
+  const [videoDimensions, setVideoDimensions] = useState({ width: 0, height: 0 })
+  const debugIDRef = useRef(0)
+  const dimensionsRef = useRef('')
+  const cleanedSessionsRef = useRef(new Set<string>())
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const [hud, setHud] = useState<'play' | 'pause' | null>(null)
@@ -122,6 +135,16 @@ export function PlayerView({
   const keyboardFocusRef = useRef(false)
   isFullscreenRef.current = isFullscreen
   snapshotStateRef.current = snapshot.state
+
+  const addDebug = useCallback((message: string) => {
+    debugIDRef.current += 1
+    const entry = {
+      id: debugIDRef.current,
+      time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      message
+    }
+    setDebugLog((current) => [...current.slice(-79), entry])
+  }, [])
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -284,6 +307,40 @@ export function PlayerView({
   }, [danmakuResult])
 
   useEffect(() => {
+    addDebug(`播放状态：${STATE_LABELS[snapshot.state]}`)
+  }, [snapshot.state, addDebug])
+
+  useEffect(() => {
+    if (!resolvedInfo) return
+    addDebug(`播放路线：${resolvedInfo.qualityLabel}`)
+    if (resolvedInfo.officialPreviewNotice) addDebug(resolvedInfo.officialPreviewNotice)
+    const temporary = resolvedInfo.temporaryPlayback
+    if (temporary) {
+      addDebug(`临时副本：${temporary.fileName} · ${formatFileSize(temporary.size)} · ${temporary.parentID} · ${temporary.fileID}`)
+    }
+  }, [resolvedInfo, addDebug])
+
+  useEffect(() => {
+    if (cleanupMessage) addDebug(`清理结果：${cleanupMessage}`)
+  }, [cleanupMessage, addDebug])
+
+  useEffect(() => {
+    if (localError) addDebug(`错误：${localError}`)
+  }, [localError, addDebug])
+
+  useEffect(() => {
+    const video = hostRef.current?.querySelector('video')
+    const width = video?.videoWidth ?? 0
+    const height = video?.videoHeight ?? 0
+    setVideoDimensions({ width, height })
+    const key = width > 0 && height > 0 ? `${width}×${height}` : ''
+    if (key && key !== dimensionsRef.current) {
+      dimensionsRef.current = key
+      addDebug(`实际解码：${key}${Number.isFinite(snapshot.duration) ? ` · ${formatTime(snapshot.duration)}` : ''}`)
+    }
+  }, [snapshot.state, snapshot.duration, addDebug])
+
+  useEffect(() => {
     const onChange = () => {
       // Element Fullscreen API only: normal window fullscreen must not be
       // mistaken for the immersive player surface.
@@ -376,6 +433,7 @@ export function PlayerView({
     setLocalError(undefined)
     setResolvedInfo(null)
     setResolving(false)
+    setCleanupMessage(undefined)
     const needsResolution = isWoggEpisode(episode.rawURL) || site.compatibility.kind === 'huyaLive'
     const run = async () => {
       try {
@@ -422,6 +480,54 @@ export function PlayerView({
       cancelled = true
     }
   }, [engine, site.id, site.compatibility.kind, source?.id, episode?.id, episode?.rawURL, retryToken])
+
+  const cleanupTemporaryPlayback = useCallback(async (): Promise<boolean> => {
+    const temporary = resolvedInfo?.temporaryPlayback
+    if (!temporary || cleanedSessionsRef.current.has(temporary.sessionID)) return true
+    setCleaningTemporary(true)
+    setCleanupMessage(undefined)
+    try {
+      const result = await window.macbox.cloudCleanupTemporaryPlayback(temporary.sessionID)
+      cleanedSessionsRef.current.add(temporary.sessionID)
+      setResolvedInfo((current) => current?.temporaryPlayback?.sessionID === temporary.sessionID
+        ? { ...current, temporaryPlayback: undefined }
+        : current)
+      setCleanupMessage(result.message)
+      return true
+    } catch (error) {
+      setLocalError(toErrorMessage(error))
+      return false
+    } finally {
+      setCleaningTemporary(false)
+    }
+  }, [resolvedInfo?.temporaryPlayback])
+
+  // Last-resort cleanup for an unmount initiated outside the player controls.
+  // Explicit navigation awaits cleanup below so any failure remains visible.
+  useEffect(() => {
+    const sessionID = resolvedInfo?.temporaryPlayback?.sessionID
+    if (!sessionID) return
+    return () => {
+      if (cleanedSessionsRef.current.has(sessionID)) return
+      void window.macbox.cloudCleanupTemporaryPlayback(sessionID).catch(() => undefined)
+    }
+  }, [resolvedInfo?.temporaryPlayback?.sessionID])
+
+  useEffect(() => {
+    if (snapshot.state === 'ended' && resolvedInfo?.temporaryPlayback && !cleaningTemporary) {
+      void cleanupTemporaryPlayback()
+    }
+  }, [snapshot.state, resolvedInfo?.temporaryPlayback, cleaningTemporary, cleanupTemporaryPlayback])
+
+  const handleBack = async () => {
+    if (cleaningTemporary) return
+    if (await cleanupTemporaryPlayback()) onBack()
+  }
+
+  const navigateAfterCleanup = async (nextSourceIndex: number, nextEpisodeIndex: number) => {
+    if (cleaningTemporary) return
+    if (await cleanupTemporaryPlayback()) onNavigate(nextSourceIndex, nextEpisodeIndex)
+  }
 
   const togglePlay = () => {
     if (snapshot.state === 'playing') {
@@ -512,14 +618,14 @@ export function PlayerView({
     if (!source) return
     const nextIndex = safeEpisodeIndex + delta
     if (nextIndex < 0 || nextIndex >= source.episodes.length) return
-    onNavigate(safeSourceIndex, nextIndex)
+    void navigateAfterCleanup(safeSourceIndex, nextIndex)
   }
 
   const selectSource = (index: number) => {
     const nextSource = detail.playSources[index]
     if (!nextSource) return
     const firstPlayable = nextSource.episodes.findIndex((item) => episodeIsPlayable(item.rawURL))
-    onNavigate(index, firstPlayable >= 0 ? firstPlayable : 0)
+    void navigateAfterCleanup(index, firstPlayable >= 0 ? firstPlayable : 0)
   }
 
   useEffect(() => {
@@ -605,7 +711,7 @@ export function PlayerView({
           changeEpisode(1)
           break
         case 'Escape':
-          onBack()
+          void handleBack()
           break
         default:
           break
@@ -637,7 +743,7 @@ export function PlayerView({
     resolvedInfo?.format ?? (isHuya ? { kind: 'm3u8' } : isWogg ? { kind: 'httpOther' } : classifyMediaURL(episode.rawURL))
   const errorText = snapshot.error ?? localError
   const statusText =
-    errorText ?? (resolving ? '正在获取播放地址…' : STATE_LABELS[snapshot.state])
+    errorText ?? (resolving ? '正在准备播放…' : STATE_LABELS[snapshot.state])
   const engineCaps = engine.capabilities()
   const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
   const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0
@@ -649,9 +755,9 @@ export function PlayerView({
   const playing = snapshot.state === 'playing'
 
   return (
-    <div className="player-view" data-testid="player-view">
+    <div className="player-view" data-testid="player-view" data-resolving={resolving}>
       <div className="player-head">
-        <button type="button" className="btn small ghost back-button" onClick={onBack} data-testid="player-back">
+        <button type="button" className="btn small ghost back-button" onClick={() => void handleBack()} data-testid="player-back">
           <Icon name="chevron-left" size={14} />
           返回详情
         </button>
@@ -671,11 +777,6 @@ export function PlayerView({
       {isHuya && errorText && (
         <div className="banner warn">
           应用内直播未能播放。<a href={`https://www.huya.com/${detail.summary.id}`} target="_blank" rel="noreferrer">在虎牙官网观看</a>
-        </div>
-      )}
-      {resolvedInfo?.officialPreviewNotice && (
-        <div className="banner warn" data-testid="preview-notice" style={{ marginBottom: 12 }}>
-          {resolvedInfo.officialPreviewNotice}
         </div>
       )}
 
@@ -990,7 +1091,7 @@ export function PlayerView({
                       : itemFormat.reason
                 }
               }}
-              onSelect={(index) => onNavigate(safeSourceIndex, index)}
+              onSelect={(index) => void navigateAfterCleanup(safeSourceIndex, index)}
               buttonTestId="player-episode-button"
               gridTestId="player-episode-grid"
               className="player-episode-grid"
@@ -1139,6 +1240,41 @@ export function PlayerView({
           </details>
         </aside>
       </div>
+
+      <details className="player-diagnostics" data-testid="player-diagnostics">
+        <summary>
+          <span>诊断日志</span>
+          <span className="player-diagnostics-count">{debugLog.length}</span>
+        </summary>
+        <div className="player-diagnostics-body">
+          <div className="player-diagnostics-summary">
+            <span>实际解码：{videoDimensions.width > 0 ? `${videoDimensions.width}×${videoDimensions.height}` : '等待元数据'}</span>
+            <span>位置：{formatTime(snapshot.currentTime)} / {formatTime(snapshot.duration)}</span>
+            <button type="button" className="btn small ghost" onClick={() => setDebugLog([])}>清空</button>
+          </div>
+          {resolvedInfo?.temporaryPlayback && (
+            <div
+              className="player-diagnostics-copy"
+              data-testid="temporary-playback"
+              data-session-id={resolvedInfo.temporaryPlayback.sessionID}
+              data-temp-file-id={resolvedInfo.temporaryPlayback.fileID}
+              data-parent-id={resolvedInfo.temporaryPlayback.parentID}
+              data-file-size={resolvedInfo.temporaryPlayback.size}
+            >
+              临时副本：{resolvedInfo.temporaryPlayback.fileName} · {formatFileSize(resolvedInfo.temporaryPlayback.size)} · {resolvedInfo.temporaryPlayback.fileID}
+              {cleaningTemporary ? ' · 正在清理' : ''}
+            </div>
+          )}
+          <div className="player-diagnostics-log" data-testid="player-diagnostics-log">
+            {debugLog.length === 0 ? <div className="player-diagnostics-empty">暂无日志</div> : debugLog.map((entry) => (
+              <div className="player-diagnostics-entry" key={entry.id}>
+                <time>{entry.time}</time>
+                <span>{entry.message}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </details>
     </div>
   )
 }

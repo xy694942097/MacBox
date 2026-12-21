@@ -2,9 +2,10 @@
  * Stable cloud-drive provider contracts shared by Wogg and future desktop
  * integrations, ported from CloudDriveProvider.swift.
  *
- * Phase 1 only ships these interfaces and protocol types; no authenticated
- * cloud-drive client, cookie storage, save/transfer or delete operation exists
- * in the Electron desktop build yet.
+ * Public-share reads are unauthenticated by default. When signed-in Aliyun
+ * share-original playback is unavailable, the user's current default policy
+ * permits one exact-file temporary copy with session-scoped ordinary deletion.
+ * No credential or blanket file-operation capability is exposed to renderer.
  */
 
 import { classifyMediaURL, MediaFormat } from './media'
@@ -42,11 +43,35 @@ export interface CloudDriveShareListing {
   skippedDirectoryCount: number
 }
 
+export interface CloudDriveTemporaryTransferConfirmation {
+  confirmed: true
+  shareID: string
+  fileID: string
+  driveID: string
+  fileName: string
+  size: number
+}
+
+export interface CloudDriveTemporaryCopy {
+  driveID: string
+  fileID: string
+  parentID: 'root'
+  fileName: string
+  size: number
+}
+
+export interface CloudDriveTemporaryCopyCleanup {
+  fileID: string
+  state: 'trashed' | 'notFound'
+}
+
 export interface CloudDrivePlaybackInfo {
   provider: CloudDriveProviderKind
   url: string
   format: string
   qualityLabel: string
+  /** Optional route-specific notice, without credentials or signed URLs. */
+  notice?: string
   resolution?: string
   width?: number
   height?: number
@@ -55,17 +80,26 @@ export interface CloudDrivePlaybackInfo {
   codec?: string
   right?: string
   transcodingStatus?: string
+  /** Main-only record of the one copy created by this playback request. */
+  temporaryCopy?: CloudDriveTemporaryCopy
+  /** Main-only cleanup closure; never serialized to the renderer. */
+  cleanupTemporaryCopy?: () => Promise<CloudDriveTemporaryCopyCleanup>
 }
 
 export interface CloudDrivePlaybackOptions {
   /** Optional signed-in session cookie. Public-share playback works without it. */
   cookie?: string
+  /** Main-process-only official consumer token; never exposed through IPC views. */
+  accessToken?: string
+  /** Main-process own drive ID for the default original-playback policy. */
+  ownDriveID?: string
+  /** Exact main-built identity guard; never accepted from renderer IPC. */
+  temporaryTransfer?: CloudDriveTemporaryTransferConfirmation
 }
 
 /**
- * Shared contract implemented by Quark, Aliyun and UC clients. Implementations
- * must only read public share metadata and playback URLs; they must never
- * save, transfer, delete or modify files in the user's own drive.
+ * Shared contract implemented by Quark, Aliyun and UC clients. Writes, when
+ * supported, require exact-file confirmation and are scoped to that operation.
  */
 export interface CloudDriveShareProvider {
   readonly providerKind: CloudDriveProviderKind
@@ -233,7 +267,7 @@ export function cloudPreviewNotice(provider: CloudDriveProviderKind): string {
     case 'quark':
       return '夸克网盘公开分享仅使用官方匿名预览接口，实际可播放时长以返回的播放列表为准（历史上多为约 2 分钟预览）；不登录、不转存、不写入或删除网盘文件。'
     case 'aliyun':
-      return '阿里云盘公开分享通常为官方试看（约 2 分钟，具体以网盘返回为准）；完整播放需在官方客户端保存到本人网盘，本应用不执行保存、写入或删除操作。'
+      return '阿里云盘公开分享仅使用官方匿名只读接口，实际可播放时长以返回的播放列表为准；本应用不使用账号令牌获取额外权限，也不执行转存、保存、写入或删除操作。'
     case 'uc':
       return 'UC 网盘公开分享预览时长因文件而异（部分约 2 分钟，部分较完整，以实际播放列表为准）；不登录、不转存、不写入或删除网盘文件。'
   }

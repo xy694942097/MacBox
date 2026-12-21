@@ -27,11 +27,12 @@ import {
   truncateMessage
 } from '../core'
 import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
-import { CMSCache, normalizePosterURL } from './cmsCache'
 import { CloudAuthManager } from './cloudAuth'
+import { CMSCache, normalizePosterURL } from './cmsCache'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
 import { HuyaClient, huyaCategories } from '../core/huya'
 import { StateStore } from './store'
+import { TemporaryPlaybackSessions } from './temporaryPlayback'
 
 function ok<T>(value: T): IpcResult<T> {
   return { ok: true, value }
@@ -105,10 +106,8 @@ export function registerIpcHandlers(
       decrypt: (encrypted) => safeStorage.decryptString(Buffer.from(encrypted))
     }
   )
-  const cloudAuth = new CloudAuthManager({
-    httpClient,
-    credentialStore
-  })
+  const cloudAuth = new CloudAuthManager({ httpClient, credentialStore })
+  const temporaryPlayback = new TemporaryPlaybackSessions()
 
   const handle = <T>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) => {
     ipcMain.handle(channel, async (event, ...args): Promise<IpcResult<T>> => {
@@ -523,7 +522,9 @@ export function registerIpcHandlers(
     if (!rawUrl.toLowerCase().startsWith('wogg://')) {
       throw new Error('仅支持解析玩偶哥哥云盘选集地址')
     }
-    const info = await wogg.resolveEpisodePlayback(rawUrl)
+    const options = await cloudAuth.getAliyunPlaybackOptions()
+    const info = await wogg.resolveEpisodePlayback(rawUrl, options)
+    const temporaryView = temporaryPlayback.register(info)
     const format = mediaFormatForCloudPlayback(info)
     const display = cloudProviderLabel(info.provider)
     const qualityLabel =
@@ -536,7 +537,7 @@ export function registerIpcHandlers(
       url: info.url,
       format,
       qualityLabel,
-      officialPreviewNotice: cloudPreviewNotice(info.provider)
+      officialPreviewNotice: info.notice ?? cloudPreviewNotice(info.provider)
     }
     if (info.resolution !== undefined) view.resolution = info.resolution
     if (info.width !== undefined) view.width = info.width
@@ -546,7 +547,12 @@ export function registerIpcHandlers(
     if (info.codec !== undefined) view.codec = info.codec
     if (info.right !== undefined) view.right = info.right
     if (info.transcodingStatus !== undefined) view.transcodingStatus = info.transcodingStatus
+    if (temporaryView !== undefined) view.temporaryPlayback = temporaryView
     return view
+  })
+
+  handle(IPC_CHANNELS.cloudCleanupTemporaryPlayback, async (_event, sessionID) => {
+    return temporaryPlayback.cleanup(requireString(sessionID, '临时播放会话 ID', 128))
   })
 
   handle(IPC_CHANNELS.cmsPoster, async (_event, query) => {
@@ -621,9 +627,12 @@ export function registerIpcHandlers(
   })
 
   handle(IPC_CHANNELS.cloudAuthStatus, async () => cloudAuth.getStatus())
-
   handle(IPC_CHANNELS.cloudQuarkQrStart, async () => cloudAuth.startQuarkQrLogin())
   handle(IPC_CHANNELS.cloudQuarkQrPoll, async () => cloudAuth.pollQuarkQrLogin())
   handle(IPC_CHANNELS.cloudQuarkQrCancel, async () => cloudAuth.cancelQuarkQrLogin())
   handle(IPC_CHANNELS.cloudQuarkLogout, async () => cloudAuth.logoutQuark())
+  handle(IPC_CHANNELS.cloudAliyunQrStart, async () => cloudAuth.startAliyunQrLogin())
+  handle(IPC_CHANNELS.cloudAliyunQrPoll, async () => cloudAuth.pollAliyunQrLogin())
+  handle(IPC_CHANNELS.cloudAliyunQrCancel, async () => cloudAuth.cancelAliyunQrLogin())
+  handle(IPC_CHANNELS.cloudAliyunLogout, async () => cloudAuth.logoutAliyun())
 }

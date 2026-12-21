@@ -56,7 +56,12 @@ export const IPC_CHANNELS = {
   cloudQuarkQrStart: 'macbox:cloud:quark-qr-start',
   cloudQuarkQrPoll: 'macbox:cloud:quark-qr-poll',
   cloudQuarkQrCancel: 'macbox:cloud:quark-qr-cancel',
-  cloudQuarkLogout: 'macbox:cloud:quark-logout'
+  cloudQuarkLogout: 'macbox:cloud:quark-logout',
+  cloudAliyunQrStart: 'macbox:cloud:aliyun-qr-start',
+  cloudAliyunQrPoll: 'macbox:cloud:aliyun-qr-poll',
+  cloudAliyunQrCancel: 'macbox:cloud:aliyun-qr-cancel',
+  cloudAliyunLogout: 'macbox:cloud:aliyun-logout',
+  cloudCleanupTemporaryPlayback: 'macbox:cloud:cleanup-temporary-playback'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
@@ -177,6 +182,20 @@ export interface CacheStatsView {
   corruptions: number
 }
 
+export interface TemporaryPlaybackView {
+  sessionID: string
+  fileID: string
+  parentID: 'root'
+  fileName: string
+  size: number
+}
+
+export interface TemporaryPlaybackCleanupView {
+  fileID: string
+  state: 'trashed' | 'notFound'
+  message: string
+}
+
 export interface ResolvedPlaybackView {
   provider: CloudDriveProviderKind | 'huya'
   /** Temporary official playback URL. Kept in renderer memory, never logged. */
@@ -192,30 +211,33 @@ export interface ResolvedPlaybackView {
   right?: string
   transcodingStatus?: string
   officialPreviewNotice: string
+  temporaryPlayback?: TemporaryPlaybackView
 }
 
+export type CloudLoginProvider = 'quark' | 'aliyun'
+
 export interface CloudProviderAuthView {
-  provider: CloudDriveProviderKind
+  provider: CloudLoginProvider
   displayName: string
   loggedIn: boolean
-  configured: boolean
+  configured: true
   /** ISO timestamp; never contains credential material. */
   savedAt?: string
-  expiresAt?: string
   message?: string
 }
 
 export interface CloudAuthStatusView {
   quark: CloudProviderAuthView
-  /** Write operations (save/transfer/delete) are never performed by these login APIs. */
+  aliyun: CloudProviderAuthView
+  /** No arbitrary file writes; original playback may create one scoped copy. */
   writeOperationsEnabled: false
-  /** Saving a public-share file to the owner's drive requires a separate flow. */
-  transferConfirmationRequired: true
+  transferConfirmationRequired: false
+  automaticTemporaryOriginal: true
 }
 
 export interface CloudQrLoginStartView {
-  provider: 'quark'
-  /** Official login URL to render locally as a QR code; transient, never logged. */
+  provider: CloudLoginProvider
+  /** Official login URL to render locally; transient and never logged. */
   loginURL: string
   createdAt: string
   expiresInSeconds: number
@@ -223,7 +245,7 @@ export interface CloudQrLoginStartView {
 }
 
 export interface CloudQrLoginPollView {
-  provider: 'quark'
+  provider: CloudLoginProvider
   state: 'waiting' | 'scanned' | 'authorized' | 'expired'
   message: string
   savedAt?: string
@@ -265,5 +287,10 @@ export interface MacBoxBridge {
   cloudQuarkQrPoll(): Promise<CloudQrLoginPollView>
   cloudQuarkQrCancel(): Promise<CloudAuthStatusView>
   cloudQuarkLogout(): Promise<CloudAuthStatusView>
+  cloudAliyunQrStart(): Promise<CloudQrLoginStartView>
+  cloudAliyunQrPoll(): Promise<CloudQrLoginPollView>
+  cloudAliyunQrCancel(): Promise<CloudAuthStatusView>
+  cloudAliyunLogout(): Promise<CloudAuthStatusView>
+  cloudCleanupTemporaryPlayback(sessionID: string): Promise<TemporaryPlaybackCleanupView>
   readonly platform: string
 }

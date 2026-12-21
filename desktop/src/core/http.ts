@@ -12,12 +12,12 @@ export interface HttpRequestInit {
   headers?: Record<string, string>
   body?: string | Uint8Array
   timeoutMs?: number
+  /** Defaults to `follow`; login flows pass `manual` to capture redirect cookies. */
+  redirect?: 'follow' | 'manual'
   accept?: string
   userAgent?: string
   /** Allows a newer scoped search to cancel in-flight repository requests. */
   signal?: AbortSignal
-  /** Defaults to `follow`; login flows pass `manual` so 3xx Set-Cookie headers can be captured. */
-  redirect?: 'follow' | 'manual'
 }
 
 export interface HttpResponse {
@@ -73,8 +73,14 @@ function describeFetchError(error: unknown): string {
     if (name === 'AbortError' || name === 'TimeoutError') {
       return '请求超时，请检查网络或接口地址'
     }
-    const message = error.message || ''
-    if (/ENOTFOUND|getaddrinfo/i.test(message)) return '无法解析服务器地址'
+    const cause = (error as Error & { cause?: unknown }).cause
+    const causeMessage = cause instanceof Error ? cause.message : ''
+    const causeCode =
+      cause && typeof cause === 'object' && 'code' in cause
+        ? String((cause as { code?: unknown }).code ?? '')
+        : ''
+    const message = [error.message || '', causeMessage, causeCode].filter(Boolean).join(' ')
+    if (/ENOTFOUND|getaddrinfo/i.test(message)) return '无法解析服务器地址（DNS）'
     if (/ECONNREFUSED/i.test(message)) return '无法连接到服务器'
     if (/ENETUNREACH|EHOSTUNREACH|network is unreachable/i.test(message)) return '当前没有可用的网络连接'
     if (/socket hang up|ECONNRESET/i.test(message)) return '网络连接已中断'

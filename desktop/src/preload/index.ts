@@ -19,7 +19,8 @@ import {
   MacBoxBridge,
   ResolvePlaybackQuery,
   ResolvedPlaybackView,
-  ScopedSearchQuery
+  ScopedSearchQuery,
+  TemporaryPlaybackCleanupView
 } from '../shared/ipc'
 import type {
   CMSCategory,
@@ -84,7 +85,13 @@ const bridge: MacBoxBridge = {
   cloudQuarkQrStart: () => invoke<CloudQrLoginStartView>('macbox:cloud:quark-qr-start'),
   cloudQuarkQrPoll: () => invoke<CloudQrLoginPollView>('macbox:cloud:quark-qr-poll'),
   cloudQuarkQrCancel: () => invoke<CloudAuthStatusView>('macbox:cloud:quark-qr-cancel'),
-  cloudQuarkLogout: () => invoke<CloudAuthStatusView>('macbox:cloud:quark-logout')
+  cloudQuarkLogout: () => invoke<CloudAuthStatusView>('macbox:cloud:quark-logout'),
+  cloudAliyunQrStart: () => invoke<CloudQrLoginStartView>('macbox:cloud:aliyun-qr-start'),
+  cloudAliyunQrPoll: () => invoke<CloudQrLoginPollView>('macbox:cloud:aliyun-qr-poll'),
+  cloudAliyunQrCancel: () => invoke<CloudAuthStatusView>('macbox:cloud:aliyun-qr-cancel'),
+  cloudAliyunLogout: () => invoke<CloudAuthStatusView>('macbox:cloud:aliyun-logout'),
+  cloudCleanupTemporaryPlayback: (sessionID: string) =>
+    invoke<TemporaryPlaybackCleanupView>('macbox:cloud:cleanup-temporary-playback', sessionID)
 }
 
 contextBridge.exposeInMainWorld('macbox', Object.freeze(bridge))

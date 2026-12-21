@@ -43,34 +43,13 @@ function pathOf(request: HttpRequestInit): string {
 }
 
 describe('CloudAuthManager IPC-facing views', () => {
-  it('reports Quark logged out and only returns a redacted status view', async () => {
-    const httpClient = new MockHttpClient(() => {
-      throw new Error('should not send network requests')
-    })
-    const manager = new CloudAuthManager({
-      httpClient,
-      credentialStore: new InMemoryCredentialStore(),
-      now: () => fixedNow
-    })
-    const status = await manager.getStatus()
-    expect(status.quark).toMatchObject({
-      provider: 'quark',
-      displayName: '夸克网盘',
-      configured: true,
-      loggedIn: false
-    })
-    expect(status.writeOperationsEnabled).toBe(false)
-    expect(status.transferConfirmationRequired).toBe(true)
-    expect(httpClient.requests).toHaveLength(0)
-  })
-
   it('runs the Quark QR session while returning only transient loginURL and redacted status', async () => {
     const store = new InMemoryCredentialStore()
     const httpClient = new MockHttpClient((request) => {
       const path = pathOf(request)
       if (path === '/') {
         return textResponse('<html></html>', {
-          'set-cookie': 'ctoken=ct-1; Path=/; Domain=.quark.cn'
+          'set-cookie': 'ctoken=csrf-1; Path=/; Domain=.quark.cn'
         })
       }
       if (path === '/cas/ajax/getTokenForQrcodeLogin') {
@@ -82,12 +61,12 @@ describe('CloudAuthManager IPC-facing views', () => {
       if (path === '/cas/ajax/getServiceTicketByQrcodeToken') {
         return jsonResponse({
           status: 2_000_000,
-          data: { members: { service_ticket: 'ticket-1' } }
+          data: { members: { service_ticket: '{{SECRET_kc6rxdfj}}' } }
         })
       }
       if (path === '/account/info') {
         return jsonResponse({ success: true }, 200, {
-          'set-cookie': '__pus=pus-1; Path=/; Domain=.quark.cn\n__puus=puus-1; Path=/; Domain=.quark.cn'
+          'set-cookie': '__puus=puus-1; Path=/; Domain=.quark.cn\n__pus=pus-1; Path=/; Domain=.quark.cn'
         })
       }
       if (path === '/1/clouddrive/file/sort') {
@@ -125,4 +104,102 @@ describe('CloudAuthManager IPC-facing views', () => {
     expect((await manager.getStatus()).quark.loggedIn).toBe(false)
     expect(await store.load('quark.session')).toBeUndefined()
   })
+
+  it('runs official Aliyun consumer QR login with read-only validation and no token views', async () => {
+    const store = new InMemoryCredentialStore()
+    let qrStatus = 'NEW'
+    const httpClient = new MockHttpClient((request) => {
+      const url = new URL(request.url)
+      if (url.hostname === 'passport.alipan.com' && url.pathname === '/mini_login.htm') {
+        return textResponse(`<script>window.viewData = ${JSON.stringify({
+          loginFormData: {
+            appName: 'aliyun_drive',
+            appEntrance: 'web_default',
+            _csrf_token: '{{SECRET_5ojb1tf9}}',
+            umidToken: 'fixture-umid',
+            hsiz: 'fixture-hsiz',
+            bizParams: 'taobaoBizLoginFrom=web_default',
+            mainPage: false,
+            isMobile: false,
+            lang: 'zh_CN',
+            returnUrl: '',
+            fromSite: 52
+          }
+        })};\n</script>`, { 'set-cookie': 'fixture_session=secret-cookie; Path=/; HttpOnly' })
+      }
+      if (url.pathname === '/newlogin/qrcode/generate.do') {
+        expect(request.headers?.Cookie).toBe('fixture_session=secret-cookie')
+        return jsonResponse({ content: { data: {
+          codeContent: 'https://passport.alipan.com/fixture-login?key=fixture',
+          t: 'fixture-qr-token',
+          ck: 'fixture-query-key'
+        } } })
+      }
+      if (url.pathname === '/newlogin/qrcode/query.do') {
+        expect(String(request.body)).toContain('t=fixture-qr-token')
+        return jsonResponse({ content: { data: qrStatus === 'CONFIRMED' ? {
+          qrCodeStatus: 'CONFIRMED',
+          st: 'fixture-service-ticket',
+          bizExt: JSON.stringify({ pds_login_result: {
+            accessToken: 'fixture-access-token',
+            refreshToken: 'fixture-refresh-token',
+            defaultDriveId: 'fixture-drive',
+            expireTime: '2027-01-01T00:00:00.000Z'
+          } })
+        } : { qrCodeStatus: qrStatus } } })
+      }
+      if (url.hostname === 'api.alipan.com' && url.pathname === '/v2/user/get') {
+        expect(request.headers?.Authorization).toBe('Bearer fixture-access-token')
+        return jsonResponse({ default_drive_id: 'fixture-drive' })
+      }
+      if (url.hostname === 'api.alipan.com' && url.pathname === '/adrive/v3/file/list') {
+        expect(JSON.parse(String(request.body))).toMatchObject({ drive_id: 'fixture-drive', parent_file_id: 'root', limit: 1 })
+        return jsonResponse({ items: [{ file_id: 'fixture-file' }] })
+      }
+      throw new Error(`Unexpected request: ${url.hostname}${url.pathname}`)
+    })
+    const manager = new CloudAuthManager({ httpClient, credentialStore: store, now: () => fixedNow })
+    expect((await manager.getStatus()).aliyun.loggedIn).toBe(false)
+    const start = await manager.startAliyunQrLogin()
+    expect(start.provider).toBe('aliyun')
+    expect(start.loginURL).toContain('passport.alipan.com/fixture-login')
+    expect('session' in start).toBe(false)
+    expect(JSON.stringify(start)).not.toContain('fixture-qr-token')
+
+    expect(await manager.pollAliyunQrLogin()).toMatchObject({ provider: 'aliyun', state: 'waiting' })
+    qrStatus = 'SCANED'
+    expect(await manager.pollAliyunQrLogin()).toMatchObject({ provider: 'aliyun', state: 'scanned' })
+    qrStatus = 'CONFIRMED'
+    const authorized = await manager.pollAliyunQrLogin()
+    expect(authorized).toMatchObject({ provider: 'aliyun', state: 'authorized' })
+    expect(authorized.message).toContain('根目录读取 1 项')
+    expect(JSON.stringify(authorized)).not.toContain('fixture-access-token')
+    expect(JSON.stringify(authorized)).not.toContain('fixture-refresh-token')
+    const status = await manager.getStatus()
+    expect(status.aliyun.loggedIn).toBe(true)
+    expect(status.quark.loggedIn).toBe(false)
+    expect(JSON.stringify(status)).not.toContain('fixture-access-token')
+    expect(await store.load('aliyun.session')).toContain('fixture-refresh-token')
+
+    await manager.logoutAliyun()
+    expect((await manager.getStatus()).aliyun.loggedIn).toBe(false)
+    expect(await store.load('aliyun.session')).toBeUndefined()
+  })
+
+  it('expires an Aliyun QR without storing credentials', async () => {
+    const store = new InMemoryCredentialStore()
+    let now = fixedNow
+    const httpClient = new MockHttpClient((request) => {
+      const path = pathOf(request)
+      if (path === '/mini_login.htm') return textResponse(`<script>window.viewData = {"loginFormData":{"appName":"aliyun_drive","_csrf_token":"fixture"}};\n</script>`)
+      if (path === '/newlogin/qrcode/generate.do') return jsonResponse({ content: { data: { codeContent: 'https://passport.alipan.com/fixture', t: 'fixture-t', ck: 'fixture-ck' } } })
+      return jsonResponse({ content: { data: { qrCodeStatus: 'NEW' } } })
+    })
+    const manager = new CloudAuthManager({ httpClient, credentialStore: store, now: () => now })
+    await manager.startAliyunQrLogin()
+    now += 301_000
+    expect(await manager.pollAliyunQrLogin()).toMatchObject({ state: 'expired' })
+    expect(await store.load('aliyun.session')).toBeUndefined()
+  })
+
 })

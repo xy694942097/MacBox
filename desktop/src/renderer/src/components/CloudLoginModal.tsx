@@ -1,21 +1,19 @@
-import {  useEffect, useRef, useState , type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import type {
   CloudAuthStatusView,
+  CloudLoginProvider,
   CloudProviderAuthView,
   CloudQrLoginStartView
 } from '../../../shared/ipc'
-import { toErrorMessage } from '../utils'
-import {
-  cloudAuthBadgeText,
-  formatCountdown,
-  formatSavedAt
-} from '../../../shared/cloudLogin'
+import { cloudAuthBadgeText, formatCountdown, formatSavedAt } from '../../../shared/cloudLogin'
 import { renderLoginQrDataUrl } from '../../../shared/qrCode'
+import { toErrorMessage } from '../utils'
 
 type LoginPhase = 'idle' | 'starting' | 'waiting' | 'scanned' | 'authorized' | 'expired' | 'error'
 type BusyAction = 'start' | 'cancel' | 'logout'
 
 interface ActiveQrSession {
+  provider: CloudLoginProvider
   expiresAt: number
 }
 
@@ -24,17 +22,34 @@ interface CloudLoginPanelProps {
 }
 
 const api = window.macbox
-
-const QUARK_POLL_INTERVAL_MS = 2_000
+const POLL_INTERVAL_MS = 2_000
+const PROVIDER_NAMES: Record<CloudLoginProvider, string> = { quark: '夸克网盘', aliyun: '阿里云盘' }
 
 function isActivePhase(phase: LoginPhase): boolean {
   return phase === 'starting' || phase === 'waiting' || phase === 'scanned'
+}
+
+function startApi(provider: CloudLoginProvider): Promise<CloudQrLoginStartView> {
+  return provider === 'quark' ? api.cloudQuarkQrStart() : api.cloudAliyunQrStart()
+}
+
+function pollApi(provider: CloudLoginProvider) {
+  return provider === 'quark' ? api.cloudQuarkQrPoll() : api.cloudAliyunQrPoll()
+}
+
+function cancelApi(provider: CloudLoginProvider): Promise<CloudAuthStatusView> {
+  return provider === 'quark' ? api.cloudQuarkQrCancel() : api.cloudAliyunQrCancel()
+}
+
+function logoutApi(provider: CloudLoginProvider): Promise<CloudAuthStatusView> {
+  return provider === 'quark' ? api.cloudQuarkLogout() : api.cloudAliyunLogout()
 }
 
 export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.Element {
   const [status, setStatus] = useState<CloudAuthStatusView | null>(null)
   const [statusLoading, setStatusLoading] = useState(true)
   const [statusError, setStatusError] = useState<string | undefined>()
+  const [selectedProvider, setSelectedProvider] = useState<CloudLoginProvider>('quark')
   const [phase, setPhase] = useState<LoginPhase>('idle')
   const [session, setSession] = useState<ActiveQrSession | null>(null)
   const [qrImageSrc, setQrImageSrc] = useState<string | null>(null)
@@ -45,8 +60,12 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
 
   const operationRef = useRef(0)
   const mountedRef = useRef(true)
-  const activeRef = useRef(false)
+  const activeProviderRef = useRef<CloudLoginProvider | undefined>(undefined)
   const statusChangeRef = useRef(onStatusChange)
+  statusChangeRef.current = onStatusChange
+  activeProviderRef.current = isActivePhase(phase)
+    ? session?.provider ?? selectedProvider
+    : undefined
 
   const applyStatus = (next: CloudAuthStatusView) => {
     if (!mountedRef.current) return
@@ -55,26 +74,15 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     onStatusChange?.(next)
   }
 
-  const refreshStatus = async (): Promise<CloudAuthStatusView | null> => {
+  const refreshStatus = async (): Promise<void> => {
     try {
-      const next = await api.cloudAuthStatus()
-      applyStatus(next)
-      return next
+      applyStatus(await api.cloudAuthStatus())
     } catch (err) {
       if (mountedRef.current) setStatusError(toErrorMessage(err))
-      return null
     } finally {
       if (mountedRef.current) setStatusLoading(false)
     }
   }
-
-  useEffect(() => {
-    statusChangeRef.current = onStatusChange
-  }, [onStatusChange])
-
-  useEffect(() => {
-    activeRef.current = isActivePhase(phase)
-  }, [phase])
 
   useEffect(() => {
     mountedRef.current = true
@@ -82,10 +90,11 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     return () => {
       mountedRef.current = false
       operationRef.current += 1
-      // Closing the settings center (or switching category) must not leave a QR session alive in main.
-      if (activeRef.current) {
-        void api
-          .cloudQuarkQrCancel()
+      const provider = activeProviderRef.current
+      // Closing the settings center or changing category must cancel the active
+      // provider session without exposing its credentials to the renderer.
+      if (provider) {
+        void cancelApi(provider)
           .then((next) => statusChangeRef.current?.(next))
           .catch(() => undefined)
       }
@@ -94,9 +103,10 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const startLogin = async (): Promise<void> => {
+  const startLogin = async (provider: CloudLoginProvider): Promise<void> => {
     if (busyAction !== null) return
     const generation = ++operationRef.current
+    setSelectedProvider(provider)
     setPhase('starting')
     setSession(null)
     setQrImageSrc(null)
@@ -106,20 +116,20 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     setStatusError(undefined)
     setBusyAction('start')
     try {
-      const view: CloudQrLoginStartView = await api.cloudQuarkQrStart()
+      const view = await startApi(provider)
       if (generation !== operationRef.current) {
-        if (!mountedRef.current) void api.cloudQuarkQrCancel().catch(() => undefined)
+        if (!mountedRef.current) void cancelApi(provider).catch(() => undefined)
         return
       }
-      if (!view.loginURL) throw new Error('夸克官方未返回登录二维码内容')
+      if (!view.loginURL) throw new Error(`${PROVIDER_NAMES[provider]}官方未返回登录二维码内容`)
       const imageSrc = await renderLoginQrDataUrl(view.loginURL)
       if (generation !== operationRef.current) {
-        if (!mountedRef.current) void api.cloudQuarkQrCancel().catch(() => undefined)
+        if (!mountedRef.current) void cancelApi(provider).catch(() => undefined)
         return
       }
       const expiresInSeconds = Math.max(1, Math.floor(view.expiresInSeconds || 1))
       setQrImageSrc(imageSrc)
-      setSession({ expiresAt: Date.now() + expiresInSeconds * 1000 })
+      setSession({ provider, expiresAt: Date.now() + expiresInSeconds * 1000 })
       setRemainingSeconds(expiresInSeconds)
       setMessage(view.instructions)
       setPhase('waiting')
@@ -132,26 +142,24 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
       setSession(null)
       setRemainingSeconds(0)
     } finally {
-      if (generation === operationRef.current && mountedRef.current) {
-        setBusyAction(null)
-      }
+      if (generation === operationRef.current && mountedRef.current) setBusyAction(null)
     }
   }
 
-  // Poll the active official QR login session until it resolves, expires or fails.
   useEffect(() => {
     if (!session || (phase !== 'waiting' && phase !== 'scanned')) return
+    const provider = session.provider
     const generation = operationRef.current
     let cancelled = false
     let timer: number | undefined
     const tick = async () => {
       try {
-        const result = await api.cloudQuarkQrPoll()
+        const result = await pollApi(provider)
         if (cancelled || !mountedRef.current || generation !== operationRef.current) return
         if (result.state === 'waiting' || result.state === 'scanned') {
           setPhase(result.state)
           setMessage(result.message)
-          timer = window.setTimeout(() => void tick(), QUARK_POLL_INTERVAL_MS)
+          timer = window.setTimeout(() => void tick(), POLL_INTERVAL_MS)
           return
         }
         if (result.state === 'authorized') {
@@ -162,11 +170,9 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
           setRemainingSeconds(0)
           try {
             const next = await api.cloudAuthStatus()
-            if (!cancelled && mountedRef.current && generation === operationRef.current) {
-              applyStatus(next)
-            }
+            if (mountedRef.current && generation === operationRef.current) applyStatus(next)
           } catch (err) {
-            if (!cancelled && mountedRef.current) setStatusError(toErrorMessage(err))
+            if (mountedRef.current && generation === operationRef.current) setStatusError(toErrorMessage(err))
           }
           return
         }
@@ -183,19 +189,19 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
         setSession(null)
         setQrImageSrc(null)
         setRemainingSeconds(0)
-        void api.cloudQuarkQrCancel().catch(() => undefined)
+        void cancelApi(provider).catch(() => undefined)
       }
     }
-    timer = window.setTimeout(() => void tick(), QUARK_POLL_INTERVAL_MS)
+    timer = window.setTimeout(() => void tick(), POLL_INTERVAL_MS)
     return () => {
       cancelled = true
       if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [session, phase])
 
-  // Local countdown; when it reaches zero, invalidate the session and clear main memory.
   useEffect(() => {
     if (!session) return
+    const provider = session.provider
     const update = () => {
       const remaining = Math.max(0, Math.ceil((session.expiresAt - Date.now()) / 1000))
       setRemainingSeconds(remaining)
@@ -207,7 +213,7 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
         setSession(null)
         setQrImageSrc(null)
         setRemainingSeconds(0)
-        void api.cloudQuarkQrCancel().catch(() => undefined)
+        void cancelApi(provider).catch(() => undefined)
       }
     }
     update()
@@ -217,6 +223,7 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
 
   const handleCancel = async (): Promise<void> => {
     if (busyAction !== null) return
+    const provider = selectedProvider
     operationRef.current += 1
     setBusyAction('cancel')
     setSession(null)
@@ -224,10 +231,9 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     setRemainingSeconds(0)
     setError(undefined)
     setPhase('idle')
-    setMessage('已取消夸克扫码登录，未保存任何凭证')
+    setMessage(`已取消${PROVIDER_NAMES[provider]}扫码登录，未保存任何凭证`)
     try {
-      const next = await api.cloudQuarkQrCancel()
-      applyStatus(next)
+      applyStatus(await cancelApi(provider))
     } catch (err) {
       if (mountedRef.current) setStatusError(toErrorMessage(err))
     } finally {
@@ -235,9 +241,10 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     }
   }
 
-  const handleLogout = async (): Promise<void> => {
+  const handleLogout = async (provider: CloudLoginProvider): Promise<void> => {
     if (busyAction !== null || isActivePhase(phase)) return
     operationRef.current += 1
+    setSelectedProvider(provider)
     setBusyAction('logout')
     setError(undefined)
     setStatusError(undefined)
@@ -246,11 +253,8 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     setQrImageSrc(null)
     setRemainingSeconds(0)
     try {
-      const next = await api.cloudQuarkLogout()
-      applyStatus(next)
-      if (mountedRef.current) {
-        setMessage('已退出夸克登录，本机安全存储中的凭证已清除')
-      }
+      applyStatus(await logoutApi(provider))
+      if (mountedRef.current) setMessage(`已退出${PROVIDER_NAMES[provider]}登录，本机安全存储中的凭证已清除`)
     } catch (err) {
       if (mountedRef.current) setStatusError(toErrorMessage(err))
     } finally {
@@ -258,219 +262,94 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
     }
   }
 
-  const activeProvider = isActivePhase(phase)
   const busy = busyAction !== null
+  const active = isActivePhase(phase)
+  const provider = selectedProvider
+  const providerName = PROVIDER_NAMES[provider]
 
-  const renderStatusMeta = (view: CloudProviderAuthView) => {
+  const renderStatusMeta = (view: CloudProviderAuthView): string => {
     if (!view.loggedIn) {
       if (view.message) return view.message
       return '未登录。官方扫码成功后，只会把会话保存到系统安全存储，不会显示 token/cookie。'
     }
     const saved = formatSavedAt(view.savedAt)
-    const base = saved
-      ? `已登录 · 会话保存于 ${saved}（系统安全存储）`
-      : '已登录 · 会话保存在系统安全存储'
+    const base = saved ? `已登录 · 会话保存于 ${saved}（系统安全存储）` : '已登录 · 会话保存在系统安全存储'
     return view.message ? `${base} · ${view.message}` : base
   }
 
   const renderLoginPanel = (): JSX.Element => {
+    const testID = `cloud-${provider}-qr-panel`
     if (phase === 'starting') {
-      return (
-        <div className="cloud-qr-panel" data-testid="cloud-quark-qr-panel" data-state="starting">
-          <span className="loading-inline">
-            <span className="spinner" /> 正在获取夸克官方登录二维码…
-          </span>
-        </div>
-      )
+      return <div className="cloud-qr-panel" data-testid={testID} data-state="starting"><span className="loading-inline"><span className="spinner" /> 正在获取{providerName}官方登录二维码…</span></div>
     }
     if ((phase === 'waiting' || phase === 'scanned') && qrImageSrc) {
       const scanned = phase === 'scanned'
       return (
-        <div
-          className="cloud-qr-panel"
-          data-testid="cloud-quark-qr-panel"
-          data-state={phase}
-          data-provider="quark"
-        >
-          <div className="cloud-qr-frame">
-            <img
-              src={qrImageSrc}
-              alt="夸克官方登录二维码"
-              width={240}
-              height={240}
-              referrerPolicy="no-referrer"
-              data-testid="cloud-qr-image"
-            />
-          </div>
+        <div className="cloud-qr-panel" data-testid={testID} data-state={phase} data-provider={provider}>
+          <div className="cloud-qr-frame"><img src={qrImageSrc} alt={`${providerName}官方登录二维码`} width={240} height={240} referrerPolicy="no-referrer" data-testid="cloud-qr-image" /></div>
           <div className="cloud-qr-status" data-testid="cloud-qr-status" data-state={phase}>
             <strong data-testid="cloud-qr-state-label">{scanned ? '已扫码，请在官方客户端确认' : '等待使用官方 App 扫码'}</strong>
             {message && <span data-testid="cloud-qr-instructions">{message}</span>}
           </div>
           <div className="cloud-qr-meta">
-            <span data-testid="cloud-qr-countdown">
-              二维码有效时间约 {formatCountdown(remainingSeconds)}
-            </span>
+            <span data-testid="cloud-qr-countdown">二维码有效时间约 {formatCountdown(remainingSeconds)}</span>
             <span>二维码仅在本机临时展示，不会写入日志、状态文件或发送到其他服务。</span>
           </div>
           <div className="cloud-qr-actions">
-            <button
-              type="button"
-              className="btn small"
-              disabled={busy}
-              onClick={() => void startLogin()}
-              data-testid="cloud-quark-refresh"
-            >
-              刷新二维码
-            </button>
-            <button
-              type="button"
-              className="btn small"
-              disabled={busy}
-              onClick={() => void handleCancel()}
-              data-testid="cloud-quark-cancel"
-            >
-              取消扫码
-            </button>
+            <button type="button" className="btn small" disabled={busy} onClick={() => void startLogin(provider)} data-testid={`cloud-${provider}-refresh`}>刷新二维码</button>
+            <button type="button" className="btn small" disabled={busy} onClick={() => void handleCancel()} data-testid={`cloud-${provider}-cancel`}>取消扫码</button>
           </div>
         </div>
       )
     }
-    if (phase === 'expired') {
+    if (phase === 'expired' || phase === 'error') {
       return (
-        <div className="cloud-qr-panel" data-testid="cloud-quark-qr-panel" data-state="expired">
-          <div className="cloud-qr-result" data-testid="cloud-qr-expired">
-            <div className="banner warn">{message || '二维码已过期，请刷新二维码后重试'}</div>
+        <div className="cloud-qr-panel" data-testid={testID} data-state={phase}>
+          <div className="cloud-qr-result" data-testid={phase === 'expired' ? 'cloud-qr-expired' : 'cloud-qr-error'}>
+            <div className={`banner ${phase === 'expired' ? 'warn' : 'error'}`}>{phase === 'expired' ? message || '二维码已过期，请刷新二维码后重试' : error || '生成官方登录二维码失败，请重试'}</div>
             <div className="cloud-qr-actions">
-              <button
-                type="button"
-                className="btn primary small"
-                disabled={busy}
-                onClick={() => void startLogin()}
-                data-testid="cloud-quark-refresh"
-              >
-                刷新二维码
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                disabled={busy}
-                onClick={() => void handleCancel()}
-                data-testid="cloud-quark-cancel"
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        </div>
-      )
-    }
-    if (phase === 'error') {
-      return (
-        <div className="cloud-qr-panel" data-testid="cloud-quark-qr-panel" data-state="error">
-          <div className="cloud-qr-result" data-testid="cloud-qr-error">
-            <div className="banner error">{error || '生成官方登录二维码失败，请重试'}</div>
-            <div className="cloud-qr-actions">
-              <button
-                type="button"
-                className="btn primary small"
-                disabled={busy}
-                onClick={() => void startLogin()}
-                data-testid="cloud-quark-retry"
-              >
-                重试
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                disabled={busy}
-                onClick={() => void handleCancel()}
-                data-testid="cloud-quark-cancel"
-              >
-                取消
-              </button>
+              <button type="button" className="btn primary small" disabled={busy} onClick={() => void startLogin(provider)} data-testid={phase === 'expired' ? `cloud-${provider}-refresh` : `cloud-${provider}-retry`}>{phase === 'expired' ? '刷新二维码' : '重试'}</button>
+              <button type="button" className="btn small" disabled={busy} onClick={() => void handleCancel()} data-testid={`cloud-${provider}-cancel`}>取消</button>
             </div>
           </div>
         </div>
       )
     }
     if (phase === 'authorized') {
-      return (
-        <div className="cloud-qr-panel" data-testid="cloud-quark-qr-panel" data-state="authorized">
-          <div className="banner success" data-testid="cloud-qr-authorized">
-            {message || '夸克登录成功，会话已保存到系统安全存储'}
-          </div>
-        </div>
-      )
+      return <div className="cloud-qr-panel" data-testid={testID} data-state="authorized"><div className="banner success" data-testid="cloud-qr-authorized">{message || `${providerName}登录成功，会话已保存到系统安全存储`}</div></div>
     }
     return <></>
   }
 
+  const renderProviderCard = (view: CloudProviderAuthView): JSX.Element => {
+    const selected = selectedProvider === view.provider
+    return (
+      <section className="cloud-provider-card" data-testid={`cloud-provider-${view.provider}`} key={view.provider}>
+        <div className="cloud-provider-head">
+          <div className="cloud-provider-title">
+            <span>{view.displayName || PROVIDER_NAMES[view.provider]}</span>
+            <span className={`badge ${view.loggedIn ? 'ok' : 'bad'}`} data-testid={`cloud-${view.provider}-badge`}>{cloudAuthBadgeText(view)}</span>
+          </div>
+          {view.loggedIn && <button type="button" className="btn small" disabled={busy || active} onClick={() => void handleLogout(view.provider)} data-testid={`cloud-${view.provider}-logout`}>{busyAction === 'logout' && selected ? '正在退出…' : '退出登录'}</button>}
+        </div>
+        <div className="cloud-provider-meta" data-testid={`cloud-${view.provider}-meta`}>{renderStatusMeta(view)}</div>
+        {selected && phase !== 'idle' ? renderLoginPanel() : (
+          <div className="cloud-provider-actions">
+            <button type="button" className="btn primary small" disabled={busy || active} onClick={() => void startLogin(view.provider)} data-testid={`cloud-${view.provider}-start`}>{view.loggedIn ? '重新扫码登录' : '生成官方登录二维码'}</button>
+          </div>
+        )}
+      </section>
+    )
+  }
+
   return (
     <div className="cloud-login-panel" data-testid="cloud-login-panel">
-      <div className="settings-hint">仅使用夸克官方扫码；凭证只保存在系统安全存储。</div>
-
-        {statusError && (
-          <div className="banner error" data-testid="cloud-status-error">
-            {statusError}
-          </div>
-        )}
-        {phase === 'idle' && message && (
-          <div className="banner" data-testid="cloud-login-message">
-            {message}
-          </div>
-        )}
-
-        {statusLoading && !status && (
-          <div className="banner">
-            <span className="loading-inline">
-              <span className="spinner" /> 正在读取夸克登录状态…
-            </span>
-          </div>
-        )}
-
-        {status && (
-          <section className="cloud-provider-card" data-testid="cloud-provider-quark">
-            <div className="cloud-provider-head">
-              <div className="cloud-provider-title">
-                <span>{status.quark.displayName || '夸克网盘'}</span>
-                <span className={`badge ${status.quark.loggedIn ? 'ok' : 'bad'}`} data-testid="cloud-quark-badge">
-                  {cloudAuthBadgeText(status.quark)}
-                </span>
-              </div>
-              {status.quark.loggedIn && (
-                <button
-                  type="button"
-                  className="btn small"
-                  disabled={busy || activeProvider}
-                  onClick={() => void handleLogout()}
-                  data-testid="cloud-quark-logout"
-                >
-                  {busyAction === 'logout' ? '正在退出…' : '退出登录'}
-                </button>
-              )}
-            </div>
-            <div className="cloud-provider-meta" data-testid="cloud-quark-meta">
-              {renderStatusMeta(status.quark)}
-            </div>
-            {phase !== 'idle' ? (
-              renderLoginPanel()
-            ) : (
-              <div className="cloud-provider-actions">
-                <button
-                  type="button"
-                  className="btn primary small"
-                  disabled={busy || activeProvider}
-                  onClick={() => void startLogin()}
-                  data-testid="cloud-quark-start"
-                >
-                  {status.quark.loggedIn ? '重新扫码登录' : '生成官方登录二维码'}
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-      <div className="cloud-login-boundary">不会转存、写入或删除任何云盘文件。</div>
+      <div className="cloud-login-intro">仅使用夸克与阿里云盘官方消费者网页登录渠道。登录凭证由主进程使用系统安全存储（Electron safeStorage）加密保存，界面、日志和状态文件都不会出现 token/cookie；二维码只在当前窗口临时展示，不写入磁盘。</div>
+      {statusError && <div className="banner error" data-testid="cloud-status-error">{statusError}</div>}
+      {phase === 'idle' && message && <div className="banner" data-testid="cloud-login-message">{message}</div>}
+      {statusLoading && !status && <div className="banner"><span className="loading-inline"><span className="spinner" /> 正在读取云盘登录状态…</span></div>}
+      {status && <>{renderProviderCard(status.quark)}{renderProviderCard(status.aliyun)}</>}
+      <div className="cloud-login-boundary">公开分享默认只读。阿里云盘已登录且当前选集的官方分享原画明确不可用时，会为该文件创建一个临时副本用于原画播放，结束后仅普通删除本轮新副本；不支持任意文件写入、批量删除或清空回收站。</div>
     </div>
   )
 }

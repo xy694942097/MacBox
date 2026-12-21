@@ -34,12 +34,13 @@ desktop/
       cmsClient.ts             CMSClient + RemoteConfigService（注入 HttpClient）
       media.ts                 MediaURLResolver 与 MP4/M3U8 分类
       cloudDrive.ts            夸克/阿里云盘/UC provider 稳定接口与共享类型
-      credentialStore.ts       凭据存储抽象与仅测试用内存实现（不落盘）
-      quarkAuth.ts             夸克官方扫码登录（旧 Swift 协议移植，隔离 Cookie Jar）
+      credentialStore.ts       云盘登录凭据存储抽象与测试内存实现（不落盘）
+      quarkAuth.ts             夸克官方扫码登录、隔离 Cookie Jar 与会话校验
+      aliyunAuth.ts            阿里云盘官方消费者扫码登录与安全凭据边界
       shareCloudCore.ts        Quark/UC 公开分享协议核心、严格查询编码与会话/错误处理
       quarkClient.ts           夸克公开分享只读客户端
       ucClient.ts              UC 公开分享只读客户端
-      aliyunClient.ts          阿里云盘公开分享只读客户端
+      aliyunClient.ts          阿里云盘公开分享与单文件确认临时原画客户端
       wogg.ts                  Wogg HTML 搜索/详情解析、wogg:// 选集与云盘解析
       redaction.ts             异常消息中的 token/Cookie/签名 URL 脱敏
       looseJson.ts             未知 JSON 值的安全读取辅助
@@ -51,8 +52,9 @@ desktop/
     shared/qrCode.ts           本地登录二维码 PNG data URL 渲染（qrcode，瞬时内容不落盘）
     main/
       index.ts                 创建窗口、CSP/权限/导航限制、生命周期
-      ipc.ts                   白名单 IPC handler、参数校验、站点解析、CMS/Wogg/播放解析、夸克登录 IPC
-      cloudAuth.ts             云盘登录会话协调与 renderer 视图脱敏（不返回 token/cookie）
+      ipc.ts                   白名单 IPC handler、参数校验、站点解析、CMS/Wogg/播放解析、云盘登录与临时副本清理 IPC
+      cloudAuth.ts             夸克/阿里云盘登录会话协调与 renderer 视图脱敏（不返回 token/cookie）
+      temporaryPlayback.ts     主进程持有的随机会话与精确临时副本清理
       secureCredentialStore.ts 系统安全存储（safeStorage 加密文件 0600，拒绝明文回退）
       store.ts                 desktop-state.json 持久化、旧状态迁移、预置仓自动加载、远程/本地/多仓配置、偏好与损坏备份恢复
     preload/index.ts           contextBridge 暴露窄接口 window.macbox（不暴露 ipcRenderer/Node）
@@ -77,14 +79,14 @@ desktop/
 ## 安全边界
 
 - Renderer 启用 `contextIsolation`、禁用 `nodeIntegration`、开启 `sandbox`；不暴露 `ipcRenderer`、任意 Node/文件/Shell 能力。
-- Preload 只暴露固定白名单方法（`bootstrap`、远程/本地配置导入、配置增删/刷新/启用、偏好更新、站点选择、CMS 分类/列表/搜索/详情、`cmsResolvePlayback`、`cmsPoster`、`danmakuLoad`/`danmakuCancel`、`cacheStats`、`clearCache`、`cloudAuthStatus`、夸克二维码开始/轮询/取消/退出），全部经 `IPC_CHANNELS`。
+- Preload 只暴露固定白名单方法（`bootstrap`、远程/本地配置导入、配置增删/刷新/启用、偏好与历史、站点选择、CMS 分类/列表/单仓搜索/详情、`cmsResolvePlayback`、`cmsPoster`、`danmakuLoad`/`danmakuCancel`、缓存、云盘脱敏状态、夸克/阿里云盘二维码开始/轮询/取消/退出，以及只接受随机会话 ID 的临时副本清理），全部经 `IPC_CHANNELS`；没有任意 URL、凭据、文件或 Shell 通道。
 - Main 校验调用窗口来源与每个参数长度/类型；CMS/云盘请求只接受已保存在 main 状态中的站点 ID 和受支持的 `wogg://` 选集 URL，renderer 不能指定任意请求地址。
 - 新增远程配置只允许 HTTP(S) URL，并限制响应大小与超时；远程多仓不允许 `file://`。本地配置仅由用户通过 main 进程原生文件对话框选择（最大 8 MB），本地多仓相对文件由 main 注入的有界读取器读取，Core 保持文件系统无关；绝对本地路径不暴露给 renderer。
 - 窗口拒绝新窗口与外部导航（仅显式 http/https 链接交给系统浏览器）；web 权限仅放行播放器舞台 `fullscreen`，其他权限（媒体设备、通知、地理定位等）继续拒绝。
 - CSP：`default-src 'self'`，禁止 `object-src`/`frame-src`；图片/媒体/连接只放行 http/https（用于海报与视频流）。开发模式仅为 Vite 热更新脚本放宽 `unsafe-inline`，生产构建保持 `script-src 'self'`。
-- 公开分享 provider 仍只调用匿名只读接口（token/detail/file list/video preview）；登录能力仅使用夸克官方 Web 登录协议，不绕过登录/试看/付费/访问限制，不使用第三方 token 代理。
+- 公开分享 provider 默认只调用匿名只读接口（token/detail/file list/video preview）；登录能力仅使用夸克、阿里云盘官方 Web 登录协议，不绕过登录/试看/付费/访问限制。阿里 Open 原画只使用当前 AList 公开应用配置与显式授权的 `api.alistgo.com` 换票服务，Open 令牌仅留在主进程内存。
 - 云盘凭据只由主进程通过 Electron `safeStorage` 加密后写入状态目录下 `credentials/*.bin`（目录 0700、文件 0600）；`safeStorage` 不可用时拒绝读写、绝不回退明文；renderer/日志/Orca 消息不会收到 token/cookie，界面只拿到瞬时二维码展示数据（`loginURL`）与脱敏状态；`desktop-state.json` 不保存凭据；异常、IPC 日志与界面消息经脱敏/截断，界面不展示原始 `wogg://` 或签名播放地址。
-- 不包含保存到本人网盘、转存、写入、上传或删除云盘文件的实现或可执行 IPC；公开分享完整播放仍需用户在官方客户端保存到本人网盘并单独确认。
+- 不包含任意保存、上传、批量删除或清空回收站能力。阿里云盘已登录且当前选集的官方分享原画明确不可用时，可按当前文件精确身份自动创建一个临时副本到本人根目录；主进程只暴露随机会话 ID，退出、切集或播放结束仅普通删除本轮新副本并回读 `trashed/notFound`，renderer 不能提交任意文件 ID 删除。网络错误不会触发复制，诊断区不记录令牌或签名 URL。
 
 ## 迁移核心能力
 
@@ -103,11 +105,9 @@ desktop/
 - **内置弹幕（Item 124）**：默认使用 Bilibili 公开只读接口，自动按影片/季/集匹配；Canvas 以媒体时间渲染，支持开关、速度、字号、不透明度、显示区域和关键词重匹配。无需登录、密钥或手填源地址；公开源限流时不影响视频。详见 [`docs/danmaku.md`](docs/danmaku.md)。
 - **有界本地缓存（Item 85）**：仅缓存公共 Apple CMS 分类/列表/搜索/详情元数据与经来源 allowlist 校验的海报图片；总字节上限 64 MiB、单条 2 MiB、最多 500 条、元数据 TTL 10 分钟、海报 TTL 24 小时，按来源 SHA-256 隔离、版本化 schema、LRU 淘汰、启动/读写清理、损坏自动恢复、内存索引有界。绝不缓存完整影视、HLS 分片、`cmsResolvePlayback` 临时播放地址、Wogg/云盘数据或 token/cookie/认证响应。详见 [`docs/bounded-cache.md`](docs/bounded-cache.md)。
 - **Wogg**：公开 HTML 搜索/详情/云盘链接解析；仅支持搜索模式，不提供分类浏览；Cloudflare 403/访问校验明确报错且不绕过；选集解析夸克/阿里云盘/UC 公开分享并生成 `wogg://` 选集；若仅有不支持的网盘或全部解析失败给出明确错误。
-- **云盘公开分享**：`QuarkClient`/`AliyunClient`/`UCClient` 实现 `CloudDriveShareProvider`，支持递归目录解析、可播放预览地址解析、清晰度标签、官方试看提示与网关错误映射；公开分享解析本身保持匿名只读，不转存、不写入、不删除；应用另有顶部“云盘登录”官方扫码入口。
-- **云盘登录（Item 89/94 夸克部分）**：
-  - 顶部“云盘登录”按钮打开最小登录 sheet；夸克官方登录 URL 仅在本机临时渲染成二维码（`qrcode` PNG data URL），轮询等待/已扫码/已授权，支持刷新、过期、取消、错误重试与退出登录；成功后只刷新脱敏登录状态，界面与日志不出现 token/cookie；凭证沿用主进程 `safeStorage` 加密存储；
-  - 夸克官方扫码登录从旧 Swift 协议移植（首页预置、二维码 token、轮询、服务票据交换、`__pus→__puus` 补全、根目录校验、隔离 Cookie Jar 与重定向 Cookie 捕获），扫码会话只写入系统安全存储；
-  - 公开分享完整播放需保存到本人网盘（写入/配额），本应用不执行任何保存/写入/删除；详情页云盘提示同步说明登录不会绕过官方试看/时长限制。
+- **云盘公开分享**：`QuarkClient`/`AliyunClient`/`UCClient` 实现 `CloudDriveShareProvider`，支持递归目录解析、可播放预览地址解析、清晰度标签、官方试看提示与网关错误映射；匿名分享解析保持只读，只有下述阿里当前选集原画路线会建立一个受会话约束的新副本。
+- **夸克/阿里云盘官方扫码登录（Item 89/94/105）**：顶栏“云盘登录”打开统一设置中心的云盘面板，支持本地官方二维码渲染、等待/已扫码/过期/刷新/取消/错误与退出登录；凭证只经主进程并由 `safeStorage` 加密保存。夸克使用官方网页 QR + Web Cookie；阿里云盘使用 `passport.alipan.com` 官方消费者网页 QR，确认后获得消费者 access/refresh token，与需要自有应用审核的开放平台 OAuth/PKCE 是不同授权路径。
+- **阿里云盘单文件临时原画（真实完整播放已验证）**：已登录时先只读尝试官方分享原画；仅当其明确不可用且本人网盘身份已就绪，才直接为当前选集建立临时副本，不先加载公开两分钟预览。复制前核对源文件 ID/名称/大小，单个 `/file/copy` 到本人根目录，回读新 ID/名称/大小/目录。按用户明确授权复用当前 AList 的公开客户端配置，将官方 Open 授权码及必要的 refresh token 发给 `api.alistgo.com` 换票，再调用官方 `openapi.alipan.com/adrive/v1.0/openFile/getDownloadUrl`；Open 令牌仅保留在主进程内存，不进入 safeStorage、IPC 或日志。退出、切集或播放结束仅清理该会话的新副本，失败保留可见错误与精确 ID；技术细节和清理结果放入默认折叠的诊断区。
 
 ## 播放引擎
 
@@ -115,7 +115,8 @@ desktop/
 
 - 支持：直链 MP4/M4V/MOV、HLS（M3U8 via hls.js / 原生 HLS）。
 - 明确不支持且不伪装：MKV、FLV、AVI、TS、WebM 等容器；ASS/SSA 等字幕渲染；iframe/HTML 播放页；网页线路在详情页禁用并显示原因。
-- 云盘公开分享通常只提供官方试看片段（如阿里云盘约 2 分钟、夸克常见约 121 秒、UC 视文件而定）；界面显示预览限制说明，不宣称完整正片播放。
+- 云盘公开分享的可播放时长以实际返回的播放列表为准；Item 105 对“不灭钻石”同一集的 `quick_video` 与 `live_transcoding` 实测均为 120 秒，但这不表示所有公开分享都有固定两分钟上限。界面不宣称完整正片播放。
+- 阿里云盘真实消费者扫码、重启后 safeStorage 恢复和只读身份/根目录列表已验证。登录后解析会先只读尝试 `get_share_link_download_url`；该资源在 Web/Android 请求头及是否携带 `drive_id` 的组合下均返回 HTTP 410，因此当前选集直接进入临时副本原画路线，不先加载公开预览。历史 AList 客户端已返回 `AppNotExists`，现按当前维护的 AList QR 工具更新授权入口、应用标识、回调和换票服务。第 01 集真实验收已自然播放至 121.02 秒，120 秒后收到 603000 字节媒体数据，原画总大小三次均为 559741579 字节，实际时长 1424.21 秒、解码 1920×1080（不是 4K）；本轮新副本已回读 `notFound`，根目录/回收站无匹配残留。33 项聚焦测试与 typecheck/build 通过。
 - libmpv 后续接口与路线调研、实际验证结果见 [`docs/playback-engine.md`](docs/playback-engine.md)。
 
 ## 构建与运行
@@ -130,15 +131,19 @@ npm run dist:mac      # 生成 macOS zip（electron-builder）
 npm run verify:real   # 构建后运行一次真实 CMS 核心播放与控制验证并输出 artifacts/
 npm run verify:cache  # 构建后运行一次真实公共 CMS 有界缓存 miss/hit 冒烟
 npm run verify:phase3 # 构建后运行一次配置持久化/偏好/失败恢复冒烟并输出 artifacts/
-npm run verify:cloud-login # 构建后运行一次夸克登录 UI 冒烟（运行时 IPC fixture，不触发真实登录）
+npm run verify:cloud-login # 构建后运行夸克/阿里云盘登录面板 + CMS 切换 fixture 冒烟，不发起真实登录
+npm run verify:item118  # 构建设置中心后运行本地 UI 冒烟
 npm run verify:item120  # 构建后运行本地真实 Electron 单仓多源搜索与切仓限制冒烟
 npm run verify:danmaku  # 真实 CMS 播放 + Bilibili 公开弹幕的出现/暂停/seek/切集验证
+npm run verify:wogg-aliyun # 构建后验证“不灭钻石”公开分享 HTML5 起播；不登录/转存/落盘
 ```
 
 可选真实 provider 探测（每个环境只运行一次核心链路，不记录 token/签名 URL）：
 
 ```bash
 MACBOX_LIVE_PHASE2=1 npx vitest run tests/liveProviders.test.ts
+MACBOX_LIVE_WOGG_ALIYUN=1 npx vitest run tests/liveWoggAliyun.test.ts
+MACBOX_LIVE_ALIYUN_COMPARE=1 npx vitest run tests/liveAliyunCompare.test.ts
 ```
 
 环境变量：
@@ -159,10 +164,10 @@ CI：`.github/workflows/desktop-build.yml` 配置了 `macos-latest` 与 `windows
 
 ## 已知限制 / 后续阶段
 
-- Wogg 源站当前网络返回 Cloudflare 403，未绕过；夸克公开分享预览时长限制登录不会绕过。
-- 夸克登录 sheet/二维码展示/状态与退出已接入并通过 fixture UI 冒烟；真实扫码登录、根目录只读校验与 safeStorage 跨进程持久化已于 2026-12-21 在隔离状态目录验证并清理临时凭证。
-- 阿里云盘官方 QR/本人网盘/转存相关实现仍在后续阶段，未纳入本次合入；本应用不执行保存到本人网盘、转存、写入、上传或删除。公开分享预览有时长与清晰度限制；登录不会绕过该限制。
+- Wogg 源站可能按网络环境返回 Cloudflare 访问校验，MacBox 不绕过；Item 95 已在当前正常网络下完成“不灭钻石”真实搜索、阿里云盘 39 集列表和 HTML5 官方试看起播。夸克公开分享预览时长限制登录不会绕过。
+- 夸克真实扫码、`safeStorage` 跨重启与只读列表已在 Item 89 的隔离环境验证；统一设置中心的云盘面板复用实现。正式安装后仍需用户重新扫码建立本机会话。
+- 不实现持久化、后台或任意文件转存授权；自动原画路线只处理当前文件，每次清理只针对本会话新副本。源码同款 Open/AList 原画链路已完成真实超过两分钟、后续媒体数据、原文件总字节、实际宽高及新副本删除验收；本集实际为 1080p，4K 仍需以其他 4K 文件的真实解码宽高单独验证。
 - 未接入 libmpv，MKV/ASS/FLV 等格式当前明确不支持；无外挂字幕/音轨切换 UI。
 - 未实现完整真实源兼容矩阵页面等剩余边缘交互；上一集/下一集在本次真实单集主流程中仅验证了单集禁用状态。
 - Windows 尚未在本机实际运行验证；CI 构建配置已准备但未推送触发。
-- 未做代码签名、公证与自动发布；旧版 SwiftUI 与 `MacBox.xcodeproj` 保持原样。
+- 仅做本机 ad-hoc 签名；未做 Developer ID 签名、公证与自动发布；旧版 SwiftUI 与 `MacBox.xcodeproj` 保持原样。

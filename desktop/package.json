@@ -26,7 +26,8 @@
     "verify:cloud-login": "npm run build && node scripts/verify-cloud-login-ui.mjs",
     "verify:item118": "npm run build && node scripts/verify-item118-settings.mjs",
     "verify:item120": "npm run build && node scripts/verify-item120-scoped-search.mjs",
-    "verify:danmaku": "npm run build && node scripts/verify-danmaku.mjs"
+    "verify:danmaku": "npm run build && node scripts/verify-danmaku.mjs",
+    "verify:wogg-aliyun": "npm run build && node scripts/verify-wogg-aliyun.mjs"
   },
   "dependencies": {
     "hls.js": "^1.7.4",

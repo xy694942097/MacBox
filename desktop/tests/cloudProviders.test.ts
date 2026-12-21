@@ -706,6 +706,7 @@ describe('Aliyun public-share provider', () => {
     tokenResponse?: HttpResponse
     listHandler?: (request: HttpRequestInit) => HttpResponse
     previewResponse?: HttpResponse
+    originalResponse?: HttpResponse
   } = {}): MockHttpClient {
     return new MockHttpClient((request) => {
       const path = pathOf(request)
@@ -736,6 +737,9 @@ describe('Aliyun public-share provider', () => {
           ]
         })
       }
+      if (path.endsWith('/v2/file/get_share_link_download_url')) {
+        return options.originalResponse ?? httpJson({ download_url: 'https://cdn.ali.example.com/original.mkv?signature=fixture' })
+      }
       if (path.endsWith('/adrive/v2/file/get_video_preview_play_info_by_share')) {
         return (
           options.previewResponse ??
@@ -765,6 +769,15 @@ describe('Aliyun public-share provider', () => {
                   status: 'failed',
                   preview_url: 'https://cdn.ali.example.com/bad.m3u8'
                 }
+              ],
+              live_transcoding_task_list: [
+                {
+                  template_id: 'FHD',
+                  template_width: 1920,
+                  template_height: 1080,
+                  status: 'finished',
+                  url: 'https://cdn.ali.example.com/live-fhd.m3u8?x-oss-process=if_status_eq_404{hls/ts,seg}'
+                }
               ]
             }
           })
@@ -774,7 +787,7 @@ describe('Aliyun public-share provider', () => {
     })
   }
 
-  it('lists recursive share videos, selects highest quality and normalizes braces', async () => {
+  it('lists recursive share videos, prefers live transcoding and normalizes braces', async () => {
     const mock = aliyunMock()
     const client = new AliyunClient(mock)
     const listing = await client.loadShareListing('shareAli', 'abcd')
@@ -789,7 +802,7 @@ describe('Aliyun public-share provider', () => {
     })
     const playback = await client.playbackInfo(listing.files[0], 'shareAli', 'abcd', {})
     expect(playback.url).toBe(
-      'https://cdn.ali.example.com/fhd.m3u8?x-oss-process=if_status_eq_404%7Bhls/ts,seg%7D'
+      'https://cdn.ali.example.com/live-fhd.m3u8?x-oss-process=if_status_eq_404%7Bhls/ts,seg%7D'
     )
     expect(playback.format).toBe('m3u8')
     expect(playback.qualityLabel).toBe('1080P · 1920×1080 · HLS')
@@ -810,9 +823,32 @@ describe('Aliyun public-share provider', () => {
       share_id: 'shareAli',
       drive_id: 'driveA',
       file_id: 'fidA',
-      category: 'quick_video',
+      category: 'live_transcoding',
       get_preview_url: true
     })
+  })
+
+  it('uses account-authorized share original without transfer and falls back honestly', async () => {
+    const mock = aliyunMock()
+    const client = new AliyunClient(mock)
+    const listing = await client.loadShareListing('shareAli', 'abcd')
+    const original = await client.playbackInfo(listing.files[0], 'shareAli', 'abcd', { accessToken: 'fixture-access-token' })
+    expect(original.url).toBe('https://cdn.ali.example.com/original.mkv?signature=fixture')
+    expect(original.right).toBe('official-account-original')
+    expect(original.notice).toContain('未转存')
+    const originalRequest = mock.requests[mock.requests.length - 1]
+    expect(pathOf(originalRequest)).toBe('/v2/file/get_share_link_download_url')
+    expect(headerOf(originalRequest, 'authorization')).toBe('Bearer fixture-access-token')
+    expect(JSON.parse(String(originalRequest.body))).toMatchObject({ share_id: 'shareAli', file_id: 'fidA', expire_sec: 600 })
+    expect(JSON.parse(String(originalRequest.body))).not.toHaveProperty('parent_file_id')
+
+    const fallbackMock = aliyunMock({ originalResponse: httpJson({}, 410) })
+    const fallbackClient = new AliyunClient(fallbackMock)
+    const fallbackListing = await fallbackClient.loadShareListing('shareAli', 'abcd')
+    const fallback = await fallbackClient.playbackInfo(fallbackListing.files[0], 'shareAli', 'abcd', { accessToken: 'fixture-access-token' })
+    expect(fallback.format).toBe('m3u8')
+    expect(fallback.notice).toContain('HTTP 410')
+    expect(fallback.notice).toContain('回退到公开预览')
   })
 
   it('maps Aliyun errors and redacts share tokens', async () => {

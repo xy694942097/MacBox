@@ -805,10 +805,16 @@ export default function App(): JSX.Element {
             data-testid="open-cloud-login"
           >
             <span
-              className={`cloud-login-dot${cloudAuthStatus?.quark.loggedIn ? ' on' : ''}`}
+              className={`cloud-login-dot${cloudAuthStatus?.quark.loggedIn || cloudAuthStatus?.aliyun.loggedIn ? ' on' : ''}`}
               aria-hidden="true"
             />
-            {cloudAuthStatus?.quark.loggedIn ? '夸克已登录' : '云盘登录'}
+            {cloudAuthStatus?.quark.loggedIn && cloudAuthStatus?.aliyun.loggedIn
+              ? '夸克 / 阿里云盘已登录'
+              : cloudAuthStatus?.quark.loggedIn
+                ? '夸克已登录'
+                : cloudAuthStatus?.aliyun.loggedIn
+                  ? '阿里云盘已登录'
+                  : '云盘登录'}
           </button>
         </header>
 

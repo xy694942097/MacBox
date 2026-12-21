@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import {
-  cloudAuthBadgeText,
-  formatCountdown,
-  formatSavedAt,
-  isSafeQrImageUrl
-} from '../src/shared/cloudLogin'
+import { cloudAuthBadgeText, formatCountdown, formatSavedAt } from '../src/shared/cloudLogin'
 import { renderLoginQrDataUrl } from '../src/shared/qrCode'
 
-describe('cloud login UI helpers', () => {
+describe('Quark login UI helpers', () => {
   it('formats QR countdown timers safely', () => {
     expect(formatCountdown(0)).toBe('00:00')
     expect(formatCountdown(-5)).toBe('00:00')
@@ -22,30 +17,18 @@ describe('cloud login UI helpers', () => {
     expect(formatSavedAt('2026-12-21T10:00:00.000Z')).not.toBe('')
   })
 
-  it('labels unconfigured, logged-out and logged-in providers', () => {
+  it('labels logged-out and logged-in Quark states', () => {
     const base = {
       provider: 'quark' as const,
       displayName: '夸克网盘',
       loggedIn: false,
-      configured: true
+      configured: true as const
     }
     expect(cloudAuthBadgeText(base)).toBe('未登录')
     expect(cloudAuthBadgeText({ ...base, loggedIn: true })).toBe('已登录')
-    expect(
-      cloudAuthBadgeText({ ...base, provider: 'aliyun', configured: false })
-    ).toBe('未配置（受阻）')
   })
 
-  it('allows only HTTPS or inline base64 image QR URLs', () => {
-    expect(isSafeQrImageUrl('https://openapi.alipan.com/qr/example.png')).toBe(true)
-    expect(isSafeQrImageUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(true)
-    expect(isSafeQrImageUrl('http://example.com/qr.png')).toBe(false)
-    expect(isSafeQrImageUrl('javascript:alert(1)')).toBe(false)
-    expect(isSafeQrImageUrl('')).toBe(false)
-    expect(isSafeQrImageUrl(undefined)).toBe(false)
-  })
-
-  it('renders a login URL into a local PNG data URL without leaking the input', async () => {
+  it('renders a fixture login URL locally without leaking the input', async () => {
     const sampleA = 'https://example.test/qr-smoke-a'
     const sampleB = 'https://example.test/qr-smoke-b'
     const imageA = await renderLoginQrDataUrl(sampleA)

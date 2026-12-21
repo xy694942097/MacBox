@@ -2725,6 +2725,85 @@ input[type='range'].volume-slider:hover::-webkit-slider-thumb {
   color: var(--text-tertiary);
 }
 
+.player-diagnostics {
+  margin-top: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.player-diagnostics > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  user-select: none;
+}
+
+.player-diagnostics > summary::-webkit-details-marker {
+  display: none;
+}
+
+.player-diagnostics-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.player-diagnostics-body {
+  border-top: 1px solid var(--border-subtle);
+  padding: 10px 12px 12px;
+}
+
+.player-diagnostics-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.player-diagnostics-summary .btn {
+  margin-left: auto;
+}
+
+.player-diagnostics-copy {
+  margin-top: 10px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.player-diagnostics-log {
+  margin-top: 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  line-height: 1.55;
+}
+
+.player-diagnostics-entry {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.player-diagnostics-entry span {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.player-diagnostics-empty {
+  color: var(--text-tertiary);
+}
+
 .player-tech {
   border-top: 1px solid var(--border-subtle);
   padding-top: 12px;
@@ -2806,6 +2885,152 @@ input[type='range'].volume-slider:hover::-webkit-slider-thumb {
   padding: 8px 10px;
   background: var(--surface-inset);
   border-radius: 8px;
+}
+
+/* Quark official login sheet */
+.cloud-login-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.cloud-login-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  opacity: 0.65;
+  flex: none;
+}
+
+.cloud-login-dot.on {
+  background: var(--success);
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--success-soft);
+}
+
+.cloud-login-modal {
+  width: min(560px, 96vw);
+}
+
+.cloud-login-intro,
+.cloud-login-boundary {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.cloud-login-intro {
+  margin: 12px 0 16px;
+}
+
+.cloud-login-boundary {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
+  color: var(--text-tertiary);
+}
+
+.cloud-provider-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+  background: var(--surface-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.cloud-provider-head,
+.cloud-provider-actions,
+.cloud-qr-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.cloud-provider-head {
+  justify-content: space-between;
+}
+
+.cloud-provider-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.cloud-provider-meta {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.cloud-provider-actions,
+.cloud-qr-actions {
+  flex-wrap: wrap;
+}
+
+.cloud-qr-panel {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.cloud-qr-frame {
+  width: 256px;
+  height: 256px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+
+.cloud-qr-frame img {
+  display: block;
+  width: 240px;
+  height: 240px;
+}
+
+.cloud-qr-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.cloud-qr-status span,
+.cloud-qr-meta {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.cloud-qr-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.cloud-qr-result {
+  width: 100%;
+}
+
+.cloud-qr-result .cloud-qr-actions {
+  justify-content: center;
+  margin-top: 10px;
 }
 
 /* Modal */

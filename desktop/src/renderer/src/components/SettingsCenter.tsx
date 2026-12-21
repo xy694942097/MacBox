@@ -591,15 +591,6 @@ export function SettingsCenter({
             {activeCategory === 'cloud' && (
               <div className="settings-group" data-testid="settings-cloud">
                 <CloudLoginPanel onStatusChange={onCloudStatusChange} />
-                <section className="cloud-provider-card cloud-provider-blocked" data-testid="cloud-provider-aliyun">
-                  <div className="cloud-provider-head">
-                    <div className="cloud-provider-title">
-                      <span>阿里云盘</span>
-                      <span className="badge">未开放</span>
-                    </div>
-                  </div>
-                  <div className="cloud-provider-meta">登录入口已预留，当前版本暂不可用。</div>
-                </section>
               </div>
             )}
 

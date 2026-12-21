@@ -149,9 +149,9 @@ export function DetailView({
               className="banner warn"
               data-testid="cloud-preview-note"
               style={{ marginBottom: 14 }}
-              title="仅解析官方公开分享预览，不登录、不转存、不写入或删除网盘文件；时长与清晰度以网盘实际返回为准，HTML5 仅支持 MP4/M3U8。"
+              title="公开分享解析本身无需登录；夸克登录不会绕过官方试看限制。不转存、不写入或删除网盘文件；时长与清晰度以网盘实际返回为准，HTML5 仅支持 MP4/M3U8。"
             >
-              云盘线路仅解析官方公开分享；预览可能有时长限制，仅支持 MP4 / M3U8。
+              云盘线路仅解析官方公开分享；登录不绕过试看限制，预览可能有时长限制，仅支持 MP4 / M3U8。
             </div>
           )}
 

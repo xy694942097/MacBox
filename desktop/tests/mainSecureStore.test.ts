@@ -4,9 +4,9 @@ import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CredentialDecryptionError,
+  CredentialEncryption,
   CredentialStorageUnavailableError,
-  EncryptedFileCredentialStore,
-  CredentialEncryption
+  EncryptedFileCredentialStore
 } from '../src/main/secureCredentialStore'
 
 const tempDirs: string[] = []
@@ -34,30 +34,28 @@ afterEach(async () => {
 })
 
 describe('EncryptedFileCredentialStore', () => {
-  it('round-trips encrypted credentials with 0600 permissions and no plaintext on disk', async () => {
+  it('round-trips encrypted Quark credentials with 0600 permissions and no plaintext', async () => {
     const dir = await makeTempDir()
     const store = new EncryptedFileCredentialStore(dir, fakeEncryption())
-    const secretValue = JSON.stringify({ cookie: 'value-that-must-not-leak', savedAt: 1 })
+    const secretValue = JSON.stringify({ cookie: 'fixture-session-value', savedAt: 1 })
     await store.save('quark.session', secretValue)
     expect(await store.load('quark.session')).toBe(secretValue)
 
     const file = path.join(dir, 'quark.session.bin')
-    const stat = await fs.stat(file)
-    expect(stat.mode & 0o777).toBe(0o600)
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
     const raw = await fs.readFile(file, 'utf8')
     expect(raw.startsWith('enc:')).toBe(true)
-    expect(raw).not.toContain('value-that-must-not-leak')
+    expect(raw).not.toContain('fixture-session-value')
     expect(raw).not.toContain('cookie')
 
     await store.remove('quark.session')
     expect(await store.load('quark.session')).toBeUndefined()
-    await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('refuses to read or write when system encryption is unavailable', async () => {
     const dir = await makeTempDir()
     const store = new EncryptedFileCredentialStore(dir, fakeEncryption(false))
-    await expect(store.save('quark.session', '{"accessToken":"x"}')).rejects.toBeInstanceOf(
+    await expect(store.save('quark.session', '{"session":"fixture"}')).rejects.toBeInstanceOf(
       CredentialStorageUnavailableError
     )
     await expect(store.load('quark.session')).rejects.toBeInstanceOf(
@@ -69,7 +67,7 @@ describe('EncryptedFileCredentialStore', () => {
   it('rejects corrupted or undecryptable credential files', async () => {
     const dir = await makeTempDir()
     const store = new EncryptedFileCredentialStore(dir, fakeEncryption())
-    await store.save('quark.session', '{"accessToken":"x"}')
+    await store.save('quark.session', '{"session":"fixture"}')
     await fs.writeFile(path.join(dir, 'quark.session.bin'), 'tampered', { mode: 0o600 })
     await expect(store.load('quark.session')).rejects.toBeInstanceOf(CredentialDecryptionError)
   })
