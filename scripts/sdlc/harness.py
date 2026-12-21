@@ -1122,6 +1122,7 @@ def find_electron_binary(project_dir: Path) -> Optional[Path]:
         dist / "Electron.app" / "Contents" / "MacOS" / "Electron",
         dist / "electron.exe",
         dist / "electron",
+        project_dir / "node_modules" / ".bin" / "electron.cmd",
         project_dir / "node_modules" / ".bin" / "electron",
     ]
     for candidate in candidates:
@@ -1171,6 +1172,7 @@ def run_smoke_electron(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, 
                 command,
                 cwd=str(project_dir),
                 env=env,
+                shell=windows_needs_shell(command),
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=(os.name != "nt"),
@@ -1238,9 +1240,9 @@ def execute_step(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, str], 
         return
     mode = spec.get("mode", "command")
     if mode == "smoke_swift":
-        run_smoke_swift(rec, spec, base_env, float(opts.get("smoke_timeout", 25)))
+        run_smoke_swift(rec, spec, base_env, float(opts.get("smoke_timeout", 60)))
     elif mode == "smoke_electron":
-        run_smoke_electron(rec, spec, base_env, float(opts.get("smoke_timeout", 25)))
+        run_smoke_electron(rec, spec, base_env, float(opts.get("smoke_timeout", 60)))
     else:
         execute_command_step(rec, spec, base_env)
 
@@ -2293,8 +2295,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="heavy opt-in: full XCUITest xcresult/attachment export (requires --with-ui)")
     p_verify.add_argument("--with-cloud-write", action="store_true",
                           help="heavy opt-in: cloud-drive write probe (requires MACBOX_SDLC_CLOUD_WRITE_CONFIRM=1)")
-    p_verify.add_argument("--smoke-timeout", type=float, default=25.0,
-                          help="seconds to wait for the real smoke probe/timeout (default 25; Swift compile allows at least 90s)")
+    p_verify.add_argument("--smoke-timeout", type=float, default=60.0,
+                          help="seconds to wait for the real smoke probe/timeout (default 60; Swift compile allows at least 90s)")
 
     p_build = sub.add_parser("build", parents=[common],
                              help="compile the host platform target; packaging is opt-in")

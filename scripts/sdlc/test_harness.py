@@ -218,6 +218,10 @@ class EnvironmentTest(unittest.TestCase):
             self.assertTrue(harness.windows_needs_shell(["npm", "run", "test"]))
             self.assertFalse(harness.windows_needs_shell(["C:/nodejs/node.exe", "x"]))
         self.assertFalse(harness.windows_needs_shell(["npm", "run", "test"]))
+        with mock.patch.object(harness.os, "name", "nt"):
+            self.assertTrue(
+                harness.windows_needs_shell(["C:/repo/node_modules/.bin/electron.cmd", "."])
+            )
 
 
 class PlanTest(FixtureMixin, unittest.TestCase):
@@ -231,6 +235,12 @@ class PlanTest(FixtureMixin, unittest.TestCase):
         return harness.plan_for_target(
             self.root, self.cfg, detected, "electron", harness.host_platform(), phase, opts
         )
+
+    def test_electron_binary_prefers_windows_cmd_shim_when_dist_missing(self):
+        self.add_electron()
+        cmd_shim = write_file(self.root, "desktop/node_modules/.bin/electron.cmd", "@echo off\n")
+        write_file(self.root, "desktop/node_modules/.bin/electron", "#!/bin/sh\n")
+        self.assertEqual(harness.find_electron_binary(self.root / "desktop"), cmd_shim)
 
     def swift_steps(self, opts=None, phase="verify"):
         detected = harness.detect_targets(self.root, self.cfg)
