@@ -17,6 +17,7 @@ interface BrowseViewProps {
   searchWarning?: string
   onOpenDetail: (summary: CMSVideoSummary, repositoryId?: string) => void
   onPageChange: (page: number) => void
+  onSetSpiderEnabled: (siteId: string, enabled: boolean) => void
 }
 
 function Poster({
@@ -51,9 +52,32 @@ export function BrowseView({
   error,
   searchWarning,
   onOpenDetail,
-  onPageChange
+  onPageChange,
+  onSetSpiderEnabled
 }: BrowseViewProps): JSX.Element {
   const isSearch = keyword !== ''
+  if (site.compatibility.kind === 'jsSpider' && site.spiderEnabled !== true && !isSearch) {
+    return (
+      <div className="banner warn" data-testid="spider-enable-banner">
+        <strong>启用“{site.name}”的 JS Spider</strong>
+        <div className="banner-line">
+          此源需要下载并执行远程规则脚本。MacBox 仅在主进程 QuickJS/WASM 沙箱中运行，并限制执行时间、内存、请求数和响应大小。
+        </div>
+        <div className="banner-line">
+          脚本可通过受限 HTTP(S) 网络桥联网；没有文件系统、进程、Shell、Node、云盘凭证或系统权限。请仅启用你信任的源。
+        </div>
+        <button
+          type="button"
+          className="btn primary"
+          style={{ marginTop: 10 }}
+          onClick={() => onSetSpiderEnabled(site.id, true)}
+          data-testid="spider-enable"
+        >
+          明确启用此源
+        </button>
+      </div>
+    )
+  }
   if (!isSearch && site.compatibility.kind === 'unsupported') {
     const reason = site.compatibility.reason
     return (

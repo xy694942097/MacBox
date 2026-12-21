@@ -172,12 +172,26 @@ function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string }): Sto
     raw.kind === 'preset' || raw.kind === 'local' || raw.kind === 'remote' ? raw.kind : 'remote'
   const role: StoredConfig['role'] = raw.role === 'repository' ? 'repository' : 'config'
   const sites = Array.isArray(raw.sites) ? cloneSiteArray(raw.sites as TVBoxSite[]) : []
-  // Older installs persisted this JS rule as unsupported. Keep its identity and selection.
-  for (const site of sites) {
-    if (site.type === '3' && (site.compatibility.kind === 'unsupported' || site.compatibility.kind === 'huyaLive')) {
-      site.compatibility = classifySite(site.key, site.type, site.api, site.jar, site.ext)
+  // Reclassify older type=3 records and recover inherited root spider data.
+  let reparsedSites: TVBoxSite[] | undefined
+  if (sites.some((site) => site.type === '3') && typeof raw.rawContent === 'string' && raw.rawContent !== '') {
+    try {
+      reparsedSites = parseTVBoxConfigText(raw.rawContent).sites
+    } catch {
+      reparsedSites = undefined
     }
   }
+  sites.forEach((site, index) => {
+    if (site.type === '3' && (site.compatibility.kind === 'unsupported' || site.compatibility.kind === 'huyaLive')) {
+      const reparsed = reparsedSites?.[index]
+      if (reparsed && reparsed.key === site.key && reparsed.api === site.api) {
+        site.compatibility = reparsed.compatibility
+        site.spider = reparsed.spider
+      } else {
+        site.compatibility = classifySite(site.key, site.type, site.api, site.jar, site.ext, site.spider)
+      }
+    }
+  })
   const stored: StoredConfig = {
     id: raw.id,
     name: typeof raw.name === 'string' && raw.name.trim() !== '' ? raw.name : '未命名配置',
@@ -434,6 +448,24 @@ export class StateStore {
     return this.state.preferences ?? normalizeSourceLibraryPreferences(undefined)
   }
 
+  isSpiderEnabled(siteId: string): boolean {
+    return this.getPreferences().enabledSpiderSiteIds.includes(siteId)
+  }
+
+  async setSpiderEnabled(siteId: string, enabled: boolean): Promise<void> {
+    const found = this.findSite(siteId)
+    if (!found || found.site.compatibility.kind !== 'jsSpider') {
+      throw new Error('只有 JS Spider 源可以设置脚本启用状态')
+    }
+    const current = this.getPreferences()
+    const ids = current.enabledSpiderSiteIds.filter((id) => id !== siteId)
+    if (enabled) ids.push(siteId)
+    await this.updatePreferences({ enabledSpiderSiteIds: ids })
+    if (!enabled && this.state.selectedSiteId === siteId) {
+      await this.selectSite(this.firstSupportedSiteId() ?? null)
+    }
+  }
+
   scopedSearchInputs(): { sources: SearchSourceInput[]; repositories: SearchRepositoryInput[] } {
     const aliases = this.getPreferences().configAliases
     return {
@@ -446,13 +478,18 @@ export class StateStore {
           ...(config.parentId ? { parentId: config.parentId } : {})
         }
       }),
-      repositories: this.allSites().map(({ config, index, site }) => ({
-        id: siteEntryId(config.id, index, site),
-        configId: config.id,
-        name: site.name,
-        searchable: site.searchable,
-        isSupported: isSupportedSite(site)
-      }))
+      repositories: this.allSites().map(({ config, index, site }) => {
+        const id = siteEntryId(config.id, index, site)
+        return {
+          id,
+          configId: config.id,
+          name: site.name,
+          searchable: site.searchable,
+          isSupported:
+            isSupportedSite(site) &&
+            (site.compatibility.kind !== 'jsSpider' || this.isSpiderEnabled(id))
+        }
+      })
     }
   }
 
@@ -473,15 +510,19 @@ export class StateStore {
   }
 
   private descriptorSites(): LibrarySiteDescriptor[] {
-    return this.allSites().map(({ config, index, site }) => ({
-      id: siteEntryId(config.id, index, site),
-      configId: config.id,
-      configName: config.name,
-      name: site.name,
-      key: site.key,
-      api: site.api,
-      isSupported: site.compatibility.kind !== 'unsupported'
-    }))
+    return this.allSites().map(({ config, index, site }) => {
+      const id = siteEntryId(config.id, index, site)
+      return {
+        id,
+        configId: config.id,
+        configName: config.name,
+        name: site.name,
+        key: site.key,
+        api: site.api,
+        isSupported: site.compatibility.kind !== 'unsupported',
+        isSelectable: site.compatibility.kind !== 'jsSpider' || this.isSpiderEnabled(id)
+      }
+    })
   }
 
   private selectionCandidates() {
@@ -548,6 +589,7 @@ export class StateStore {
         compatibility: site.compatibility
       }
       if (site.type !== undefined) view.type = site.type
+      if (site.compatibility.kind === 'jsSpider') view.spiderEnabled = this.isSpiderEnabled(view.id)
       return view
     })
   }
@@ -588,6 +630,7 @@ export class StateStore {
         hiddenSiteIds: [...(this.state.preferences?.hiddenSiteIds ?? [])],
         hiddenRepoIds: [...(this.state.preferences?.hiddenRepoIds ?? [])],
         collapsedRepoIds: [...(this.state.preferences?.collapsedRepoIds ?? [])],
+        enabledSpiderSiteIds: [...(this.state.preferences?.enabledSpiderSiteIds ?? [])],
         siteOrderByRepo: Object.fromEntries(
           Object.entries(this.state.preferences?.siteOrderByRepo ?? {}).map(([key, value]) => [key, [...value]])
         ),

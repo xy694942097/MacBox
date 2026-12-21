@@ -60,6 +60,7 @@ const STATE_LABELS: Record<PlaybackSnapshot['state'], string> = {
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
+  jsSpider: 'JS Spider',
   huya: '虎牙',
   quark: '夸克网盘',
   aliyun: '阿里云盘',
@@ -468,14 +469,19 @@ export function PlayerView({
     setResolvedInfo(null)
     setResolving(false)
     setCleanupMessage(undefined)
-    const needsResolution = isWoggEpisode(episode.rawURL) || site.compatibility.kind === 'huyaLive'
+    const needsResolution =
+      isWoggEpisode(episode.rawURL) ||
+      site.compatibility.kind === 'huyaLive' ||
+      site.compatibility.kind === 'jsSpider'
     const run = async () => {
       try {
         if (needsResolution) {
           setResolving(true)
           const result = await window.macbox.cmsResolvePlayback({
             siteId: site.id,
-            rawUrl: episode.rawURL
+            rawUrl: episode.rawURL,
+            flag: source?.name,
+            videoId: detail.summary.id
           })
           if (cancelled || generation !== playbackGenerationRef.current) {
             // A late confirmed response is never left orphaned.
@@ -525,7 +531,18 @@ export function PlayerView({
       transferChallengeRef.current = null
       if (pending) void window.macbox.cloudCancelAliyunTransfer(pending.challengeID).catch(() => undefined)
     }
-  }, [engine, site.id, site.compatibility.kind, source?.id, episode?.id, episode?.rawURL, retryToken, loadResolvedPlayback])
+  }, [
+    engine,
+    site.id,
+    site.compatibility.kind,
+    detail.summary.id,
+    source?.id,
+    source?.name,
+    episode?.id,
+    episode?.rawURL,
+    retryToken,
+    loadResolvedPlayback
+  ])
 
   const confirmTransfer = async () => {
     const challenge = transferChallengeRef.current
@@ -712,7 +729,9 @@ export function PlayerView({
   const selectSource = (index: number) => {
     const nextSource = detail.playSources[index]
     if (!nextSource) return
-    const firstPlayable = nextSource.episodes.findIndex((item) => episodeIsPlayable(item.rawURL))
+    const firstPlayable = nextSource.episodes.findIndex((item) =>
+      episodeIsPlayable(item.rawURL) || site.compatibility.kind === 'jsSpider'
+    )
     void navigateAfterCleanup(index, firstPlayable >= 0 ? firstPlayable : 0)
   }
 

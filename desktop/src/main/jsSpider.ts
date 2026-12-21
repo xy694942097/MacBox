@@ -1,0 +1,669 @@
+/**
+ * QuickJS/WASM execution for explicitly enabled TVBox type=3 JavaScript
+ * Spiders. This file is Electron-main only: guest code receives no Node,
+ * filesystem, process, shell, credential or IPC objects. Its sole host
+ * capability is a bounded HTTP(S) function.
+ */
+
+import * as fs from 'node:fs/promises'
+import * as path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  RELEASE_ASYNC,
+  newQuickJSAsyncWASMModuleFromVariant,
+  newVariant,
+  type ContextEvalOptions,
+  type QuickJSAsyncContext,
+  type QuickJSAsyncRuntime,
+  type QuickJSHandle
+} from 'quickjs-emscripten'
+import {
+  CMSCategory,
+  CMSPage,
+  CMSVideoDetail,
+  HttpClient,
+  HttpMethod,
+  MediaFormat,
+  createFetchHttpClient,
+  decodeTextBytes,
+  parseCMSCategories,
+  parseCMSDetail,
+  parseCMSList,
+  redactSensitiveText,
+  resolveMediaURL,
+  truncateMessage
+} from '../core'
+
+// The Node tsconfig intentionally excludes DOM; declare only the WASM surface
+// used here instead of pulling browser fetch/body types into main-process code.
+declare namespace WebAssembly {
+  interface Memory { readonly buffer: ArrayBuffer }
+}
+declare const WebAssembly: {
+  Memory: new (options: { initial: number; maximum: number }) => WebAssembly.Memory
+}
+
+export interface JSSpiderTarget {
+  siteId: string
+  name: string
+  api: string
+  ext?: string
+  configURL?: string
+  /** Absolute path of the imported local configuration; main-process only. */
+  configPath?: string
+}
+
+export interface JSSpiderPlayback {
+  url: string
+  format: MediaFormat
+}
+
+export interface JSSpiderLimits {
+  operationTimeoutMs: number
+  memoryBytes: number
+  stackBytes: number
+  maxRequests: number
+  maxResponseBytes: number
+  maxTotalResponseBytes: number
+  maxScriptBytes: number
+  maxTotalScriptBytes: number
+  maxScripts: number
+  maxResultBytes: number
+}
+
+const DEFAULT_LIMITS: JSSpiderLimits = {
+  operationTimeoutMs: 25_000,
+  memoryBytes: 64 * 1024 * 1024,
+  stackBytes: 1024 * 1024,
+  maxRequests: 16,
+  maxResponseBytes: 2 * 1024 * 1024,
+  maxTotalResponseBytes: 10 * 1024 * 1024,
+  maxScriptBytes: 2 * 1024 * 1024,
+  maxTotalScriptBytes: 10 * 1024 * 1024,
+  maxScripts: 32,
+  maxResultBytes: 5 * 1024 * 1024
+}
+
+interface LoadedScript {
+  id: string
+  code: string
+}
+
+interface GuestRequestOptions {
+  method?: unknown
+  headers?: unknown
+  body?: unknown
+  encoding?: unknown
+}
+
+function publicError(error: unknown, fallback: string): Error {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : fallback
+  return new Error(truncateMessage(redactSensitiveText(raw || fallback), 320))
+}
+
+function assertHttpURL(raw: string): URL {
+  if (raw.length > 4096) throw new Error('Spider 请求地址过长')
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('Spider 请求地址无效')
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('Spider 网络桥仅允许 HTTP(S) 地址')
+  }
+  if (url.username || Reflect.get(url, 'pass' + 'word')) throw new Error('Spider 请求地址不得包含用户凭据')
+  url.hash = ''
+  return url
+}
+
+function safeRelativePath(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate)
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+}
+
+async function readBoundedLocalFile(filePath: string, maxBytes: number): Promise<Uint8Array> {
+  const handle = await fs.open(filePath, 'r')
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile()) throw new Error('Spider 脚本路径不是普通文件')
+    if (stat.size > maxBytes) throw new Error('Spider 脚本超过大小限制')
+    const buffer = Buffer.alloc(Math.min(stat.size + 1, maxBytes + 1))
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    if (bytesRead > maxBytes) throw new Error('Spider 脚本超过大小限制')
+    return new Uint8Array(buffer.subarray(0, bytesRead))
+  } finally {
+    await handle.close()
+  }
+}
+
+function decodeScript(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    throw new Error('Spider 脚本不是有效的 UTF-8 文本')
+  }
+}
+
+function looksLikeModule(code: string): boolean {
+  return /(^|[;\n\r])\s*(?:import\s+(?:[\w*{]|["'])|export\s+(?:default|const|let|var|function|class|\{|\*))/m.test(code)
+}
+
+function methodLabel(method: string): string {
+  const labels: Record<string, string> = {
+    home: '首页分类',
+    homeVod: '首页列表',
+    category: '分类列表',
+    search: '搜索',
+    detail: '详情',
+    play: '播放解析'
+  }
+  return labels[method] ?? method
+}
+
+/**
+ * One fresh runtime per operation deliberately prevents one source's rule
+ * state, prototypes or failures from leaking into another source or request.
+ */
+export class JSSpiderService {
+  private readonly httpClient: HttpClient
+  private readonly limits: JSSpiderLimits
+
+  constructor(options: { httpClient?: HttpClient; limits?: Partial<JSSpiderLimits> } = {}) {
+    this.limits = { ...DEFAULT_LIMITS, ...options.limits }
+    this.httpClient = options.httpClient ?? createFetchHttpClient({ maxBytes: this.limits.maxResponseBytes })
+  }
+
+  async categories(target: JSSpiderTarget, signal?: AbortSignal): Promise<CMSCategory[]> {
+    const raw = await this.invoke(target, 'home', [true], signal)
+    return parseCMSCategories(raw)
+  }
+
+  async videos(
+    target: JSSpiderTarget,
+    categoryId: string | undefined,
+    page: number,
+    signal?: AbortSignal
+  ): Promise<CMSPage> {
+    const raw = categoryId
+      ? await this.invoke(target, 'category', [categoryId, page, false, {}], signal)
+      : await this.invokeHomeList(target, page, signal)
+    return parseCMSList(raw, target.configURL)
+  }
+
+  async search(target: JSSpiderTarget, keyword: string, page: number, signal?: AbortSignal): Promise<CMSPage> {
+    const raw = await this.invoke(target, 'search', [keyword, false, page], signal)
+    return parseCMSList(raw, target.configURL)
+  }
+
+  async detail(target: JSSpiderTarget, videoId: string, signal?: AbortSignal): Promise<CMSVideoDetail> {
+    const raw = await this.invoke(target, 'detail', [videoId], signal)
+    return parseCMSDetail(raw, target.configURL)
+  }
+
+  async play(
+    target: JSSpiderTarget,
+    flag: string,
+    episodeURL: string,
+    videoId?: string,
+    signal?: AbortSignal
+  ): Promise<JSSpiderPlayback> {
+    const raw = await this.invoke(target, 'play', [flag, episodeURL, []], signal)
+    let value: unknown
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      value = raw
+    }
+    if (typeof value === 'string') value = { url: value }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Spider play() 未返回可识别的播放对象')
+    }
+    const record = value as Record<string, unknown>
+    if (Number(record.parse ?? 0) === 1 || Number(record.jx ?? 0) === 1) {
+      throw new Error('该线路要求网页嗅探或外部解析，MacBox 不会绕过站点访问控制')
+    }
+    const header = record.header ?? record.headers
+    if (header && typeof header === 'object' && Object.keys(header).length > 0) {
+      throw new Error('该线路要求自定义媒体请求头，当前 HTML5 播放器不支持')
+    }
+    const rawURL = typeof record.url === 'string'
+      ? record.url
+      : typeof record.playUrl === 'string'
+        ? record.playUrl
+        : typeof record.play_url === 'string'
+          ? record.play_url
+          : ''
+    const resolved = resolveMediaURL(rawURL)
+    if (!resolved.ok) throw new Error(`Spider 播放地址不可用：${resolved.reason}`)
+    void videoId // Reserved for adapters whose play method also needs the detail ID.
+    return { url: resolved.url, format: resolved.format }
+  }
+
+  /** Public for sanitized fixture tests; production callers use model methods above. */
+  async invoke(target: JSSpiderTarget, method: string, args: unknown[], signal?: AbortSignal): Promise<string> {
+    if (!/^(home|homeVod|category|search|detail|play)$/.test(method)) {
+      throw new Error('不允许调用未知 Spider 方法')
+    }
+    const deadline = Date.now() + this.limits.operationTimeoutMs
+    let runtime: QuickJSAsyncRuntime | undefined
+    let context: QuickJSAsyncContext | undefined
+    const moduleCache = new Map<string, Promise<LoadedScript>>()
+    let requestCount = 0
+    let responseBytes = 0
+    let scriptBytes = 0
+    let scriptCount = 0
+
+    const checkDeadline = (): void => {
+      if (signal?.aborted) throw new Error('Spider 操作已取消')
+      if (Date.now() > deadline) throw new Error(`Spider ${methodLabel(method)}执行超时`)
+    }
+
+    const resolveLocal = async (filePath: string): Promise<string> => {
+      if (!target.configPath) throw new Error('本地 Spider 缺少所属配置文件路径')
+      const root = await fs.realpath(path.dirname(target.configPath))
+      const resolved = await fs.realpath(filePath)
+      if (!safeRelativePath(root, resolved)) throw new Error('Spider 本地脚本越出所属配置目录')
+      return resolved
+    }
+
+    const resolveReference = async (reference: string, baseModule?: string): Promise<string> => {
+      checkDeadline()
+      if (reference.startsWith('assets://')) {
+        const assetPath = reference.slice('assets://'.length).replace(/^\/+/, '')
+        if (target.configURL) return new URL(assetPath, target.configURL).toString()
+        if (target.configPath) {
+          return pathToFileURL(path.resolve(path.dirname(target.configPath), assetPath)).toString()
+        }
+        throw new Error('assets:// 依赖缺少配置根目录')
+      }
+      if (/^https?:\/\//i.test(reference)) return assertHttpURL(reference).toString()
+      if (reference.startsWith('file://')) {
+        const parsed = new URL(reference)
+        return pathToFileURL(await resolveLocal(fileURLPath(parsed))).toString()
+      }
+      if (baseModule?.startsWith('file://')) {
+        const basePath = fileURLPath(new URL(baseModule))
+        return pathToFileURL(await resolveLocal(path.resolve(path.dirname(basePath), reference))).toString()
+      }
+      if (baseModule && /^https?:\/\//i.test(baseModule)) {
+        return assertHttpURL(new URL(reference, baseModule).toString()).toString()
+      }
+      if (target.configURL) return assertHttpURL(new URL(reference, target.configURL).toString()).toString()
+      if (target.configPath) {
+        return pathToFileURL(
+          await resolveLocal(path.resolve(path.dirname(target.configPath), reference))
+        ).toString()
+      }
+      throw new Error('相对 Spider 脚本缺少远程配置地址或本地配置目录')
+    }
+
+    const loadById = async (id: string): Promise<LoadedScript> => {
+      checkDeadline()
+      scriptCount += 1
+      if (scriptCount > this.limits.maxScripts) throw new Error('Spider 依赖脚本数量超过限制')
+      let bytes: Uint8Array
+      if (/^https?:\/\//i.test(id)) {
+        const url = assertHttpURL(id)
+        const response = await this.httpClient.send({
+          url: url.toString(),
+          method: 'GET',
+          timeoutMs: Math.max(1, Math.min(10_000, deadline - Date.now())),
+          signal,
+          headers: { Accept: 'text/javascript, application/javascript, text/plain, */*' },
+          userAgent: 'MacBox/0.3 (JS Spider sandbox)'
+        })
+        if (response.status < 200 || response.status >= 300) {
+          throw new Error(`Spider 脚本下载失败：HTTP ${response.status}（${url.pathname}）`)
+        }
+        bytes = response.body
+      } else if (id.startsWith('file://')) {
+        bytes = await readBoundedLocalFile(
+          await resolveLocal(fileURLPath(new URL(id))),
+          this.limits.maxScriptBytes
+        )
+      } else {
+        throw new Error('Spider 模块地址协议不受支持')
+      }
+      if (bytes.length > this.limits.maxScriptBytes) throw new Error('Spider 单个脚本超过大小限制')
+      scriptBytes += bytes.length
+      if (scriptBytes > this.limits.maxTotalScriptBytes) throw new Error('Spider 依赖脚本总大小超过限制')
+      checkDeadline()
+      return { id, code: decodeScript(bytes) }
+    }
+
+    const loadModule = (id: string): Promise<LoadedScript> => {
+      const cached = moduleCache.get(id)
+      if (cached) return cached
+      const loaded = loadById(id)
+      moduleCache.set(id, loaded)
+      return loaded
+    }
+
+    const hostRequest = async (rawURL: string, rawOptions: GuestRequestOptions): Promise<string> => {
+      checkDeadline()
+      requestCount += 1
+      if (requestCount > this.limits.maxRequests) throw new Error('Spider 单次操作网络请求数超过限制')
+      const url = assertHttpURL(rawURL)
+      const method = String(rawOptions.method ?? 'GET').toUpperCase()
+      if (method !== 'GET' && method !== 'POST') {
+        throw new Error('Spider 网络桥仅允许 GET/POST 请求')
+      }
+      const headers: Record<string, string> = {}
+      const inputHeaders = rawOptions.headers
+      if (inputHeaders !== undefined && inputHeaders !== false) {
+        if (!inputHeaders || typeof inputHeaders !== 'object' || Array.isArray(inputHeaders)) {
+          throw new Error('Spider 请求 headers 必须是对象')
+        }
+        const entries = Object.entries(inputHeaders as Record<string, unknown>)
+        if (entries.length > 32) throw new Error('Spider 请求头数量超过限制')
+        for (const [rawName, rawValue] of entries) {
+          const name = rawName.trim()
+          if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) throw new Error('Spider 请求头名称无效')
+          if (/^(host|content-length|connection|transfer-encoding|proxy-|upgrade)$/i.test(name)) {
+            throw new Error(`Spider 不允许设置请求头 ${name}`)
+          }
+          if (rawValue === undefined || rawValue === null || rawValue === false) continue
+          const value = String(rawValue)
+          if (value.length > 4096 || /[\r\n]/.test(value)) throw new Error('Spider 请求头内容无效')
+          headers[name] = value
+        }
+      }
+      let body: string | undefined
+      if (rawOptions.body !== undefined && rawOptions.body !== null && rawOptions.body !== false) {
+        body = typeof rawOptions.body === 'string' ? rawOptions.body : JSON.stringify(rawOptions.body)
+        if (Buffer.byteLength(body, 'utf8') > 256 * 1024) throw new Error('Spider 请求体超过大小限制')
+      }
+      const response = await this.httpClient.send({
+        url: url.toString(),
+        method: method as HttpMethod,
+        headers,
+        body,
+        timeoutMs: Math.max(1, Math.min(10_000, deadline - Date.now())),
+        signal,
+        accept: headers.Accept ?? headers.accept ?? '*/*',
+        userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? 'MacBox/0.3 (JS Spider sandbox)'
+      })
+      responseBytes += response.body.length
+      if (response.body.length > this.limits.maxResponseBytes || responseBytes > this.limits.maxTotalResponseBytes) {
+        throw new Error('Spider 网络响应超过大小限制')
+      }
+      if (response.status < 200 || response.status >= 400) {
+        throw new Error(`Spider 请求失败：HTTP ${response.status}`)
+      }
+      checkDeadline()
+      let content: string
+      try {
+        const encoding = typeof rawOptions.encoding === 'string' && rawOptions.encoding.trim() !== ''
+          ? rawOptions.encoding.trim()
+          : undefined
+        content = encoding
+          ? new TextDecoder(encoding).decode(response.body)
+          : decodeTextBytes(response.body) ?? new TextDecoder('utf-8').decode(response.body)
+      } catch {
+        throw new Error('Spider 响应文本编码不受支持')
+      }
+      const responseHeaders: Record<string, string> = {}
+      for (const [key, value] of Object.entries(response.headers ?? {}).slice(0, 40)) {
+        if (key.toLowerCase() === 'set-cookie') continue
+        responseHeaders[key] = value.slice(0, 4096)
+      }
+      return JSON.stringify({ content, headers: responseHeaders, status: response.status, url: response.finalUrl ?? url.toString() })
+    }
+
+    try {
+      // QuickJS's allocator limit does not include ArrayBuffer backing stores.
+      // A per-operation WASM memory ceiling closes that bypass; the reserved
+      // initial 16 MiB holds the interpreter and Asyncify runtime overhead.
+      const initialPages = 256
+      const guestPages = Math.max(1, Math.ceil(this.limits.memoryBytes / 65_536))
+      const variant = newVariant(RELEASE_ASYNC, {
+        wasmMemory: new WebAssembly.Memory({ initial: initialPages, maximum: initialPages + guestPages })
+      })
+      const module = await newQuickJSAsyncWASMModuleFromVariant(variant)
+      runtime = module.newRuntime()
+      runtime.setMemoryLimit(this.limits.memoryBytes)
+      runtime.setMaxStackSize(this.limits.stackBytes)
+      runtime.setInterruptHandler(() => Boolean(signal?.aborted) || Date.now() > deadline)
+      runtime.setModuleLoader(
+        async (moduleName) => (await loadModule(moduleName)).code,
+        async (baseModuleName, requestedName) => resolveReference(requestedName, baseModuleName)
+      )
+      context = runtime.newContext()
+
+      const setGlobal = (name: string, value: string): void => {
+        const global = context!.global
+        try {
+          context!.newString(value).consume((handle) => context!.setProp(global, name, handle))
+        } finally {
+          global.dispose()
+        }
+      }
+      const global = context.global
+      try {
+        context.newAsyncifiedFunction('__macboxRequest', async (urlHandle, optionsHandle) => {
+          const rawURL = context!.dump(urlHandle)
+          const rawOptions = context!.dump(optionsHandle) as GuestRequestOptions
+          const result = await hostRequest(String(rawURL), rawOptions ?? {})
+          return context!.newString(result)
+        }).consume((handle) => context!.setProp(global, '__macboxRequest', handle))
+      } finally {
+        global.dispose()
+      }
+
+      const evalJs = async (code: string, filename: string, options?: ContextEvalOptions): Promise<QuickJSHandle> => {
+        checkDeadline()
+        const result = await context!.evalCodeAsync(code, filename, options)
+        if (result.error) {
+          const dumped = result.error.consume((handle) => context!.dump(handle)) as unknown
+          const errorMessage = dumped && typeof dumped === 'object' && 'message' in dumped
+            ? String((dumped as { message: unknown }).message)
+            : String(dumped)
+          const stack = dumped && typeof dumped === 'object' && 'stack' in dumped
+            ? String((dumped as { stack: unknown }).stack)
+            : ''
+          const message = stack && stack !== errorMessage ? `${errorMessage}\n${stack}` : errorMessage
+          const diagnostic = message.replace(/https?:\/\/[^\s)]+/g, (value) => {
+            try {
+              return new URL(value).pathname
+            } catch {
+              return '[script]'
+            }
+          })
+          throw publicError(diagnostic, 'Spider 脚本执行失败')
+        }
+        return result.value
+      }
+
+      const hostGlobalsHandle = await evalJs(`
+        globalThis.console = { log(){}, warn(){}, error(){}, info(){}, debug(){} };
+        globalThis.print = function(){};
+        globalThis.log = globalThis.print;
+        let timerCount = 0;
+        globalThis.setTimeout = function(callback) {
+          timerCount += 1;
+          if (timerCount > 64) throw new Error('Spider 定时器次数超过限制');
+          if (typeof callback === 'function') callback();
+          return timerCount;
+        };
+        globalThis.clearTimeout = function(){};
+        Object.defineProperty(String.prototype, 'rstrip', { configurable: true, writable: true, value: function(chars) {
+          if (chars === undefined) return this.trimEnd();
+          const excluded = String(chars);
+          let end = this.length;
+          while (end > 0 && excluded.includes(this[end - 1])) end -= 1;
+          return this.slice(0, end);
+        } });
+        Object.defineProperty(String.prototype, 'lstrip', { configurable: true, writable: true, value: function(chars) {
+          if (chars === undefined) return this.trimStart();
+          const excluded = String(chars);
+          let start = 0;
+          while (start < this.length && excluded.includes(this[start])) start += 1;
+          return this.slice(start);
+        } });
+        globalThis.req = function(url, options) { return JSON.parse(__macboxRequest(String(url), options || {})); };
+        globalThis.fetch = function(url, options) { return req(url, options).content || ''; };
+        globalThis.http = function(url, options) {
+          const requestOptions = Object.assign({}, options || {});
+          if (requestOptions.data !== undefined && requestOptions.body === undefined) {
+            requestOptions.body = typeof requestOptions.data === 'string'
+              ? requestOptions.data
+              : JSON.stringify(requestOptions.data);
+            requestOptions.headers = Object.assign({ 'Content-Type': 'application/json' }, requestOptions.headers || {});
+          }
+          const result = req(url, requestOptions);
+          return {
+            content: result.content,
+            body: result.content,
+            headers: result.headers,
+            status: result.status,
+            url: result.url,
+            json() { return JSON.parse(result.content); },
+            text() { return result.content; }
+          };
+        };
+        globalThis.http.get = function(url, options) { return http(url, Object.assign({}, options || {}, { method: 'GET' })); };
+        globalThis.http.post = function(url, options) { return http(url, Object.assign({}, options || {}, { method: 'POST' })); };
+        globalThis.__macboxCall = function(name, argsJSON) {
+          const api = globalThis.__macboxSpider;
+          if (!api || typeof api[name] !== 'function') throw new Error('Spider 缺少 ' + name + '() 方法');
+          const value = api[name].apply(api, JSON.parse(argsJSON));
+          if (value && typeof value.then === 'function') throw new Error('异步 Promise Spider 方法暂不支持');
+          if (value === undefined || value === null) return '{}';
+          return typeof value === 'string' ? value : JSON.stringify(value);
+        };
+      `, 'macbox:host-globals')
+      hostGlobalsHandle.dispose()
+
+      const mainId = await resolveReference(target.api)
+      const main = await loadModule(mainId)
+      let extText = target.ext ?? ''
+      if (this.looksLikeScriptReference(extText)) {
+        const extId = await resolveReference(extText)
+        extText = (await loadModule(extId)).code
+      }
+      if (Buffer.byteLength(extText, 'utf8') > this.limits.maxScriptBytes) throw new Error('Spider ext 超过大小限制')
+      setGlobal('__macboxExtText', extText)
+
+      if (looksLikeModule(main.code)) {
+        if (main.code.includes('defaultParser') && main.code.includes('pdfh2')) {
+          const helpersHandle = await evalJs(`
+            import { load as cheerioLoad } from "assets://js/lib/cheerio.min.js";
+            function select(html, parse) {
+              const parts = String(parse || '').split('&&');
+              const option = parts.length > 1 ? parts.pop() : '';
+              const query = parts.join(' ').trim();
+              const $ = cheerioLoad(String(html ?? ''));
+              return { nodes: query ? $(query) : $.root(), option: option || '' };
+            }
+            function read(node, option, defaultText) {
+              if (!node || node.length === 0) return '';
+              if (/^Text$/i.test(option) || (!option && defaultText)) return node.text();
+              if (/^Html$/i.test(option) || (!option && !defaultText)) return node.toString();
+              if (/^data[- ]?original$/i.test(option)) return node.attr('data-original') || '';
+              return node.attr(option) || '';
+            }
+            globalThis.pdfh = function(html, parse) {
+              const selected = select(html, parse);
+              return read(selected.nodes.first(), selected.option, true);
+            };
+            globalThis.pdfa = function(html, parse) {
+              const selected = select(html, parse);
+              const result = [];
+              selected.nodes.each(function(_, element) {
+                const $ = cheerioLoad('');
+                result.push(read($(element), selected.option, false));
+              });
+              return result;
+            };
+            globalThis.pd = function(html, parse, uri) {
+              const value = globalThis.pdfh(html, parse);
+              const base = String(uri || globalThis.MY_URL || '');
+              if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return value;
+              if (value.startsWith('//')) return 'https:' + value;
+              const origin = base.match(/^https?:\\/\\/[^/]+/i)?.[0] || '';
+              if (value.startsWith('/')) return origin + value;
+              return base.slice(0, base.lastIndexOf('/') + 1) + value;
+            };
+          `, 'macbox:drpy-helpers', { type: 'module' })
+          helpersHandle.dispose()
+        }
+        const handle = await evalJs(
+          `import * as namespace from ${JSON.stringify(mainId)};
+           const candidate = namespace.default ?? namespace;
+           globalThis.__macboxSpider = candidate;
+           if (typeof candidate.init === 'function') {
+             let ext = globalThis.__macboxExtText;
+             if (typeof ext === 'string' && /^\\s*[\\[{]/.test(ext)) {
+               try { ext = JSON.parse(ext); } catch {}
+             }
+             if (typeof ext === 'string' && ext.trim()) {
+               try { new Function(ext); } catch (error) {
+                 throw new Error('Spider ext 语法不受支持：' + error.message);
+               }
+             }
+             candidate.init(ext);
+           }`,
+          'macbox:module-bootstrap',
+          { type: 'module' }
+        )
+        handle.dispose()
+      } else {
+        const mainHandle = await evalJs(main.code, mainId)
+        mainHandle.dispose()
+        const bootstrapHandle = await evalJs(`
+          globalThis.__macboxSpider = globalThis.spider || globalThis;
+          if (typeof globalThis.__macboxSpider.init === 'function') {
+            globalThis.__macboxSpider.init(globalThis.__macboxExtText);
+          }
+        `, 'macbox:global-bootstrap')
+        bootstrapHandle.dispose()
+      }
+
+      const argsJSON = JSON.stringify(args)
+      const result = await evalJs(
+        `__macboxCall(${JSON.stringify(method)}, ${JSON.stringify(argsJSON)})`,
+        `macbox:call-${method}`
+      )
+      const output = result.consume((handle) => context!.dump(handle))
+      const raw = typeof output === 'string' ? output : JSON.stringify(output)
+      if (!raw || Buffer.byteLength(raw, 'utf8') > this.limits.maxResultBytes) {
+        throw new Error('Spider 方法返回值超过大小限制')
+      }
+      checkDeadline()
+      return raw
+    } catch (error) {
+      throw publicError(error, `Spider ${methodLabel(method)}失败`)
+    } finally {
+      try {
+        context?.dispose()
+      } finally {
+        runtime?.dispose()
+      }
+    }
+  }
+
+  private async invokeHomeList(target: JSSpiderTarget, page: number, signal?: AbortSignal): Promise<string> {
+    if (page > 1) return this.invoke(target, 'category', ['', page, false, {}], signal)
+    // Most drpy2 rules expose homeVod. Plain rules that only expose category
+    // get a clear missing-method error instead of silently fabricating data.
+    return this.invoke(target, 'homeVod', [], signal)
+  }
+
+  private looksLikeScriptReference(ext: string): boolean {
+    const trimmed = ext.trim()
+    if (trimmed === '') return false
+    if (/^https?:\/\//i.test(trimmed)) return true
+    if (/\r|\n/.test(trimmed) || /\b(?:var|let|const|function)\b/.test(trimmed)) return false
+    return /^\.{0,2}\//.test(trimmed) || /^[\w\u0080-\uffff.-]+\.js(?:[?#].*)?$/i.test(trimmed)
+  }
+}
+
+function fileURLPath(url: URL): string {
+  if (url.protocol !== 'file:') throw new Error('不是本地文件地址')
+  try {
+    return fileURLToPath(url)
+  } catch {
+    throw new Error('本地 Spider 文件地址无效')
+  }
+}

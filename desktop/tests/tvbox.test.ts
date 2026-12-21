@@ -140,6 +140,38 @@ describe('TVBoxConfigParser', () => {
     ])
   })
 
+  it('recognizes JavaScript type=3 sources without confusing csp_ keys or inherited JARs', () => {
+    const config = parseTVBoxConfigText(JSON.stringify({
+      spider: 'https://example.com/shared.jar',
+      sites: [
+        {
+          key: 'csp_looks_android',
+          name: '真实 JS',
+          type: 3,
+          api: './libs/js/drpy2.min.js',
+          ext: './libs/js/公开站点.js'
+        },
+        { key: 'inherited', name: '继承 JAR', type: 3, api: 'csp_Demo' },
+        { key: 'explicit', name: '显式 JAR', type: 3, api: './libs/js/drpy2.min.js', jar: 'https://example.com/custom.jar' },
+        { key: 'python', name: 'Python', type: 3, api: './spider.py' },
+        { key: 'huya', name: '虎牙', type: 3, api: './libs/js/drpy2.min.js', ext: './libs/js/虎牙直播.js' }
+      ]
+    }))
+    expect(config.sites[0].compatibility).toEqual({ kind: 'jsSpider' })
+    expect(config.sites[0].spider).toBe('https://example.com/shared.jar')
+    expect(compatibilityBadgeText(config.sites[0].compatibility)).toBe('JS Spider')
+    expect(config.sites[1].compatibility.kind).toBe('unsupported')
+    expect(config.sites[1].compatibility.kind === 'unsupported' && config.sites[1].compatibility.reason.kind).toBe('cspSpider')
+    for (const index of [2, 3]) {
+      const compatibility = config.sites[index].compatibility
+      expect(compatibility.kind).toBe('unsupported')
+      if (compatibility.kind === 'unsupported') {
+        expect(compatibility.reason.message).toContain('不会下载或执行')
+      }
+    }
+    expect(config.sites[4].compatibility.kind).toBe('huyaLive')
+  })
+
   it('accepts UTF-8 BOM and skips non-object entries with warnings', () => {
     const json =
       '\uFEFF{"sites":[{"key":"a","name":"A","type":1,"api":"https://example.com/api"}, "oops", 42]}'

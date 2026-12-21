@@ -25,6 +25,8 @@ export interface SourceLibraryPreferences {
   siteFilterMode: SiteFilterMode
   /** Selected source (TVBox site) IDs in the current warehouse; empty means all eligible sources. */
   searchSourceIds: string[]
+  /** Explicitly authorized JS Spider site IDs. Empty means no remote rule JS may execute. */
+  enabledSpiderSiteIds: string[]
   /** Editable display aliases keyed by stable config ID. Empty/blank falls back to the original config name or hostname. */
   configAliases: Record<string, string>
 }
@@ -43,6 +45,7 @@ export function defaultSourceLibraryPreferences(): SourceLibraryPreferences {
     accentTheme: 'blue',
     siteFilterMode: 'available',
     searchSourceIds: [],
+    enabledSpiderSiteIds: [],
     configAliases: {}
   }
 }
@@ -120,6 +123,7 @@ export function normalizeSourceLibraryPreferences(raw: unknown): SourceLibraryPr
     accentTheme: pickEnum(record.accentTheme, ACCENT_THEMES, defaults.accentTheme),
     siteFilterMode: pickEnum(record.siteFilterMode, FILTER_MODES, defaults.siteFilterMode),
     searchSourceIds: stringArray(record.searchSourceIds, 100),
+    enabledSpiderSiteIds: stringArray(record.enabledSpiderSiteIds, 1000),
     configAliases: aliasRecord(record.configAliases)
   }
 }
@@ -153,6 +157,10 @@ export function applySourceLibraryPreferencesPatch(
         : current.siteFilterMode,
     searchSourceIds:
       patch.searchSourceIds !== undefined ? stringArray(patch.searchSourceIds, 100) : current.searchSourceIds,
+    enabledSpiderSiteIds:
+      patch.enabledSpiderSiteIds !== undefined
+        ? stringArray(patch.enabledSpiderSiteIds, 1000)
+        : current.enabledSpiderSiteIds,
     configAliases: patch.configAliases !== undefined ? aliasRecord(patch.configAliases) : current.configAliases
   }
   return merged
@@ -181,6 +189,8 @@ export interface LibrarySiteDescriptor {
   key: string
   api: string
   isSupported: boolean
+  /** False for a recognized JS Spider until the user explicitly enables that source. */
+  isSelectable?: boolean
 }
 
 function configURLHost(url?: string): string {
@@ -729,7 +739,7 @@ export function selectionCandidates(
     for (const site of descriptors) {
       result.push({
         id: site.id,
-        isSupported: site.isSupported,
+        isSupported: site.isSupported && site.isSelectable !== false,
         isHidden: isSiteHidden(site, preferences, parentMap)
       })
     }

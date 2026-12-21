@@ -138,9 +138,32 @@ export function createFetchHttpClient(options: FetchHttpClientOptions = {}): Htt
         if (Number.isFinite(contentLength) && contentLength > maxBytes) {
           throw new HttpNetworkError('服务器响应内容过大')
         }
-        const buffer = new Uint8Array(await response.arrayBuffer())
-        if (buffer.length > maxBytes) {
-          throw new HttpNetworkError('服务器响应内容过大')
+        let buffer: Uint8Array
+        if (response.body) {
+          // Enforce the cap while streaming. Calling arrayBuffer() first would
+          // allow an unbounded/chunked response to allocate before rejection.
+          const reader = response.body.getReader()
+          const chunks: Uint8Array[] = []
+          let total = 0
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            total += value.byteLength
+            if (total > maxBytes) {
+              await reader.cancel().catch(() => undefined)
+              throw new HttpNetworkError('服务器响应内容过大')
+            }
+            chunks.push(value)
+          }
+          buffer = new Uint8Array(total)
+          let offset = 0
+          for (const chunk of chunks) {
+            buffer.set(chunk, offset)
+            offset += chunk.byteLength
+          }
+        } else {
+          buffer = new Uint8Array(await response.arrayBuffer())
+          if (buffer.length > maxBytes) throw new HttpNetworkError('服务器响应内容过大')
         }
         const responseHeaders: Record<string, string> = {}
         response.headers.forEach((value, key) => {

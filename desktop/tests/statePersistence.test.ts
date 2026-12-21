@@ -71,6 +71,36 @@ describe('desktop local persistence protocol', () => {
     expect(await readFile(path.join(stateDir, 'state.json'), 'utf8')).toBe(legacyBefore)
   })
 
+  it('requires explicit per-source JS authorization and persists it', async () => {
+    process.env.MACBOX_DISABLE_AUTO_DEFAULTS = '1'
+    const configPath = path.join(stateDir, 'fixture.json')
+    await writeFile(configPath, JSON.stringify({
+      sites: [{ key: 'csp_public', name: '公开 JS', type: 3, api: './rule.js', searchable: 1 }]
+    }))
+    const store = new StateStore()
+    await store.init()
+    await store.importLocalConfig(configPath)
+    const first = store.bootstrapPayload()
+    const site = first.sites.find((item) => item.name === '公开 JS')!
+    expect(site.compatibility.kind).toBe('jsSpider')
+    expect(site.spiderEnabled).toBe(false)
+    expect(first.selectedSiteId).toBeUndefined()
+    expect(store.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.isSupported).toBe(false)
+
+    await store.setSpiderEnabled(site.id, true)
+    await store.selectSite(site.id)
+    expect(store.isSpiderEnabled(site.id)).toBe(true)
+    expect(store.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.isSupported).toBe(true)
+
+    const restored = new StateStore()
+    await restored.init()
+    expect(restored.isSpiderEnabled(site.id)).toBe(true)
+    expect(restored.bootstrapPayload().sites.find((item) => item.id === site.id)?.spiderEnabled).toBe(true)
+    await restored.setSpiderEnabled(site.id, false)
+    expect(restored.bootstrapPayload().selectedSiteId).toBeUndefined()
+    expect(restored.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.isSupported).toBe(false)
+  })
+
   it('does not reinterpret or overwrite an incompatible Swift state file', async () => {
     process.env.MACBOX_DISABLE_AUTO_DEFAULTS = '1'
     const legacy = JSON.stringify({ configurations: [], selection: null, didSeedDefaultSources: true })

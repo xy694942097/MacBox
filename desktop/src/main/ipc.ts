@@ -33,6 +33,7 @@ import { AliyunTransferConfirmationRequiredError } from '../core/aliyunClient'
 import { CMSCache, normalizePosterURL } from './cmsCache'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
 import { HuyaClient, huyaCategories } from '../core/huya'
+import { JSSpiderService, type JSSpiderTarget } from './jsSpider'
 import { StateStore } from './store'
 import { TemporaryPlaybackSessions } from './temporaryPlayback'
 
@@ -99,6 +100,7 @@ export function registerIpcHandlers(
   const danmaku = new BilibiliDanmakuProvider(createFetchHttpClient({ maxBytes: 4 * 1024 * 1024 }))
   const danmakuRequests = new Map<number, AbortController>()
   const wogg = new WoggClient(httpClient)
+  const jsSpider = new JSSpiderService()
   const scopedSearches = new Map<number, AbortController>()
   const credentialStore = new EncryptedFileCredentialStore(
     path.join(path.dirname(store.getStatePath()), 'credentials'),
@@ -143,6 +145,7 @@ export function registerIpcHandlers(
       throw new Error('该源是玩偶哥哥云盘聚合源，请使用搜索/详情接口')
     }
     if (site.compatibility.kind === 'huyaLive') throw new Error('虎牙直播仅支持分类浏览和房间播放')
+    if (site.compatibility.kind === 'jsSpider') throw new Error('JS Spider 请使用隔离 Spider 接口')
     throw new Error(site.compatibility.reason.message)
   }
 
@@ -153,6 +156,27 @@ export function registerIpcHandlers(
     }
     return siteId
   }
+
+  const resolveJSSpiderTarget = (siteId: string): JSSpiderTarget => {
+    const found = store.findSite(siteId)
+    if (!found || found.site.compatibility.kind !== 'jsSpider') {
+      throw new Error('当前源不是 JS Spider')
+    }
+    if (!store.isSpiderEnabled(siteId)) {
+      throw new Error('该 JS Spider 尚未启用；请在源列表中明确启用后才会加载远程脚本')
+    }
+    const target: JSSpiderTarget = {
+      siteId,
+      name: found.site.name,
+      api: found.site.api,
+      ext: found.site.ext
+    }
+    if (found.config.url) target.configURL = found.config.url
+    if (found.config.sourcePath) target.configPath = found.config.sourcePath
+    return target
+  }
+
+  const spiderCacheKey = (siteId: string): string => `spider:${siteId}`
 
   const cacheThenLoad = async <T>(
     read: () => Promise<T | undefined>,
@@ -390,11 +414,25 @@ export function registerIpcHandlers(
     return store.bootstrapPayload()
   })
 
+  handle(IPC_CHANNELS.setSpiderEnabled, async (_event, siteId, enabled) => {
+    if (typeof enabled !== 'boolean') throw new Error('Spider 启用状态参数无效')
+    await store.setSpiderEnabled(requireString(siteId, '源 ID', 1024), enabled)
+    return store.bootstrapPayload()
+  })
+
   handle(IPC_CHANNELS.cmsCategories, async (_event, siteId) => {
     const id = requireString(siteId, '源 ID', 1024)
     const site = resolveSite(id)
     if (site.compatibility.kind === 'huyaLive') return huyaCategories
     if (site.compatibility.kind === 'woggCloud') return []
+    if (site.compatibility.kind === 'jsSpider') {
+      const key = spiderCacheKey(id)
+      return cacheThenLoad(
+        () => cache.getCategories(key),
+        (value) => cache.setCategories(key, value),
+        () => jsSpider.categories(resolveJSSpiderTarget(id))
+      )
+    }
     const baseURL = resolveAppleCMSBaseURL(id)
     return cacheThenLoad(
       () => cache.getCategories(baseURL),
@@ -413,6 +451,15 @@ export function registerIpcHandlers(
     const categoryId = optionalString(record.categoryId, 200)
     const page = requirePage(record.page)
     if (site.compatibility.kind === 'huyaLive') return huya.fetchVideos(categoryId, page)
+    if (site.compatibility.kind === 'jsSpider') {
+      const siteId = requireString(record.siteId, '源 ID', 1024)
+      const key = spiderCacheKey(siteId)
+      return cacheThenLoad(
+        () => cache.getVideos(key, categoryId, page),
+        (value) => cache.setVideos(key, categoryId, page, value),
+        () => jsSpider.videos(resolveJSSpiderTarget(siteId), categoryId, page)
+      )
+    }
     const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '源 ID', 1024))
     return cacheThenLoad(
       () => cache.getVideos(baseURL, categoryId, page),
@@ -429,6 +476,15 @@ export function registerIpcHandlers(
     const keyword = requireString(record.keyword, '搜索关键词', 200)
     if (site.compatibility.kind === 'woggCloud') {
       return wogg.search(keyword)
+    }
+    if (site.compatibility.kind === 'jsSpider') {
+      const key = spiderCacheKey(siteId)
+      const page = requirePage(record.page)
+      return cacheThenLoad(
+        () => cache.getSearch(key, keyword, page),
+        (value) => cache.setSearch(key, keyword, page, value),
+        () => jsSpider.search(resolveJSSpiderTarget(siteId), keyword, page)
+      )
     }
     const baseURL = resolveAppleCMSBaseURL(siteId)
     const page = requirePage(record.page)
@@ -472,6 +528,14 @@ export function registerIpcHandlers(
         search: async (target, signal) => {
           const site = resolveSite(target.repositoryId)
           if (site.compatibility.kind === 'woggCloud') return wogg.search(keyword, signal)
+          if (site.compatibility.kind === 'jsSpider') {
+            const key = spiderCacheKey(target.repositoryId)
+            return cacheThenLoad(
+              () => cache.getSearch(key, keyword, page),
+              (value) => cache.setSearch(key, keyword, page, value),
+              () => jsSpider.search(resolveJSSpiderTarget(target.repositoryId), keyword, page, signal)
+            )
+          }
           const baseURL = resolveAppleCMSBaseURL(target.repositoryId)
           return cacheThenLoad(
             () => cache.getSearch(baseURL, keyword, page),
@@ -501,6 +565,14 @@ export function registerIpcHandlers(
     if (site.compatibility.kind === 'woggCloud') {
       return wogg.fetchDetail(videoId)
     }
+    if (site.compatibility.kind === 'jsSpider') {
+      const key = spiderCacheKey(siteId)
+      return cacheThenLoad(
+        () => cache.getDetail(key, videoId),
+        (value) => cache.setDetail(key, videoId, value),
+        () => jsSpider.detail(resolveJSSpiderTarget(siteId), videoId)
+      )
+    }
     const baseURL = resolveAppleCMSBaseURL(siteId)
     return cacheThenLoad(
       () => cache.getDetail(baseURL, videoId),
@@ -514,7 +586,21 @@ export function registerIpcHandlers(
     const record = query as Record<string, unknown>
     const siteId = requireString(record.siteId, '源 ID', 1024)
     const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
-    if (resolveSite(siteId).compatibility.kind === 'huyaLive') {
+    const site = resolveSite(siteId)
+    if (site.compatibility.kind === 'jsSpider') {
+      const flag = optionalString(record.flag, 300) ?? ''
+      const videoId = optionalString(record.videoId, 200)
+      const playback = await jsSpider.play(resolveJSSpiderTarget(siteId), flag, rawUrl, videoId)
+      const view: ResolvedPlaybackView = {
+        provider: 'jsSpider',
+        url: playback.url,
+        format: playback.format,
+        qualityLabel: 'Spider 解析',
+        officialPreviewNotice: ''
+      }
+      return view
+    }
+    if (site.compatibility.kind === 'huyaLive') {
       const view: ResolvedPlaybackView = {
         provider: 'huya', url: await huya.resolvePlayback(rawUrl), format: { kind: 'm3u8' },
         qualityLabel: '直播', officialPreviewNotice: ''
@@ -609,7 +695,10 @@ export function registerIpcHandlers(
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
     const siteId = requireString(record.siteId, '源 ID', 1024)
-    const baseURL = resolveAppleCMSBaseURL(siteId)
+    const baseURL =
+      resolveSite(siteId).compatibility.kind === 'jsSpider'
+        ? spiderCacheKey(siteId)
+        : resolveAppleCMSBaseURL(siteId)
     const rawURL = requireString(record.url, '海报地址', 4096)
     const normalized = normalizePosterURL(rawURL)
     if (!normalized) throw new Error('海报地址无效')

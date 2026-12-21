@@ -1,0 +1,283 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { HttpClient, HttpRequestInit, HttpResponse } from '../src/core'
+import { createFetchHttpClient } from '../src/core'
+import { JSSpiderService, type JSSpiderTarget } from '../src/main/jsSpider'
+
+const encoder = new TextEncoder()
+
+function response(body: string | Uint8Array, url = 'https://fixture.test/data'): HttpResponse {
+  return {
+    status: 200,
+    body: typeof body === 'string' ? encoder.encode(body) : body,
+    headers: { 'content-type': 'text/plain', 'set-cookie': 'must-not-cross-the-bridge' },
+    finalUrl: url
+  }
+}
+
+function fixtureClient(scripts: Record<string, string>, requests: HttpRequestInit[] = []): HttpClient {
+  return {
+    async send(request) {
+      requests.push(request)
+      if (request.signal?.aborted) throw new Error('aborted')
+      const body = scripts[request.url] ?? (request.url === 'https://fixture.test/data'
+        ? JSON.stringify({ ok: true })
+        : undefined)
+      if (body === undefined) return { ...response('', request.url), status: 404 }
+      return response(body, request.url)
+    }
+  }
+}
+
+function target(code?: string, ext?: string): { target: JSSpiderTarget; scripts: Record<string, string> } {
+  const scripts: Record<string, string> = {}
+  if (code !== undefined) scripts['https://fixture.test/rule.js'] = code
+  return { target: { siteId: 'fixture', name: 'Fixture', api: 'https://fixture.test/rule.js', ext }, scripts }
+}
+
+const temporaryDirectories: string[] = []
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, recursiveOptions)))
+})
+const recursiveOptions = { recursive: true, force: true } as const
+
+describe('JSSpiderService model mapping', () => {
+  it('maps a plain Spider into existing CMS models and play resolution', async () => {
+    const fixture = target(`
+      globalThis.spider = {
+        init(ext) { globalThis.extValue = ext },
+        home(filter) { return { class: [{ type_id: 'movie', type_name: '电影' }] } },
+        homeVod() { return { list: [{ vod_id: 'v1', vod_name: '首页影片' }] } },
+        category(id, page) { return { list: [{ vod_id: id + page, vod_name: '分类影片' }], pagecount: 2 } },
+        search(word, quick, page) { return { list: [{ vod_id: 's1', vod_name: word + page }] } },
+        detail(id) { return { list: [{ vod_id: id, vod_name: '详情影片', vod_play_from: '主线路', vod_play_url: '第一集$episode-1#第二集$https://cdn.test/2.mp4' }] } },
+        play(flag, id) { return { url: 'https://cdn.test/' + flag + '/' + id + '.mp4', parse: 0 } }
+      }
+    `, '{"tokenShape":"sanitized"}')
+    const requests: HttpRequestInit[] = []
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts, requests) })
+
+    expect(await service.categories(fixture.target)).toEqual([{ id: 'movie', name: '电影' }])
+    expect((await service.videos(fixture.target, undefined, 1)).items[0]).toMatchObject({ id: 'v1', name: '首页影片' })
+    expect((await service.videos(fixture.target, 'movie', 2)).items[0].id).toBe('movie2')
+    expect((await service.search(fixture.target, '关键词', 1)).items[0].name).toBe('关键词1')
+    const detail = await service.detail(fixture.target, 'v1')
+    expect(detail.playSources[0]).toMatchObject({ name: '主线路' })
+    expect(detail.playSources[0].episodes).toHaveLength(2)
+    expect((await service.play(fixture.target, '主线路', 'episode-1')).url).toBe(new URL('https://cdn.test/主线路/episode-1.mp4').toString())
+    expect(requests).toHaveLength(6) // One fresh script load per public operation; no guest HTTP was needed.
+  })
+
+  it('loads ES modules with dependencies and drpy2-style init extension text', async () => {
+    const fixture = target(`
+      import { label } from './dependency.js'
+      const api = {
+        init(ext) { globalThis.initialized = ext },
+        home() {
+          const result = req('https://fixture.test/data', { headers: { Accept: 'application/json' } })
+          return { class: [{ type_id: result.status, type_name: label + globalThis.initialized }] }
+        }
+      }
+      export default api
+    `, 'var rule = { host: "https://fixture.test" }')
+    fixture.scripts['https://fixture.test/dependency.js'] = 'export const label = "module:"'
+    const requests: HttpRequestInit[] = []
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts, requests) })
+    await expect(service.categories(fixture.target)).resolves.toEqual([
+      { id: '200', name: 'module:var rule = { host: "https://fixture.test" }' }
+    ])
+    expect(requests.map((item) => item.url)).toEqual([
+      'https://fixture.test/rule.js',
+      'https://fixture.test/dependency.js',
+      'https://fixture.test/data'
+    ])
+  })
+
+  it('bridges common HTTP wrappers, string helpers and bounded timers', async () => {
+    const fixture = target(`
+      globalThis.spider = { home() {
+        let callbackRan = false;
+        setTimeout(() => { callbackRan = true }, 0);
+        const result = http.post('https://fixture.test/data', { data: { query: 'safe' } }).json();
+        return { class: [{ type_id: '/movies/'.rstrip('/'), type_name: String(result.ok && callbackRan) }] };
+      } }
+    `)
+    const requests: HttpRequestInit[] = []
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts, requests) })
+    await expect(service.categories(fixture.target)).resolves.toEqual([{ id: '/movies', name: 'true' }])
+    expect(requests[1]).toMatchObject({ method: 'POST', body: '{"query":"safe"}' })
+    expect(requests[1].headers).toMatchObject({ 'Content-Type': 'application/json' })
+  })
+
+  it('provides drpy2 CSS helpers through its declared Cheerio dependency', async () => {
+    const fixture = target(`
+      const defaultParser = {};
+      function pdfh2() {}
+      export default { search() {
+        const html = '<ul><li><a href="/one">One</a></li><li><a href="/two">Two</a></li></ul>';
+        const rows = pdfa(html, 'li');
+        return { list: rows.map((row) => ({
+          vod_id: pd(row, 'a&&href', 'https://fixture.test/root/'),
+          vod_name: pdfh(row, 'a&&Text')
+        })) };
+      } }
+    `)
+    fixture.target.configURL = 'https://fixture.test/config.json'
+    fixture.scripts['https://fixture.test/js/lib/cheerio.min.js'] = `
+      export function load(html) {
+        function wrap(elements) {
+          return {
+            length: elements.length,
+            first() { return wrap(elements.slice(0, 1)); },
+            text() { return String(elements[0] || '').replace(/<[^>]+>/g, ''); },
+            toString() { return String(elements[0] || ''); },
+            attr(name) { return String(elements[0] || '').match(new RegExp(name + '="([^"]+)"'))?.[1] || ''; },
+            each(callback) { elements.forEach((element, index) => callback(index, element)); }
+          };
+        }
+        const $ = (query) => wrap(query === 'li'
+          ? String(html).match(/<li>.*?<\\/li>/g) || []
+          : query === 'a' ? [html] : [query]);
+        $.root = () => wrap([html]);
+        return $;
+      }
+    `
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts) })
+    const page = await service.search(fixture.target, 'ignored', 1)
+    expect(page.items).toEqual([
+      { id: 'https://fixture.test/one', name: 'One' },
+      { id: 'https://fixture.test/two', name: 'Two' }
+    ])
+  })
+
+  it('rejects unsupported parser/sniffing playback and malformed results', async () => {
+    const sniffing = target('globalThis.spider = { play() { return { url: "https://cdn.test/a.mp4", parse: 1 } } }')
+    await expect(new JSSpiderService({ httpClient: fixtureClient(sniffing.scripts) }).play(sniffing.target, 'f', 'e'))
+      .rejects.toThrow('网页嗅探或外部解析')
+    const malformed = target('globalThis.spider = { detail() { return {} } }')
+    await expect(new JSSpiderService({ httpClient: fixtureClient(malformed.scripts) }).detail(malformed.target, 'missing'))
+      .rejects.toThrow()
+  })
+})
+
+describe('JSSpiderService sandbox boundaries', () => {
+  it('does not expose Node, process, filesystem or shell globals', async () => {
+    const fixture = target(`
+      globalThis.spider = { home() { return {
+        process: typeof process, require: typeof require, module: typeof module,
+        buffer: typeof Buffer, deno: typeof Deno, ipc: typeof ipcRenderer
+      } } }
+    `)
+    const raw = await new JSSpiderService({ httpClient: fixtureClient(fixture.scripts) }).invoke(fixture.target, 'home', [])
+    expect(JSON.parse(raw)).toEqual({ process: 'undefined', require: 'undefined', module: 'undefined', buffer: 'undefined', deno: 'undefined', ipc: 'undefined' })
+  })
+
+  it('stops an infinite loop at the operation deadline', async () => {
+    const fixture = target('globalThis.spider = { home() { while (true) {} } }')
+    const service = new JSSpiderService({
+      httpClient: fixtureClient(fixture.scripts),
+      limits: { operationTimeoutMs: 80 }
+    })
+    await expect(service.invoke(fixture.target, 'home', [])).rejects.toThrow()
+  }, 5_000)
+
+  it('enforces the QuickJS memory limit', async () => {
+    const fixture = target(`globalThis.spider = { home() {
+      let value = 'x'
+      for (let index = 0; index < 30; index += 1) value = (value + value).split('').join('')
+      return value.length
+    } }`)
+    const service = new JSSpiderService({
+      httpClient: fixtureClient(fixture.scripts),
+      limits: { memoryBytes: 8 * 1024 * 1024, operationTimeoutMs: 2_000 }
+    })
+    await expect(service.invoke(fixture.target, 'home', [])).rejects.toThrow()
+
+    const buffers = target(`globalThis.spider = { home() {
+      const chunks = []
+      for (let index = 0; index < 1024; index += 1) chunks.push(new ArrayBuffer(1024 * 1024))
+      return chunks.length
+    } }`)
+    const bufferService = new JSSpiderService({
+      httpClient: fixtureClient(buffers.scripts),
+      limits: { memoryBytes: 8 * 1024 * 1024, operationTimeoutMs: 2_000 }
+    })
+    await expect(bufferService.invoke(buffers.target, 'home', [])).rejects.toThrow()
+  }, 5_000)
+
+  it('enforces guest request count and aggregate response caps', async () => {
+    const countFixture = target(`globalThis.spider = { home() {
+      req('https://fixture.test/data'); req('https://fixture.test/data'); req('https://fixture.test/data'); return {}
+    } }`)
+    await expect(new JSSpiderService({
+      httpClient: fixtureClient(countFixture.scripts), limits: { maxRequests: 2 }
+    }).invoke(countFixture.target, 'home', [])).rejects.toThrow('网络请求数超过限制')
+
+    const sizeFixture = target(`globalThis.spider = { home() {
+      req('https://fixture.test/data'); req('https://fixture.test/data'); return {}
+    } }`)
+    const largeResponse: HttpClient = {
+      async send(request) {
+        if (sizeFixture.scripts[request.url]) return response(sizeFixture.scripts[request.url], request.url)
+        return response('x'.repeat(80), request.url)
+      }
+    }
+    await expect(new JSSpiderService({
+      httpClient: largeResponse, limits: { maxResponseBytes: 100, maxTotalResponseBytes: 120 }
+    }).invoke(sizeFixture.target, 'home', [])).rejects.toThrow('网络响应超过大小限制')
+  })
+
+  it('allows only GET/POST and strips Set-Cookie from the guest response', async () => {
+    const fixture = target(`globalThis.spider = { home() {
+      const result = req('https://fixture.test/data')
+      return { cookie: result.headers['set-cookie'], method: req('https://fixture.test/data', { method: 'DELETE' }) }
+    } }`)
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts) })
+    await expect(service.invoke(fixture.target, 'home', [])).rejects.toThrow('仅允许 GET/POST')
+
+    const headersFixture = target(`globalThis.spider = { home() {
+      const result = req('https://fixture.test/data'); return result.headers
+    } }`)
+    const raw = await new JSSpiderService({ httpClient: fixtureClient(headersFixture.scripts) }).invoke(headersFixture.target, 'home', [])
+    expect(JSON.parse(raw)['set-cookie']).toBeUndefined()
+  })
+
+  it('rejects local scripts outside the imported configuration directory', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'macbox-spider-root-'))
+    temporaryDirectories.push(root)
+    const configDirectory = path.join(root, 'config')
+    const outsideDirectory = path.join(root, 'outside')
+    await mkdir(configDirectory)
+    await mkdir(outsideDirectory)
+    const configPath = path.join(configDirectory, 'config.json')
+    const outsideScript = path.join(outsideDirectory, 'rule.js')
+    await writeFile(configPath, '{}')
+    await writeFile(outsideScript, 'globalThis.spider = { home() { return {} } }')
+    const service = new JSSpiderService({ httpClient: fixtureClient({}) })
+    await expect(service.invoke({
+      siteId: 'local', name: 'Local', api: pathToFileURL(outsideScript).toString(), configPath
+    }, 'home', [])).rejects.toThrow('越出所属配置目录')
+  })
+})
+
+describe('HTTP streaming limit', () => {
+  it('stops a chunked response before arrayBuffer can allocate beyond the cap', async () => {
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(8))
+      },
+      cancel() { cancelled = true }
+    })
+    const fetchImpl = async () => new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'application/octet-stream' }
+    })
+    const client = createFetchHttpClient({ maxBytes: 16, fetchImpl: fetchImpl as typeof fetch })
+    await expect(client.send({ url: 'https://fixture.test/large' })).rejects.toThrow('响应内容过大')
+    expect(cancelled).toBe(true)
+  })
+})

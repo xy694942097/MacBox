@@ -70,6 +70,14 @@ describe('SourceLibraryPreferences', () => {
     expect(normalized.siteFilterMode).toBe('hidden')
     expect(normalized.configAliases).toEqual({ 'remote-a': '老刘贝' })
     expect('siteAliases' in normalized).toBe(false)
+    expect(normalized.enabledSpiderSiteIds).toEqual([])
+    const authorized = normalizeSourceLibraryPreferences({
+      enabledSpiderSiteIds: ['js-a', 'js-a', 42, '  ', 'js-b']
+    })
+    expect(authorized.enabledSpiderSiteIds).toEqual(['js-a', 'js-b'])
+    expect(applySourceLibraryPreferencesPatch(authorized, {
+      enabledSpiderSiteIds: ['js-b']
+    }).enabledSpiderSiteIds).toEqual(['js-b'])
   })
 
   it('applies partial patches including appearance and accent themes', () => {
@@ -419,6 +427,20 @@ describe('SiteSelectionResolver', () => {
     expect(SiteSelectionResolver.initial('s4', candidates)).toBe('s1')
     expect(SiteSelectionResolver.initial('s7', candidates)).toBe('s1')
     expect(SiteSelectionResolver.initial(undefined, candidates)).toBe('s1')
+  })
+
+  it('does not automatically select a supported but unauthorized JS Spider', () => {
+    const gated = sites.map((item) => item.id === 's1' ? { ...item, isSelectable: false } : item)
+    const gatedCandidates = selectionCandidates(gated, configs, prefs())
+    expect(gatedCandidates.find((item) => item.id === 's1')).toMatchObject({
+      isSupported: false,
+      isHidden: false
+    })
+    expect(SiteSelectionResolver.initial('s1', gatedCandidates)).toBe('s2')
+    expect(SiteSelectionResolver.initial(undefined, gatedCandidates)).toBe('s2')
+    expect(SiteSelectionResolver.initial(undefined, [
+      { id: 'only-js', isSupported: false, isHidden: false }
+    ])).toBeUndefined()
   })
 
   it('never auto-selects unsupported when no compatible site is visible', () => {

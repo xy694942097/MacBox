@@ -96,7 +96,9 @@ export default function App(): JSX.Element {
         configId: site.configId,
         name: site.name,
         searchable: site.searchable,
-        isSupported: site.compatibility.kind !== 'unsupported'
+        isSupported:
+          site.compatibility.kind !== 'unsupported' &&
+          (site.compatibility.kind !== 'jsSpider' || site.spiderEnabled === true)
       })) ?? [],
     [bootstrap?.sites]
   )
@@ -241,7 +243,10 @@ export default function App(): JSX.Element {
   const siteBaseURL =
     selectedSite?.compatibility.kind === 'appleCMSJSON' ? selectedSite.compatibility.baseURL : ''
 
-  const canBrowse = siteKind === 'appleCMSJSON' || siteKind === 'huyaLive'
+  const canBrowse =
+    siteKind === 'appleCMSJSON' ||
+    siteKind === 'huyaLive' ||
+    (siteKind === 'jsSpider' && selectedSite?.spiderEnabled === true)
   useEffect(() => {
     if (!siteId || !canBrowse) {
       setCategories([])
@@ -321,6 +326,23 @@ export default function App(): JSX.Element {
     setActionError(undefined)
     try {
       const next = await api.selectSite(nextSiteId)
+      setBootstrap(next)
+    } catch (error) {
+      setActionError(toErrorMessage(error))
+    }
+  }
+
+  const handleSetSpiderEnabled = async (siteId: string, enabled: boolean) => {
+    setActionError(undefined)
+    if (
+      enabled &&
+      !window.confirm(
+        '启用后，MacBox 才会下载并在主进程 QuickJS/WASM 沙箱中运行此源的远程 JS。脚本可经受限网络桥访问公开 HTTP(S) 地址，但没有文件、进程、Shell、Node 或云盘凭证权限。请仅启用你信任的源。'
+      )
+    ) return
+    try {
+      let next = await api.setSpiderEnabled(siteId, enabled)
+      if (enabled) next = await api.selectSite(siteId)
       setBootstrap(next)
     } catch (error) {
       setActionError(toErrorMessage(error))
@@ -488,7 +510,9 @@ export default function App(): JSX.Element {
   }
 
   const totalSupported = bootstrap.sites.filter(
-    (site) => site.compatibility.kind !== 'unsupported'
+    (site) =>
+      site.compatibility.kind !== 'unsupported' &&
+      (site.compatibility.kind !== 'jsSpider' || site.spiderEnabled === true)
   ).length
   const zeroCompatible = bootstrap.sites.length > 0 && totalSupported === 0
   const noEnabledSites = bootstrap.sites.length === 0
@@ -508,6 +532,7 @@ export default function App(): JSX.Element {
         onUpdatePreferences={(patch) => {
           void handleUpdatePreferences(patch).catch(() => undefined)
         }}
+        onSetSpiderEnabled={(id, enabled) => void handleSetSpiderEnabled(id, enabled)}
       />
 
       <main className={`main view-${view}`}>
@@ -866,6 +891,7 @@ export default function App(): JSX.Element {
               searchWarning={searchWarning}
               onOpenDetail={(summary, repositoryId) => void openDetail(summary, repositoryId)}
               onPageChange={(nextPage) => setPage(nextPage)}
+              onSetSpiderEnabled={(id, enabled) => void handleSetSpiderEnabled(id, enabled)}
             />
           )}
 

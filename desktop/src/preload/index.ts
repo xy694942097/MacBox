@@ -69,6 +69,8 @@ const bridge: MacBoxBridge = {
   removePlaybackHistory: (id: string) => invoke<AppBootstrap>('macbox:history:playback:remove', id),
   clearPlaybackHistory: () => invoke<AppBootstrap>('macbox:history:playback:clear'),
   selectSite: (siteId: string | null) => invoke<AppBootstrap>('macbox:site:select', siteId),
+  setSpiderEnabled: (siteId: string, enabled: boolean) =>
+    invoke<AppBootstrap>('macbox:site:spider-enabled', siteId, enabled),
   cmsCategories: (siteId: string) => invoke<CMSCategory[]>('macbox:cms:categories', siteId),
   cmsVideos: (query: CMSVideosQuery) => invoke<CMSPage>('macbox:cms:videos', query),
   cmsSearch: (query: CMSSearchQuery) => invoke<CMSPage>('macbox:cms:search', query),

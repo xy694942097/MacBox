@@ -40,6 +40,7 @@ export const IPC_CHANNELS = {
   removePlaybackHistory: 'macbox:history:playback:remove',
   clearPlaybackHistory: 'macbox:history:playback:clear',
   selectSite: 'macbox:site:select',
+  setSpiderEnabled: 'macbox:site:spider-enabled',
   cmsCategories: 'macbox:cms:categories',
   cmsVideos: 'macbox:cms:videos',
   cmsSearch: 'macbox:cms:search',
@@ -80,6 +81,8 @@ export interface SiteView {
   quickSearch: boolean
   filterable: boolean
   compatibility: SiteCompatibility
+  /** Present for JS Spider sources; false forbids loading any rule script. */
+  spiderEnabled?: boolean
 }
 
 export interface ConfigView {
@@ -155,6 +158,9 @@ export interface ResolvePlaybackQuery {
   siteId: string
   /** Raw episode URL from detail, e.g. wogg://quark/... */
   rawUrl: string
+  /** JS Spider play() context. Ignored by native adapters. */
+  flag?: string
+  videoId?: string
 }
 
 export interface CMSPosterQuery {
@@ -199,7 +205,7 @@ export interface TemporaryPlaybackCleanupView {
 }
 
 export interface ResolvedPlaybackView {
-  provider: CloudDriveProviderKind | 'huya'
+  provider: CloudDriveProviderKind | 'huya' | 'jsSpider'
   /** Temporary official playback URL. Kept in renderer memory, never logged. */
   url: string
   format: MediaFormat
@@ -291,6 +297,7 @@ export interface MacBoxBridge {
   removePlaybackHistory(id: string): Promise<AppBootstrap>
   clearPlaybackHistory(): Promise<AppBootstrap>
   selectSite(siteId: string | null): Promise<AppBootstrap>
+  setSpiderEnabled(siteId: string, enabled: boolean): Promise<AppBootstrap>
   cmsCategories(siteId: string): Promise<CMSCategory[]>
   cmsVideos(query: CMSVideosQuery): Promise<CMSPage>
   cmsSearch(query: CMSSearchQuery): Promise<CMSPage>

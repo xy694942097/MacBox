@@ -4,6 +4,20 @@ Electron + React + TypeScript 桌面版：在原有 SwiftUI 原型基础上迁�
 
 > 状态边界：这是 Item 76 的**阶段性实现**，不是整个 Item 76 完成。Wogg 当前网络遇到 Cloudflare 403 未绕过；libmpv 原生播放、Windows 真机验证与签名发布等仍留待后续。
 
+## TVBox type=3 JavaScript Spider（Item 123）
+
+`type=3` 且自身 `api` 指向 `.js` 的站点由主进程 QuickJS/WASM 沙箱运行；`csp_` key 不会覆盖真实 `.js` API 的识别，根级 `spider` JAR 也不会误伤这些条目。显式 JAR/DEX、Python、其他 `csp_` 类型仍显示为不支持，不下载、不执行，也未引入 Android 运行时。原生虎牙和 Wogg 适配器保持原路径。
+
+- **逐源明确授权**：导入后所有 JS Spider 默认停用，不参与默认源、聚合搜索或仓内勾选搜索。侧栏「启」和浏览页「明确启用此源」会展示远程代码风险提示；只有授权后 main 才允许下载该源脚本。停用同时撤销选择与搜索资格，授权状态跨重启保存。
+- **当前协议子集**：普通全局脚本与 ES module；同步 `init` / `home` / `homeVod` / `category` / `search` / `detail` / `play`，并复用现有 CMS 分类、列表、详情、选集与缓存模型。提供有界 `req`、文本 `fetch`、`http.get/post(...).json()/text()`、基础 drpy2 Cheerio `pdfh/pdfa/pd`、字符串和同步定时器兼容层。异步 Promise 方法、完整浏览器事件循环和全部 drpy2 扩展 API 尚不支持。
+- **依赖边界**：支持远程 HTTP(S) 相对模块、配置根下的 `assets://` 和限制在已导入配置目录内的本地依赖。不会静默改下第三方脚本，也不内置 TVBox 的 `assets://js/lib/*` 副本；配置缺少这些依赖时会明确失败。本地 realpath 与路径包含校验共同阻止目录逃逸。
+- **资源限制**：每次操作使用全新 runtime/context，默认 25 秒、64 MiB QuickJS 堆、1 MiB 栈；另有独立 WASM 内存硬上限，覆盖 QuickJS 不计入堆限制的 `ArrayBuffer` 后备存储。单次最多 16 个请求，单响应 2 MiB、聚合响应 10 MiB；脚本数量/大小和返回值也有上限。HTTP 流达到上限即取消，不先分配完整响应。
+- **能力与播放边界**：guest 没有 Node、process、Buffer、文件系统、Shell、IPC 或云盘凭据对象；console 仅是无输出兼容层。网络桥只允许 HTTP(S) GET/POST，拒绝 URL 凭据和危险请求头，响应不向 guest 暴露 `Set-Cookie`。播放仅接受可校验的公开 MP4/HLS 直链；外部解析、嗅探和自定义媒体请求头明确报错，不绕过登录、DRM、Cloudflare、付费或访问控制。
+
+验证：`tests/jsSpider.test.ts` 使用脱敏 fixture 覆盖模型映射、ES module/drpy2 初始化、HTTP 包装、CSS helper、Node/文件隔离、死循环、QuickJS 堆与 WASM 后备存储上限、请求/响应上限、本地路径逃逸和播放拒绝；`tests/statePersistence.test.ts` 覆盖逐源授权持久化与搜索排除。默认测试不执行远程脚本。
+
+`MACBOX_LIVE_SPIDER=1 npx vitest run tests/jsSpiderLive.test.ts` 是显式联网用例，固定公开配置/规则提交，只输出数量，不输出凭据、播放地址或正文；为公开规则声明的 TVBox 内置 Cheerio/CryptoJS 资产，测试单独固定到公开明文依赖提交，生产没有此回退。2026-12-22 本机探测中，公开 drpy2 脚本完成加载/初始化并进入有界请求，但目标站请求超时；另一公开独立 JS 源返回 403，未绕过。因此**尚无不失败的真实源 home/search/detail 验收证据**，不能把该用例默认跳过误报为真实源已通过。
+
 ## 虎牙直播
 
 已有配置中 `type=3`、`api=./libs/js/drpy2.min.js`、`ext=./libs/js/虎牙直播.js` 的站点使用内置 TypeScript 适配器。启动时会重新识别旧条目。它与预置的「虎牙采集」点播站分开，不执行远程 JS 或 JAR。
@@ -18,6 +32,7 @@ Electron + React + TypeScript 桌面版：在原有 SwiftUI 原型基础上迁�
 - `electron-vite 6` + Vite 8 + React 19 + TypeScript 5.9
 - `hls.js 1.7.4`（HTML5 Video 播放 HLS）
 - `qrcode 1.5.4`（MIT，renderer 本地把瞬时官方登录 URL 渲染为 PNG data URL 二维码；不落盘、不展示原始内容）
+- `quickjs-emscripten 0.31.0`（MIT，main 进程独立 QuickJS/WASM runtime；承载逐源授权的 type=3 JS Spider）
 - `electron-builder 26`（macOS zip / Windows x64 zip 配置）
 - `vitest 5`（共享 Core 单元测试；真实网络用例默认跳过）
 
@@ -52,7 +67,8 @@ desktop/
     shared/qrCode.ts           本地登录二维码 PNG data URL 渲染（qrcode，瞬时内容不落盘）
     main/
       index.ts                 创建窗口、CSP/权限/导航限制、生命周期
-      ipc.ts                   白名单 IPC handler、参数校验、站点解析、CMS/Wogg/播放解析、云盘登录与临时副本清理 IPC
+      ipc.ts                   白名单 IPC handler、参数校验、站点解析、CMS/Wogg/JS Spider/播放解析、云盘登录与临时副本清理 IPC
+      jsSpider.ts              逐源授权的 QuickJS/WASM 沙箱、drpy2 子集、资源限制与 CMS 模型映射
       cloudAuth.ts             夸克/阿里云盘登录会话协调与 renderer 视图脱敏（不返回 token/cookie）
       temporaryPlayback.ts     主进程持有的随机会话与精确临时副本清理
       secureCredentialStore.ts 系统安全存储（safeStorage 加密文件 0600，拒绝明文回退）
@@ -85,6 +101,7 @@ desktop/
 - 新增远程配置只允许 HTTP(S) URL，并限制响应大小与超时；远程多仓不允许 `file://`。本地配置仅由用户通过 main 进程原生文件对话框选择（最大 8 MB），本地多仓相对文件由 main 注入的有界读取器读取，Core 保持文件系统无关；绝对本地路径不暴露给 renderer。
 - 窗口拒绝新窗口与外部导航（仅显式 http/https 链接交给系统浏览器）；web 权限仅放行播放器舞台 `fullscreen`，其他权限（媒体设备、通知、地理定位等）继续拒绝。
 - CSP：`default-src 'self'`，禁止 `object-src`/`frame-src`；图片/媒体/连接只放行 http/https（用于海报与视频流）。开发模式仅为 Vite 热更新脚本放宽 `unsafe-inline`，生产构建保持 `script-src 'self'`。
+- JS Spider 仅在用户逐源明确启用后于 main 的 QuickJS/WASM 中加载；preload 仅暴露 `setSpiderEnabled`，guest 只得到有界 HTTP(S) 桥，不得到 Node、文件、进程、Shell、原始 IPC 或云盘凭据。未授权源不会参与自动选择、聚合搜索或脚本下载。
 - 公开分享 provider 默认只调用匿名只读接口（token/detail/file list/video preview）；登录能力仅使用夸克、阿里云盘官方 Web 登录协议，不绕过登录/试看/付费/访问限制。阿里 Open 原画只使用当前 AList 公开应用配置与显式授权的 `api.alistgo.com` 换票服务，Open 令牌仅留在主进程内存。
 - 云盘凭据只由主进程通过 Electron `safeStorage` 加密后写入状态目录下 `credentials/*.bin`（目录 0700、文件 0600）；`safeStorage` 不可用时拒绝读写、绝不回退明文；renderer/日志/Orca 消息不会收到 token/cookie，界面只拿到瞬时二维码展示数据（`loginURL`）与脱敏状态；`desktop-state.json` 不保存凭据；异常、IPC 日志与界面消息经脱敏/截断，界面不展示原始 `wogg://` 或签名播放地址。
 - 不包含任意保存、上传、批量删除或清空回收站能力。阿里云盘已登录且当前选集的官方分享原画明确不可用时，解析只返回不含源 ID 的一次性 opaque challenge；界面展示确切文件名和大小，用户确认后才可创建唯一一个临时副本到本人根目录，取消、过期、窗口/站点/选集不匹配或重复确认均为零复制。主进程私有保存并校验完整文件身份，只暴露随机会话 ID，退出、切集或播放结束仅普通删除本轮新副本并回读 `trashed/notFound`，renderer 不能提交任意文件 ID 复制或删除。网络错误不会触发复制，诊断区不记录令牌或签名 URL。
@@ -92,9 +109,10 @@ desktop/
 ## 迁移核心能力
 
 - **TVBox 配置**：JSON / JSONC（`//`、`/* */`）/ UTF-8 BOM / UTF-16 / FongMi 图片 + 8 位字符 `**` + base64 JSON 包裹解码；保留 CRLF、emoji 变体选择符和字符串内 `//`。
-- **站点分类**：与 Swift 版一致的保守分类，明确标注 `csp_`、JAR/DEX、Python、XML、type=2/3/4、缺少/无效 api；`wogg` API 识别为 `woggCloud`。
+- **站点分类**：与 Swift 版一致的保守分类，明确标注真实 `.js` Spider、`csp_`、JAR/DEX、Python、XML、type=2/3/4、缺少/无效 api；逐源结合 `api`、`jar` 与继承的根级 `spider` 判断；`wogg` API 识别为 `woggCloud`。
 - **多仓**：`urls`/`repos`/`storeHouse`/`configs`/map/数组/包裹形态、相对地址解析；递归加载支持失败隔离、重复跳过、循环检测和最大深度；桌面端“添加远程配置”会自动展开多仓子配置。
 - **CMS（type=1）**：分类、最新/分类列表、搜索、详情（`ac=detail` 失败/空列表/HTML 时回退 `ac=videolist`）、多线路多选集解析、HTML 实体与 HTML 字段清洗；支持 `pageindex`/`recordcount`/`data`/`result`、`JSONP` 等真实站点变体。
+- **JS Spider（type=3，Item 123）**：逐源授权的 QuickJS/WASM 隔离执行、同步 Spider/drpy2 子集、分类/首页/搜索/详情/播放解析与有界缓存；具体协议、安全限制及真实源未通过的验收边界见上方专节。
 - **预置仓**：首次启动自动加载 `defaultSources.json`（淘片采集、虎牙采集、360采集、玩偶哥哥四个源），无需手工导入 JSON；状态持久化到 `MACBOX_STATE_DIR` 或 `~/Library/Application Support/MacBox/desktop-state.json`。
 - **配置管理**：支持添加远程 TVBox/多仓地址、导入本地 JSON/本地多仓、启用/停用配置、逐配置/全部刷新、两段确认删除（多仓根同时清理子树）；刷新失败保留缓存站点/子仓库缓存并显示错误，恢复后可刷新清除。
 - **本地持久化协议**：仓和源配置、仓别名、搜索范围、搜索历史、播放记录、续播进度及全部偏好写入 `desktop-state.json`；首次启动自动迁移旧 Electron `state.json` 且不改写旧文件，替换 App 后继续复用。字段、原子写入、损坏备份与版本规则见 [`docs/local-persistence.md`](docs/local-persistence.md)。

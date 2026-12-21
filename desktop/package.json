@@ -32,7 +32,8 @@
   },
   "dependencies": {
     "hls.js": "^1.7.4",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "quickjs-emscripten": "^0.31.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

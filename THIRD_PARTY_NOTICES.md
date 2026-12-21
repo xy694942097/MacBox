@@ -34,6 +34,34 @@ MacBox 是一个原生 macOS SwiftUI 原型；本文件记录实际参考或适�
 - 许可证：MIT License（Copyright (c) 2012 Ryan Day）。
 - 用途：`desktop/src/shared/qrCode.ts` 在 renderer 本地把主进程返回的瞬时官方登录 URL 渲染为 PNG data URL 二维码；不发送内容到第三方，不落盘、不写入日志。未修改其源码。
 
+## quickjs-emscripten / QuickJS（MIT，JS Spider 沙箱）
+
+- npm 包：`quickjs-emscripten` 0.31.0（<https://github.com/justjake/quickjs-emscripten>），包含 `@jitl/quickjs-wasmfile-release-asyncify` 的 QuickJS WASM 构建。
+- 用途：`desktop/src/main/jsSpider.ts` 在 Electron main 为每个已授权 Spider 操作创建独立 QuickJS/WASM runtime/context；未修改其源码。
+- quickjs-emscripten：Copyright (c) 2019-2024 Jake Teton-Landis。
+- QuickJS：Copyright (c) 2017-2021 Fabrice Bellard；Copyright (c) 2017-2021 Charlie Gordon。
+- 许可证：MIT License。以下许可声明同时适用于上述对应版权部分：
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## 未引入的接口/内容
 
 - 未使用任何第三方影视内容、受版权保护的封面、台标或商标；播放验证只通过公开 CMS 接口返回的公开 HLS 地址进行短时在线播放。

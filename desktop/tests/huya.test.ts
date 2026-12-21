@@ -24,7 +24,7 @@ describe('native Huya', () => {
     const sites = [rule, { ...rule, ext: './libs/js/其他.js' }, { ...rule, api: 'csp_Huya' },
       { ...rule, jar: './remote.jar' }, { type: 1, key: '虎牙', api: 'https://www.huyaapi.com/api.php' }]
     expect(parseTVBoxConfigText(JSON.stringify({ sites })).sites.map((site) => site.compatibility.kind))
-      .toEqual(['huyaLive', 'unsupported', 'unsupported', 'unsupported', 'appleCMSJSON'])
+      .toEqual(['huyaLive', 'jsSpider', 'unsupported', 'unsupported', 'appleCMSJSON'])
   })
 
   it('uses fixed list endpoints and filters restricted or invalid rooms', async () => {

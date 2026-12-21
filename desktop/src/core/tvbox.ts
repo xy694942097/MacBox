@@ -40,6 +40,7 @@ export type SiteCompatibility =
   | { kind: 'appleCMSJSON'; baseURL: string }
   | { kind: 'huyaLive'; baseURL: string }
   | { kind: 'woggCloud'; baseURL: string }
+  | { kind: 'jsSpider' }
   | { kind: 'unsupported'; reason: SiteUnsupportedReason }
 
 export interface TVBoxSite {
@@ -51,6 +52,8 @@ export interface TVBoxSite {
   quickSearch: boolean
   filterable: boolean
   jar?: string
+  /** Inherited root spider descriptor, retained for accurate classification. */
+  spider?: string
   ext?: string
   compatibility: SiteCompatibility
 }
@@ -108,7 +111,11 @@ export function isSupportedSite(site: TVBoxSite): boolean {
 }
 
 export function compatibilityBaseURL(compatibility: SiteCompatibility): string | undefined {
-  return compatibility.kind === 'unsupported' ? undefined : compatibility.baseURL
+  return compatibility.kind === 'appleCMSJSON' ||
+    compatibility.kind === 'huyaLive' ||
+    compatibility.kind === 'woggCloud'
+    ? compatibility.baseURL
+    : undefined
 }
 
 export function compatibilityUnsupportedReason(
@@ -125,6 +132,8 @@ export function compatibilityBadgeText(compatibility: SiteCompatibility): string
       return '直播'
     case 'woggCloud':
       return '云盘聚合'
+    case 'jsSpider':
+      return 'JS Spider'
     case 'unsupported':
       return '不支持'
   }
@@ -146,6 +155,8 @@ export function compatibilitySummaryText(compatibility: SiteCompatibility): stri
       return '虎牙公开直播 · HLS'
     case 'woggCloud':
       return `玩偶哥哥网页 + 云盘 · ${urlHost(compatibility.baseURL)}`
+    case 'jsSpider':
+      return 'JS/drpy2 Spider · 沙箱隔离 · 需逐源启用'
     case 'unsupported':
       return `不支持 · ${compatibility.reason.code}`
   }
@@ -350,29 +361,42 @@ function isPython(value: string): boolean {
   return path.endsWith('.py') || path.includes('python')
 }
 
+function isJavaScript(value: string): boolean {
+  if (value === '') return false
+  return pathBeforeQuery(value).toLowerCase().endsWith('.js')
+}
+
 export function classifySite(
   key: string,
   type: string | undefined,
   api: string,
   jar: string | undefined,
-  ext?: string
+  ext?: string,
+  rootSpider?: string
 ): SiteCompatibility {
   const lowerKey = key.toLowerCase()
   const lowerAPI = api.toLowerCase()
   const lowerType = (type ?? '').trim().toLowerCase()
   const lowerJar = (jar ?? '').trim().toLowerCase()
+  const lowerRootSpider = (rootSpider ?? '').trim().toLowerCase()
 
   if (lowerAPI.includes('wogg')) {
     return { kind: 'woggCloud', baseURL: 'https://www.wogg.net/' }
   }
 
-  if (lowerKey.startsWith('csp_') || lowerAPI.startsWith('csp_')) {
+  // The native Huya adapter predates JS Spider support. Keep using it even
+  // when a warehouse declares a shared root JAR for its other sources.
+  if (lowerType === '3' && !jar && api === './libs/js/drpy2.min.js' && ext === './libs/js/虎牙直播.js') {
+    return { kind: 'huyaLive', baseURL: 'https://www.huya.com/' }
+  }
+
+  if (lowerAPI.startsWith('csp_')) {
     return {
       kind: 'unsupported',
       reason: {
         kind: 'cspSpider',
         code: 'csp_ 爬虫',
-        message: '该站点使用 csp_ 爬虫协议，需要 TVBox 爬虫运行时和对应扩展，当前版本无法执行。'
+        message: '该站点使用 csp_ Android 爬虫协议，需要 TVBox Java/DEX 运行时和对应扩展，当前版本无法执行。'
       }
     }
   }
@@ -383,7 +407,7 @@ export function classifySite(
       reason: {
         kind: 'jarDexSpider',
         code: 'JAR/DEX 爬虫',
-        message: '该站点依赖 JAR/DEX 爬虫扩展，需要 Java/DEX 运行时，当前版本无法执行。'
+        message: '该站点依赖 JAR/DEX Android 爬虫扩展，需要 Java/DEX 运行时；MacBox 不会下载或执行它。'
       }
     }
   }
@@ -400,7 +424,7 @@ export function classifySite(
       reason: {
         kind: 'pythonSpider',
         code: 'Python 爬虫',
-        message: '该站点依赖 Python spider 脚本，当前版本不内置 Python 运行时，无法执行。'
+        message: '该站点依赖 Python Spider 脚本；MacBox 不内置 Python 运行时，也不会下载或执行该脚本。'
       }
     }
   }
@@ -417,16 +441,46 @@ export function classifySite(
   }
 
   if (lowerType === '3') {
-    // Recognize one rule as a descriptor only. Never fetch or evaluate its JS.
-    if (!jar && api === './libs/js/drpy2.min.js' && ext === './libs/js/虎牙直播.js') {
-      return { kind: 'huyaLive', baseURL: 'https://www.huya.com/' }
+    // A root spider is a shared fallback, not proof that every type=3 source
+    // needs Android. A real per-site .js API remains a JavaScript Spider.
+    if (isJavaScript(lowerAPI)) return { kind: 'jsSpider' }
+
+    if (isPython(lowerRootSpider)) {
+      return {
+        kind: 'unsupported',
+        reason: {
+          kind: 'pythonSpider',
+          code: 'Python 爬虫',
+          message: '该站点继承的根 spider 是 Python 脚本；MacBox 不内置 Python 运行时，也不会下载或执行它。'
+        }
+      }
+    }
+    if (lowerKey.startsWith('csp_')) {
+      return {
+        kind: 'unsupported',
+        reason: {
+          kind: 'cspSpider',
+          code: 'csp_ 爬虫',
+          message: '该站点的 key/API 表明它使用 csp_ Android 爬虫；当前版本不会下载或执行其 JAR/DEX 扩展。'
+        }
+      }
+    }
+    if (isJarOrDex(lowerRootSpider)) {
+      return {
+        kind: 'unsupported',
+        reason: {
+          kind: 'jarDexSpider',
+          code: 'JAR/DEX 爬虫',
+          message: '该站点没有可运行的 JS API，且继承的根 spider 是 JAR/DEX；MacBox 不会下载或执行它。'
+        }
+      }
     }
     return {
       kind: 'unsupported',
       reason: {
         kind: 'cspSpider',
-        code: '爬虫类型 (type=3)',
-        message: '该站点声明为 TVBox 爬虫类型（type=3），需要 csp_、JAR/DEX 或远程爬虫运行时，当前版本无法执行。'
+        code: '不支持的 Spider (type=3)',
+        message: '该 type=3 站点没有可识别的 .js Spider API；它可能需要 csp_、JAR/DEX 或其他远程运行时，当前版本不会执行。'
       }
     }
   }
@@ -491,7 +545,7 @@ export function classifySite(
 
 // MARK: - Parser
 
-function parseSite(object: JsonObject, _index: number): TVBoxSite {
+function parseSite(object: JsonObject, _index: number, rootSpider?: string): TVBoxSite {
   const key = getNonEmptyString(object, 'key') ?? ''
   const rawName = getNonEmptyString(object, 'name')
   const api = getNonEmptyString(object, 'api') ?? ''
@@ -499,7 +553,8 @@ function parseSite(object: JsonObject, _index: number): TVBoxSite {
   const name = rawName ?? (key === '' ? '未命名站点' : key)
   const jar = getNonEmptyString(object, 'jar')
   const ext = getNonEmptyString(object, 'ext')
-  const compatibility = classifySite(key, rawType, api, jar, ext)
+  const inheritedSpider = jar === undefined ? rootSpider : undefined
+  const compatibility = classifySite(key, rawType, api, jar, ext, inheritedSpider)
   const site: TVBoxSite = {
     key,
     name,
@@ -511,6 +566,7 @@ function parseSite(object: JsonObject, _index: number): TVBoxSite {
   }
   if (rawType !== undefined && rawType !== '') site.type = rawType
   if (jar !== undefined) site.jar = jar
+  if (inheritedSpider !== undefined) site.spider = inheritedSpider
   if (ext !== undefined) site.ext = ext
   return site
 }
@@ -524,13 +580,14 @@ function parseJsonValue(json: JsonValue): TVBoxConfig {
 
   const sites: TVBoxSite[] = []
   const warnings: string[] = []
+  const rootSpider = getNonEmptyString(root, 'spider')
   siteValues.forEach((value, index) => {
     const object = asObject(value)
     if (!object) {
       warnings.push(`已忽略第 ${index + 1} 个不是对象的站点条目`)
       return
     }
-    sites.push(parseSite(object, index))
+    sites.push(parseSite(object, index, rootSpider))
   })
 
   const name = nonEmptyString(root.name)?.trim()

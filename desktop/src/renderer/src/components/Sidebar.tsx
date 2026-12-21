@@ -25,6 +25,7 @@ interface SidebarProps {
   /** Every settings entry point opens the same settings center at one category. */
   onOpenSettings: (category: SettingsCategory) => void
   onUpdatePreferences: (patch: SourceLibraryPreferencesPatch) => void
+  onSetSpiderEnabled: (siteId: string, enabled: boolean) => void
 }
 
 const FILTER_OPTIONS: Array<{ mode: SiteFilterMode; label: string; countKey: 'available' | 'all' | 'unsupported' | 'hidden' }> = [
@@ -42,7 +43,8 @@ const SORT_OPTIONS: Array<{ mode: SiteSortMode; label: string }> = [
 
 function siteBadgeClass(site: SiteView): string {
   if (site.compatibility.kind === 'appleCMSJSON' || site.compatibility.kind === 'huyaLive') return 'badge ok'
-  if (site.compatibility.kind === 'woggCloud') return 'badge warn'
+  if (site.compatibility.kind === 'woggCloud' || (site.compatibility.kind === 'jsSpider' && !site.spiderEnabled)) return 'badge warn'
+  if (site.compatibility.kind === 'jsSpider') return 'badge ok'
   return 'badge bad'
 }
 
@@ -55,7 +57,8 @@ export function Sidebar({
   selectedSiteId,
   onSelectSite,
   onOpenSettings,
-  onUpdatePreferences
+  onUpdatePreferences,
+  onSetSpiderEnabled
 }: SidebarProps): JSX.Element {
   const prefs = bootstrap.preferences
   const [queryInput, setQueryInput] = useState('')
@@ -508,10 +511,23 @@ export function Sidebar({
                           >
                             <span className="site-name">{displayName}</span>
                             <span className={`${siteBadgeClass(site)} site-badge`}>
-                              {compatibilityBadgeText(site.compatibility)}
+                              {site.compatibility.kind === 'jsSpider' && !site.spiderEnabled ? 'JS 待启用' : compatibilityBadgeText(site.compatibility)}
                             </span>
                           </button>
                           <div className="site-row-actions">
+                            {site.compatibility.kind === 'jsSpider' && (
+                              <button
+                                type="button"
+                                className="site-action"
+                                onClick={() => onSetSpiderEnabled(site.id, !site.spiderEnabled)}
+                                title={site.spiderEnabled ? '停用此源的远程 JS' : '明确启用此源的远程 JS'}
+                                aria-label={`${site.spiderEnabled ? '停用' : '启用'} JS Spider ${displayName}`}
+                                data-testid={`site-spider-toggle-${site.key || site.name}`}
+                                style={{ fontSize: 11, fontWeight: 650 }}
+                              >
+                                {site.spiderEnabled ? '停' : '启'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="site-action"
