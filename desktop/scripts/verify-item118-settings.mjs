@@ -149,7 +149,7 @@ async function main() {
     await page.waitForSelector('[data-testid="config-panel"]', { timeout: 10_000 })
     const tabs = await page.locator('[data-testid^="settings-tab-"]').allTextContents()
     assert(
-      JSON.stringify(tabs) === JSON.stringify(['源管理', '播放', '历史与隐私', '云盘登录', '缓存', '外观']),
+      JSON.stringify(tabs) === JSON.stringify(['仓管理', '播放', '历史与隐私', '云盘登录', '缓存', '外观']),
       `unexpected settings categories: ${JSON.stringify(tabs)}`
     )
     evidence.steps.open = { gearCount, tabs }

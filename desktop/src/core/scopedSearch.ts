@@ -1,9 +1,11 @@
 /**
- * Item 109 scoped search domain.
+ * Item 109/120 scoped search domain.
  *
- * Terminology: a source is one user-configured URL/local configuration; a
- * repository is a searchable video site below that source. Selector state is
- * persisted as source IDs only, never as per-repository selections.
+ * User-facing terminology: one configuration URL is a warehouse (仓), and
+ * each TVBox sites[] entry below it is a source (源). The legacy type names
+ * SearchSourceInput/SearchRepositoryInput are retained to limit the diff:
+ * SearchSourceInput describes a warehouse and SearchRepositoryInput a source.
+ * Selections contain source IDs and are always constrained to one warehouse.
  */
 
 import type { CMSPage, CMSVideoSummary } from './cmsModels'
@@ -28,11 +30,8 @@ export interface SearchRepositoryInput {
   isSupported: boolean
 }
 
-export interface SearchSourceOption extends SearchSourceInput {
-  repositoryCount: number
-}
-
 export interface ScopedSearchTarget {
+  /** Legacy field names: source* identifies the warehouse; repository* identifies its source. */
   sourceId: string
   sourceName: string
   repositoryId: string
@@ -78,52 +77,58 @@ export function sourceIdForRepository(
   return undefined
 }
 
+/** Eligible sources in the current warehouse only. */
 export function buildSearchSources(
+  currentRepositoryConfigId: string | undefined,
   sources: SearchSourceInput[],
   repositories: SearchRepositoryInput[]
-): SearchSourceOption[] {
-  return sources
-    .filter((source) => !source.parentId)
-    .map((source) => ({
-      ...source,
-      repositoryCount: repositories.filter(
-        (repository) =>
-          repository.searchable &&
-          repository.isSupported &&
-          sourceIdForRepository(repository.configId, sources) === source.id
-      ).length
-    }))
-    .filter((source) => source.repositoryCount > 0)
+): SearchRepositoryInput[] {
+  const currentWarehouseId = currentRepositoryConfigId
+    ? sourceIdForRepository(currentRepositoryConfigId, sources)
+    : undefined
+  if (!currentWarehouseId) return []
+  return repositories.filter(
+    (repository) =>
+      repository.searchable &&
+      repository.isSupported &&
+      sourceIdForRepository(repository.configId, sources) === currentWarehouseId
+  )
 }
 
+/**
+ * Valid selected source IDs in the current warehouse. Empty or wholly stale
+ * selections fall back to every eligible source in that warehouse.
+ */
 export function effectiveSearchSourceIds(
   persistedIds: string[],
   currentRepositoryConfigId: string | undefined,
   sources: SearchSourceInput[],
   repositories: SearchRepositoryInput[]
 ): string[] {
-  const available = buildSearchSources(sources, repositories)
-  const availableIds = new Set(available.map((source) => source.id))
+  const available = buildSearchSources(currentRepositoryConfigId, sources, repositories)
+  const availableIds = new Set(available.map((repository) => repository.id))
   const selected = [...new Set(persistedIds)].filter((id) => availableIds.has(id))
-  if (selected.length > 0) return selected
-  const current = currentRepositoryConfigId
-    ? sourceIdForRepository(currentRepositoryConfigId, sources)
-    : undefined
-  return current && availableIds.has(current) ? [current] : []
+  return selected.length > 0 ? selected : available.map((repository) => repository.id)
 }
 
+/** Builds targets only when both the selected source and current warehouse match. */
 export function buildScopedSearchTargets(
   sourceIds: string[],
+  currentRepositoryConfigId: string | undefined,
   sources: SearchSourceInput[],
   repositories: SearchRepositoryInput[]
 ): ScopedSearchTarget[] {
+  const currentWarehouseId = currentRepositoryConfigId
+    ? sourceIdForRepository(currentRepositoryConfigId, sources)
+    : undefined
+  if (!currentWarehouseId) return []
   const requested = new Set(sourceIds)
   const sourceMap = new Map(sources.map((source) => [source.id, source]))
   const result: ScopedSearchTarget[] = []
   for (const repository of repositories) {
-    if (!repository.searchable || !repository.isSupported) continue
+    if (!repository.searchable || !repository.isSupported || !requested.has(repository.id)) continue
     const sourceId = sourceIdForRepository(repository.configId, sources)
-    if (!sourceId || !requested.has(sourceId)) continue
+    if (!sourceId || sourceId !== currentWarehouseId) continue
     const source = sourceMap.get(sourceId)
     if (!source) continue
     result.push({

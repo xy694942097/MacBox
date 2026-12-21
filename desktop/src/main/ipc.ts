@@ -124,7 +124,7 @@ export function registerIpcHandlers(
 
   const resolveSite = (siteId: string) => {
     const found = store.findSite(siteId)
-    if (!found) throw new Error('仓不存在或已失效，请刷新配置')
+    if (!found) throw new Error('源不存在或已失效，请刷新仓配置')
     return found.site
   }
 
@@ -134,7 +134,7 @@ export function registerIpcHandlers(
       return site.compatibility.baseURL
     }
     if (site.compatibility.kind === 'woggCloud') {
-      throw new Error('该仓是玩偶哥哥云盘聚合仓，请使用搜索/详情接口')
+      throw new Error('该源是玩偶哥哥云盘聚合源，请使用搜索/详情接口')
     }
     if (site.compatibility.kind === 'huyaLive') throw new Error('虎牙直播仅支持分类浏览和房间播放')
     throw new Error(site.compatibility.reason.message)
@@ -143,7 +143,7 @@ export function registerIpcHandlers(
   const resolveWoggSiteId = (siteId: string): string => {
     const site = resolveSite(siteId)
     if (site.compatibility.kind !== 'woggCloud') {
-      throw new Error('当前仓不是玩偶哥哥云盘聚合仓')
+      throw new Error('当前源不是玩偶哥哥云盘聚合源')
     }
     return siteId
   }
@@ -332,8 +332,8 @@ export function registerIpcHandlers(
       throw new Error('播放结束状态无效')
     }
     const input: PlaybackProgressInput = {
-      siteId: requireString(record.siteId, '仓 ID', 1024),
-      siteName: requireString(record.siteName, '仓名称', 300),
+      siteId: requireString(record.siteId, '源 ID', 1024),
+      siteName: requireString(record.siteName, '源名称', 300),
       videoId: requireString(record.videoId, '影片 ID', 200),
       videoTitle: requireString(record.videoTitle, '影片名称', 300),
       sourceIndex: requireIndex(record.sourceIndex, '线路'),
@@ -362,13 +362,13 @@ export function registerIpcHandlers(
     if (siteId === null || siteId === undefined) {
       await store.selectSite(null)
     } else {
-      await store.selectSite(requireString(siteId, '仓 ID', 1024))
+      await store.selectSite(requireString(siteId, '源 ID', 1024))
     }
     return store.bootstrapPayload()
   })
 
   handle(IPC_CHANNELS.cmsCategories, async (_event, siteId) => {
-    const id = requireString(siteId, '仓 ID', 1024)
+    const id = requireString(siteId, '源 ID', 1024)
     const site = resolveSite(id)
     if (site.compatibility.kind === 'huyaLive') return huyaCategories
     if (site.compatibility.kind === 'woggCloud') return []
@@ -383,14 +383,14 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsVideos, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const site = resolveSite(requireString(record.siteId, '仓 ID', 1024))
+    const site = resolveSite(requireString(record.siteId, '源 ID', 1024))
     if (site.compatibility.kind === 'woggCloud') {
-      throw new Error('玩偶哥哥仓仅支持搜索，不支持分类列表浏览')
+      throw new Error('玩偶哥哥源仅支持搜索，不支持分类列表浏览')
     }
     const categoryId = optionalString(record.categoryId, 200)
     const page = requirePage(record.page)
     if (site.compatibility.kind === 'huyaLive') return huya.fetchVideos(categoryId, page)
-    const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '仓 ID', 1024))
+    const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '源 ID', 1024))
     return cacheThenLoad(
       () => cache.getVideos(baseURL, categoryId, page),
       (value) => cache.setVideos(baseURL, categoryId, page, value),
@@ -401,7 +401,7 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsSearch, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '仓 ID', 1024)
+    const siteId = requireString(record.siteId, '源 ID', 1024)
     const site = resolveSite(siteId)
     const keyword = requireString(record.keyword, '搜索关键词', 200)
     if (site.compatibility.kind === 'woggCloud') {
@@ -422,7 +422,7 @@ export function registerIpcHandlers(
     if (!Array.isArray(record.sourceIds) || record.sourceIds.length === 0) {
       throw new Error('请选择至少一个搜索源')
     }
-    const sourceIds = [...new Set(record.sourceIds.map((id) => requireString(id, '源 ID', 512)))]
+    const sourceIds = [...new Set(record.sourceIds.map((id) => requireString(id, '源 ID', 1024)))]
     if (sourceIds.length > 100) throw new Error('搜索源数量过多')
     const keyword = requireString(record.keyword, '搜索关键词', 200)
     const page = requirePage(record.page)
@@ -434,8 +434,13 @@ export function registerIpcHandlers(
     event.sender.once('destroyed', abortOnDestroy)
     try {
       const { sources, repositories } = store.scopedSearchInputs()
-      const targets = buildScopedSearchTargets(sourceIds, sources, repositories)
-      if (targets.length === 0) throw new Error('所选源中没有支持搜索的仓')
+      const bootstrap = store.bootstrapPayload()
+      const currentRepositoryConfigId = bootstrap.sites.find(
+        (site) => site.id === bootstrap.selectedSiteId
+      )?.configId
+      // The current warehouse is trusted main-process state, never a renderer argument.
+      const targets = buildScopedSearchTargets(sourceIds, currentRepositoryConfigId, sources, repositories)
+      if (targets.length === 0) throw new Error('当前仓的所选源不可搜索')
       return await aggregateScopedSearch({
         targets,
         keyword,
@@ -466,7 +471,7 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsDetail, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '仓 ID', 1024)
+    const siteId = requireString(record.siteId, '源 ID', 1024)
     const site = resolveSite(siteId)
     const videoId = requireString(record.videoId, '影片 ID', 200)
     if (site.compatibility.kind === 'huyaLive') return huya.fetchDetail(videoId)
@@ -484,7 +489,7 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsResolvePlayback, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '仓 ID', 1024)
+    const siteId = requireString(record.siteId, '源 ID', 1024)
     const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
     if (resolveSite(siteId).compatibility.kind === 'huyaLive') {
       const view: ResolvedPlaybackView = {
@@ -526,13 +531,13 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsPoster, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '仓 ID', 1024)
+    const siteId = requireString(record.siteId, '源 ID', 1024)
     const baseURL = resolveAppleCMSBaseURL(siteId)
     const rawURL = requireString(record.url, '海报地址', 4096)
     const normalized = normalizePosterURL(rawURL)
     if (!normalized) throw new Error('海报地址无效')
     if (!cache.isAllowedPosterURL(baseURL, normalized)) {
-      throw new Error('海报地址不属于当前仓返回的数据')
+      throw new Error('海报地址不属于当前源返回的数据')
     }
     const cached = await cache.getPoster(baseURL, normalized)
     if (cached) {

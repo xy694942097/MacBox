@@ -13,21 +13,21 @@ import {
 } from '../src/core/scopedSearch'
 
 const sources: SearchSourceInput[] = [
-  { id: 'source-a', name: '配置甲', alias: '我的甲源' },
+  { id: 'source-a', name: '配置甲', alias: '我的甲仓' },
   { id: 'source-a-child', name: '子配置', parentId: 'source-a' },
   { id: 'source-b', name: '配置乙' }
 ]
 
 const repositories: SearchRepositoryInput[] = [
-  { id: 'repo-a1', configId: 'source-a', name: '甲一仓', searchable: true, isSupported: true },
-  { id: 'repo-a2', configId: 'source-a-child', name: '甲二仓', searchable: true, isSupported: true },
-  { id: 'repo-a-off', configId: 'source-a', name: '不可搜索仓', searchable: false, isSupported: true },
-  { id: 'repo-a-unsupported', configId: 'source-a', name: '不支持仓', searchable: true, isSupported: false },
-  { id: 'repo-b1', configId: 'source-b', name: '乙一仓', searchable: true, isSupported: true }
+  { id: 'repo-a1', configId: 'source-a', name: '甲一源', searchable: true, isSupported: true },
+  { id: 'repo-a2', configId: 'source-a-child', name: '甲二源', searchable: true, isSupported: true },
+  { id: 'repo-a-off', configId: 'source-a', name: '不可搜索源', searchable: false, isSupported: true },
+  { id: 'repo-a-unsupported', configId: 'source-a', name: '不支持源', searchable: true, isSupported: false },
+  { id: 'repo-b1', configId: 'source-b', name: '乙一源', searchable: true, isSupported: true }
 ]
 
-function targets(ids: string[]): ScopedSearchTarget[] {
-  return buildScopedSearchTargets(ids, sources, repositories)
+function targets(ids: string[], currentConfigId = 'source-a'): ScopedSearchTarget[] {
+  return buildScopedSearchTargets(ids, currentConfigId, sources, repositories)
 }
 
 function page(id: string, name = id): CMSPage {
@@ -40,36 +40,45 @@ function page(id: string, name = id): CMSPage {
   }
 }
 
-describe('source-scoped search selection', () => {
-  it('uses original repository names and whole-source aliases, with default current source', () => {
+describe('warehouse-scoped source selection', () => {
+  it('defaults to every eligible source in the current warehouse and retains whole-warehouse aliases', () => {
     expect(sourceIdForRepository('source-a-child', sources)).toBe('source-a')
-    expect(sourceDisplayName(sources[0])).toBe('我的甲源')
-    expect(buildSearchSources(sources, repositories).map((source) => [source.id, source.repositoryCount])).toEqual([
-      ['source-a', 2],
-      ['source-b', 1]
+    expect(sourceDisplayName(sources[0])).toBe('我的甲仓')
+    expect(buildSearchSources('source-a-child', sources, repositories).map((source) => source.id)).toEqual([
+      'repo-a1',
+      'repo-a2'
     ])
-    expect(effectiveSearchSourceIds([], 'source-a-child', sources, repositories)).toEqual(['source-a'])
+    expect(effectiveSearchSourceIds([], 'source-a-child', sources, repositories)).toEqual(['repo-a1', 'repo-a2'])
   })
 
-  it('supports one or multiple explicitly selected sources and filters ineligible repositories', () => {
-    expect(effectiveSearchSourceIds(['source-b'], 'source-a-child', sources, repositories)).toEqual(['source-b'])
-    expect(effectiveSearchSourceIds(['source-a', 'source-b'], 'source-a-child', sources, repositories)).toEqual([
-      'source-a',
-      'source-b'
-    ])
-    expect(targets(['source-a']).map((target) => target.repositoryId)).toEqual(['repo-a1', 'repo-a2'])
-    expect(targets(['source-a', 'source-b']).map((target) => target.repositoryId)).toEqual([
+  it('supports one or multiple explicitly selected sources and filters ineligible sources', () => {
+    expect(effectiveSearchSourceIds(['repo-a1'], 'source-a-child', sources, repositories)).toEqual(['repo-a1'])
+    expect(effectiveSearchSourceIds(['repo-a1', 'repo-a2'], 'source-a-child', sources, repositories)).toEqual([
       'repo-a1',
-      'repo-a2',
-      'repo-b1'
+      'repo-a2'
     ])
-    expect(effectiveSearchSourceIds(['deleted'], 'source-b', sources, repositories)).toEqual(['source-b'])
+    expect(targets(['repo-a1']).map((target) => target.repositoryId)).toEqual(['repo-a1'])
+    expect(targets(['repo-a1', 'repo-a2']).map((target) => target.repositoryId)).toEqual(['repo-a1', 'repo-a2'])
+    expect(targets(['repo-a-off', 'repo-a-unsupported'])).toEqual([])
+  })
+
+  it('drops stale selections after switching warehouses instead of carrying them into the new warehouse', () => {
+    expect(effectiveSearchSourceIds(['repo-a1', 'repo-a2'], 'source-b', sources, repositories)).toEqual(['repo-b1'])
+    expect(buildSearchSources('source-b', sources, repositories).map((source) => source.id)).toEqual(['repo-b1'])
+    expect(targets(['repo-a1', 'repo-a2'], 'source-b')).toEqual([])
+  })
+
+  it('never builds a target for another warehouse, even when IDs are mixed or stale', () => {
+    expect(targets(['repo-b1'])).toEqual([])
+    expect(targets(['repo-a2', 'repo-b1']).map((target) => target.repositoryId)).toEqual(['repo-a2'])
+    expect(effectiveSearchSourceIds(['deleted'], 'source-b', sources, repositories)).toEqual(['repo-b1'])
+    expect(buildScopedSearchTargets(['repo-a1'], undefined, sources, repositories)).toEqual([])
   })
 })
 
 describe('aggregate scoped search', () => {
-  it('aggregates all repositories in one source and keeps cross-repository video IDs distinct', async () => {
-    const selected = targets(['source-a', 'source-b'])
+  it('aggregates all selected sources in one warehouse and keeps cross-source video IDs distinct', async () => {
+    const selected = targets(['repo-a1', 'repo-a2'])
     const result = await aggregateScopedSearch({
       targets: selected,
       keyword: '相同 ID',
@@ -77,15 +86,15 @@ describe('aggregate scoped search', () => {
       signal: new AbortController().signal,
       search: async (target) => page('shared-video-id', `${target.repositoryName}结果`)
     })
-    expect(result.items).toHaveLength(3)
-    expect(new Set(result.items.map((item) => item.searchKey)).size).toBe(3)
-    expect(result.items.map((item) => item.repositoryId)).toEqual(['repo-a1', 'repo-a2', 'repo-b1'])
-    expect(result.items.every((item) => item.sourceName && item.repositoryName)).toBe(true)
-    expect(result.total).toBe(3)
+    expect(result.items).toHaveLength(2)
+    expect(new Set(result.items.map((item) => item.searchKey)).size).toBe(2)
+    expect(result.items.map((item) => item.repositoryId)).toEqual(['repo-a1', 'repo-a2'])
+    expect(result.items.every((item) => item.sourceName === '我的甲仓' && item.repositoryName)).toBe(true)
+    expect(result.total).toBe(2)
   })
 
-  it('keeps successful results when another repository fails or times out', async () => {
-    const selected = targets(['source-a'])
+  it('keeps successful results when another source fails or times out', async () => {
+    const selected = targets(['repo-a1', 'repo-a2'])
     const result = await aggregateScopedSearch({
       targets: selected,
       keyword: '部分失败',
@@ -107,7 +116,7 @@ describe('aggregate scoped search', () => {
 
   it('reports total failure without inventing successful items', async () => {
     const result = await aggregateScopedSearch({
-      targets: targets(['source-b']),
+      targets: targets(['repo-b1'], 'source-b'),
       keyword: '失败',
       page: 1,
       signal: new AbortController().signal,
@@ -120,12 +129,12 @@ describe('aggregate scoped search', () => {
     expect(result.failures[0].message).toBe('HTTP 503')
   })
 
-  it('bounds concurrent repository requests to four', async () => {
+  it('bounds concurrent source requests to four', async () => {
     const many: ScopedSearchTarget[] = Array.from({ length: 12 }, (_, index) => ({
       sourceId: 'source-a',
       sourceName: '配置甲',
       repositoryId: `repo-${index}`,
-      repositoryName: `仓 ${index}`
+      repositoryName: `源 ${index}`
     }))
     let active = 0
     let maximum = 0
@@ -150,7 +159,7 @@ describe('aggregate scoped search', () => {
     const oldController = new AbortController()
     let observedVisibleKeyword = ''
     const oldSearch = aggregateScopedSearch({
-      targets: targets(['source-a']),
+      targets: targets(['repo-a1', 'repo-a2']),
       keyword: '旧关键词',
       page: 1,
       signal: oldController.signal,
@@ -164,7 +173,7 @@ describe('aggregate scoped search', () => {
     })
 
     const newSearch = aggregateScopedSearch({
-      targets: targets(['source-b']),
+      targets: targets(['repo-b1'], 'source-b'),
       keyword: '新关键词',
       page: 1,
       signal: new AbortController().signal,

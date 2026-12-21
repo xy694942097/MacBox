@@ -22,7 +22,7 @@ import {
 } from '../src/core/sourceLibrary'
 
 const configs: LibraryConfigMeta[] = [
-  { id: 'preset', name: '预置真实源', enabled: true },
+  { id: 'preset', name: '预置仓', enabled: true },
   { id: 'repo-root', name: '多仓总入口', enabled: true, isRepository: true },
   { id: 'child-a', name: '甲仓', parentId: 'repo-root', enabled: true },
   { id: 'child-b', name: '乙仓', parentId: 'repo-root', enabled: true },
@@ -31,8 +31,8 @@ const configs: LibraryConfigMeta[] = [
 ]
 
 const sites: LibrarySiteDescriptor[] = [
-  { id: 's1', configId: 'preset', configName: '预置真实源', name: '360采集', key: '360zy', api: 'https://360.example.com/api.php/provide/vod', isSupported: true },
-  { id: 's2', configId: 'preset', configName: '预置真实源', name: '玩偶哥哥', key: 'wogg', api: 'https://www.wogg.net/', isSupported: true },
+  { id: 's1', configId: 'preset', configName: '预置仓', name: '360采集', key: '360zy', api: 'https://360.example.com/api.php/provide/vod', isSupported: true },
+  { id: 's2', configId: 'preset', configName: '预置仓', name: '玩偶哥哥', key: 'wogg', api: 'https://www.wogg.net/', isSupported: true },
   { id: 's3', configId: 'child-a', configName: '甲仓', name: 'CMS 站 A', key: 'a-key', api: 'https://alpha.example.com/api', isSupported: true },
   { id: 's4', configId: 'child-a', configName: '甲仓', name: '坏站点', key: 'bad', api: 'https://bad.example.com/api', isSupported: false },
   { id: 's5', configId: 'child-b', configName: '乙仓', name: 'CMS 站 B', key: 'b-key', api: 'https://beta.example.com/api', isSupported: true },

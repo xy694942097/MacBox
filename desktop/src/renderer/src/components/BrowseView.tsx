@@ -61,7 +61,7 @@ export function BrowseView({
         <strong>不支持：{reason.code}</strong>
         <div style={{ marginTop: 6 }}>{reason.message}</div>
         <div style={{ marginTop: 6, fontSize: 12 }}>
-          当前仓：{site.name}（{site.api || '无 api'}）
+          当前源：{site.name}（{site.api || '无 api'}）
         </div>
       </div>
     )

@@ -39,7 +39,7 @@ describe('settings center categories', () => {
     expect(resolveSettingsCategory(undefined)).toBe(DEFAULT_SETTINGS_CATEGORY)
     expect(resolveSettingsCategory(null)).toBe(DEFAULT_SETTINGS_CATEGORY)
     expect(resolveSettingsCategory(42)).toBe(DEFAULT_SETTINGS_CATEGORY)
-    expect(settingsCategoryLabel('nope')).toBe('源管理')
+    expect(settingsCategoryLabel('nope')).toBe('仓管理')
   })
 })
 

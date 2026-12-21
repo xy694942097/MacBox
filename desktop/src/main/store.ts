@@ -49,6 +49,7 @@ import {
   removeSearchHistoryEntry,
   selectionCandidates,
   siteIdentity,
+  sourceIdForRepository,
   upsertPlaybackProgress
 } from '../core'
 
@@ -268,9 +269,9 @@ export class StateStore {
         const backup = `${this.stateFile}.corrupt-${Date.now()}`
         try {
           await fs.copyFile(this.stateFile, backup)
-          this.stateWarning = `状态文件损坏，已恢复预置源并保留备份（${path.basename(backup)}）`
+          this.stateWarning = `状态文件损坏，已恢复预置仓并保留备份（${path.basename(backup)}）`
         } catch {
-          this.stateWarning = '状态文件损坏，已恢复预置源'
+          this.stateWarning = '状态文件损坏，已恢复预置仓'
         }
         console.error('[macbox] persisted state was unreadable; reset to defaults')
       }
@@ -299,7 +300,7 @@ export class StateStore {
         const config = parseDefaultSources()
         const stored = this.buildConfigFromTVBox({
           id: PRESET_CONFIG_ID,
-          name: config.name ?? '默认真实源',
+          name: config.name ?? '默认仓',
           kind: 'preset',
           rawContent: DEFAULT_SOURCES_RAW,
           config
@@ -397,6 +398,23 @@ export class StateStore {
     )
   }
 
+  /** Includes disabled configs so selection reconciliation can compare the old and new warehouse. */
+  private warehouseIdForSiteId(siteId: string | undefined): string | undefined {
+    if (!siteId) return undefined
+    for (const config of this.state.configs) {
+      if (config.sites.some((site, index) => siteEntryId(config.id, index, site) === siteId)) {
+        return sourceIdForRepository(config.id, this.state.configs)
+      }
+    }
+    return undefined
+  }
+
+  private resetSearchScopeOnWarehouseChange(previousWarehouseId: string | undefined): void {
+    if (!this.state.preferences) return
+    const nextWarehouseId = this.warehouseIdForSiteId(this.state.selectedSiteId)
+    if (nextWarehouseId !== previousWarehouseId) this.state.preferences.searchSourceIds = []
+  }
+
   getPreferences(): SourceLibraryPreferences {
     return this.state.preferences ?? normalizeSourceLibraryPreferences(undefined)
   }
@@ -467,10 +485,14 @@ export class StateStore {
     else delete this.state.selectedSiteId
   }
 
-  private pendingHideSelection(previousSelected: string | undefined): void {
+  private pendingHideSelection(
+    previousSelected: string | undefined,
+    previousWarehouseId = this.warehouseIdForSiteId(previousSelected)
+  ): void {
     const candidates = this.selectionCandidates()
     if (!previousSelected) {
       this.reconcileSelection()
+      this.resetSearchScopeOnWarehouseChange(previousWarehouseId)
       return
     }
     const previous = candidates.find((item) => item.id === previousSelected)
@@ -478,15 +500,18 @@ export class StateStore {
       const next = SiteSelectionResolver.nextCompatible(previousSelected, candidates)
       if (next) this.state.selectedSiteId = next
       else delete this.state.selectedSiteId
+      this.resetSearchScopeOnWarehouseChange(previousWarehouseId)
       return
     }
     if (previous.isHidden) {
       const next = SiteSelectionResolver.nextCompatible(previousSelected, candidates)
       if (next) this.state.selectedSiteId = next
       else delete this.state.selectedSiteId
+      this.resetSearchScopeOnWarehouseChange(previousWarehouseId)
       return
     }
     this.reconcileSelection()
+    this.resetSearchScopeOnWarehouseChange(previousWarehouseId)
   }
 
   private firstSupportedSiteId(): string | undefined {
@@ -564,14 +589,17 @@ export class StateStore {
   }
 
   async selectSite(siteId: string | null): Promise<void> {
+    const previousWarehouseId = this.warehouseIdForSiteId(this.state.selectedSiteId)
     if (siteId === null) {
       delete this.state.selectedSiteId
+      this.resetSearchScopeOnWarehouseChange(previousWarehouseId)
       await this.persist()
       return
     }
     const found = this.findSite(siteId)
-    if (!found) throw new Error('所选仓不存在或已失效')
+    if (!found) throw new Error('所选源不存在或已失效')
     this.state.selectedSiteId = siteId
+    this.resetSearchScopeOnWarehouseChange(previousWarehouseId)
     await this.persist()
   }
 
@@ -654,7 +682,7 @@ export class StateStore {
     prefs.hiddenRepoIds = prefs.hiddenRepoIds.filter((id) => !ids.has(id))
     prefs.collapsedRepoIds = prefs.collapsedRepoIds.filter((id) => !ids.has(id))
     prefs.hiddenSiteIds = prefs.hiddenSiteIds.filter((id) => !removedSiteIds.has(id))
-    prefs.searchSourceIds = prefs.searchSourceIds.filter((id) => !ids.has(id))
+    prefs.searchSourceIds = prefs.searchSourceIds.filter((id) => !removedSiteIds.has(id))
     for (const id of ids) delete prefs.siteOrderByRepo[id]
     for (const id of ids) delete prefs.configAliases[id]
   }
@@ -662,7 +690,8 @@ export class StateStore {
   async removeConfig(configId: string): Promise<void> {
     const config = this.state.configs.find((item) => item.id === configId)
     if (!config) throw new Error('配置不存在')
-    if (config.kind === 'preset') throw new Error('预置真实源不能删除，可在配置列表中查看状态')
+    if (config.kind === 'preset') throw new Error('预置仓不能删除，可在仓列表中查看状态')
+    const previousWarehouseId = this.warehouseIdForSiteId(this.state.selectedSiteId)
     const ids = this.collectDescendantIds(configId)
     const removedSiteIds = new Set<string>()
     for (const item of this.state.configs) {
@@ -671,7 +700,7 @@ export class StateStore {
     }
     this.state.configs = this.state.configs.filter((item) => !ids.has(item.id))
     this.cleanupPreferencesForRemoved(ids, removedSiteIds)
-    this.pendingHideSelection(this.state.selectedSiteId)
+    this.pendingHideSelection(this.state.selectedSiteId, previousWarehouseId)
     await this.persist()
   }
 

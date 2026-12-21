@@ -23,7 +23,7 @@ export interface SourceLibraryPreferences {
   appearanceMode: AppAppearanceMode
   accentTheme: AppAccentTheme
   siteFilterMode: SiteFilterMode
-  /** Search scope stores whole-configuration source IDs; empty follows the current source. */
+  /** Selected source (TVBox site) IDs in the current warehouse; empty means all eligible sources. */
   searchSourceIds: string[]
   /** Editable display aliases keyed by stable config ID. Empty/blank falls back to the original config name or hostname. */
   configAliases: Record<string, string>

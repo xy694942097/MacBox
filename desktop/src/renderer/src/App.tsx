@@ -89,49 +89,39 @@ export default function App(): JSX.Element {
     return bootstrap.sites.find((site) => site.id === bootstrap.selectedSiteId)
   }, [bootstrap])
 
-  const searchSources = useMemo(() => {
-    if (!bootstrap) return []
-    return buildSearchSources(
-      bootstrap.configs,
-      bootstrap.sites.map((site) => ({
+  const searchSourceInputs = useMemo(
+    () =>
+      bootstrap?.sites.map((site) => ({
         id: site.id,
         configId: site.configId,
         name: site.name,
         searchable: site.searchable,
         isSupported: site.compatibility.kind !== 'unsupported'
-      }))
-    )
-  }, [bootstrap?.configs, bootstrap?.sites])
+      })) ?? [],
+    [bootstrap?.sites]
+  )
+  const searchSources = useMemo(
+    () => buildSearchSources(selectedSite?.configId, bootstrap?.configs ?? [], searchSourceInputs),
+    [bootstrap?.configs, searchSourceInputs, selectedSite?.configId]
+  )
   const persistedSearchSourceIds = bootstrap?.preferences.searchSourceIds ?? []
   const effectiveSourceIds = useMemo(
     () =>
-      bootstrap
-        ? effectiveSearchSourceIds(
-            persistedSearchSourceIds,
-            selectedSite?.configId,
-            bootstrap.configs,
-            bootstrap.sites.map((site) => ({
-              id: site.id,
-              configId: site.configId,
-              name: site.name,
-              searchable: site.searchable,
-              isSupported: site.compatibility.kind !== 'unsupported'
-            }))
-          )
-        : [],
-    [bootstrap?.configs, bootstrap?.sites, persistedSearchSourceIds, selectedSite?.configId]
+      effectiveSearchSourceIds(
+        persistedSearchSourceIds,
+        selectedSite?.configId,
+        bootstrap?.configs ?? [],
+        searchSourceInputs
+      ),
+    [bootstrap?.configs, persistedSearchSourceIds, searchSourceInputs, selectedSite?.configId]
   )
   const effectiveSourceKey = effectiveSourceIds.join('|')
   const currentSourceId = bootstrap && selectedSite
     ? sourceIdForRepository(selectedSite.configId, bootstrap.configs)
     : undefined
-  const currentSource = searchSources.find((source) => source.id === currentSourceId)
-  const customSearchScope = persistedSearchSourceIds.some((id) =>
-    searchSources.some((source) => source.id === id)
-  )
-  const scopedRepositoryCount = searchSources
-    .filter((source) => effectiveSourceIds.includes(source.id))
-    .reduce((total, source) => total + source.repositoryCount, 0)
+  const currentSource = bootstrap?.configs.find((source) => source.id === currentSourceId)
+  const customSearchScope = effectiveSourceIds.length > 0 && effectiveSourceIds.length < searchSources.length
+  const scopedRepositoryCount = effectiveSourceIds.length
   const detailSite = bootstrap?.sites.find((site) => site.id === detailSiteId)
 
   // Expose platform for native window chrome spacing.
@@ -271,13 +261,13 @@ export default function App(): JSX.Element {
     }
   }, [siteId, canBrowse, siteBaseURL, reloadKey])
 
-  // Browse the current repository, or aggregate every eligible repository in the selected sources.
+  // Browse the current source, or aggregate eligible sources in the current warehouse.
   useEffect(() => {
     const isSearch = searchKeyword !== ''
     if (!siteId || (!isSearch && !canBrowse) || (isSearch && effectiveSourceIds.length === 0)) {
       setListPage(null)
       setListLoading(false)
-      setListError(isSearch && siteId ? '所选源中没有支持搜索的仓。' : undefined)
+      setListError(isSearch && siteId ? '当前仓没有支持搜索的源。' : undefined)
       setSearchWarning(undefined)
       return
     }
@@ -298,9 +288,9 @@ export default function App(): JSX.Element {
           setListPage(result)
           const failureCount = result.failures.length
           if (failureCount === result.searchedRepositoryCount && failureCount > 0) {
-            setListError(`全部 ${failureCount} 个仓搜索失败，请稍后重试或调整搜索范围。`)
+            setListError(`全部 ${failureCount} 个源搜索失败，请稍后重试或调整搜索范围。`)
           } else if (failureCount > 0) {
-            setSearchWarning(`${failureCount} / ${result.searchedRepositoryCount} 个仓搜索失败，已显示其他仓的结果。`)
+            setSearchWarning(`${failureCount} / ${result.searchedRepositoryCount} 个源搜索失败，已显示其他源的结果。`)
           }
         } else {
           const result = await api.cmsVideos({ siteId, categoryId: selectedCategoryId || undefined, page })
@@ -418,7 +408,7 @@ export default function App(): JSX.Element {
     setActionError(undefined)
     const site = bootstrap?.sites.find((item) => item.id === entry.siteId)
     if (!site) {
-      setActionError(`无法续播：仓“${entry.siteName}”已删除或停用。`)
+      setActionError(`无法续播：源“${entry.siteName}”已删除或停用。`)
       return
     }
     setPendingResume(entry)
@@ -428,7 +418,7 @@ export default function App(): JSX.Element {
       setBootstrap(next)
     } catch (error) {
       setPendingResume(null)
-      setActionError(`无法切换续播仓：${toErrorMessage(error)}`)
+      setActionError(`无法切换续播源：${toErrorMessage(error)}`)
     }
   }
 
@@ -503,7 +493,9 @@ export default function App(): JSX.Element {
   const zeroCompatible = bootstrap.sites.length > 0 && totalSupported === 0
   const noEnabledSites = bootstrap.sites.length === 0
   const canSearch = effectiveSourceIds.length > 0
-  const searchPlaceholder = canSearch ? `搜索 ${scopedRepositoryCount} 个仓` : '所选源中没有支持搜索的仓'
+  const searchPlaceholder = canSearch
+    ? `搜索当前仓 ${scopedRepositoryCount} 个源`
+    : '当前仓没有支持搜索的源'
   const selectedDisplayName = selectedSite ? selectedSite.name : 'MacBox'
 
   return (
@@ -593,14 +585,18 @@ export default function App(): JSX.Element {
               }}
               aria-expanded={searchScopeOpen}
               data-testid="search-scope"
-              title={customSearchScope ? `已选择 ${effectiveSourceIds.length} 个源` : currentSource ? `当前源：${sourceDisplayName(currentSource)}` : '当前源'}
+              title={customSearchScope
+                ? `已选择 ${effectiveSourceIds.length} 个源`
+                : currentSource
+                  ? `当前仓全部源：${sourceDisplayName(currentSource)}`
+                  : '当前仓全部源'}
             >
-              范围：{customSearchScope ? `${effectiveSourceIds.length} 个源` : '当前源'}
+              范围：{customSearchScope ? `${effectiveSourceIds.length} 个源` : '当前仓全部源'}
             </button>
             {searchScopeOpen && (
               <div className="history-popover search-scope" data-testid="search-scope-popover">
                 <div className="history-popover-head">
-                  <span>搜索范围（按源选择）</span>
+                  <span>搜索范围（当前仓）</span>
                   <button
                     type="button"
                     onMouseDown={(event) => event.preventDefault()}
@@ -609,14 +605,15 @@ export default function App(): JSX.Element {
                     }}
                     data-testid="search-scope-current"
                   >
-                    当前源
+                    当前仓全部源
                   </button>
                 </div>
                 <div className="search-scope-summary">
                   {customSearchScope
-                    ? `已选 ${effectiveSourceIds.length} 个源 · ${scopedRepositoryCount} 个可搜索仓`
-                    : `跟随当前仓所属源${currentSource ? `：${sourceDisplayName(currentSource)}` : ''}`}
+                    ? `已选 ${effectiveSourceIds.length} 个源 · 当前仓${currentSource ? `：${sourceDisplayName(currentSource)}` : ''}`
+                    : `当前仓${currentSource ? `：${sourceDisplayName(currentSource)}` : ''} · ${scopedRepositoryCount} 个可搜索源`}
                 </div>
+                {searchSources.length === 0 && <div className="history-empty">当前仓没有支持搜索的源</div>}
                 {searchSources.map((source) => {
                   const checked = effectiveSourceIds.includes(source.id)
                   return (
@@ -633,8 +630,8 @@ export default function App(): JSX.Element {
                           void handleUpdatePreferences({ searchSourceIds: next }).catch(() => undefined)
                         }}
                       />
-                      <span className="search-scope-name">{sourceDisplayName(source)}</span>
-                      <span className="search-scope-count">{source.repositoryCount} 仓</span>
+                      <span className="search-scope-name">{source.name}</span>
+                      <span className="search-scope-count">{source.id}</span>
                     </label>
                   )
                 })}
@@ -648,7 +645,7 @@ export default function App(): JSX.Element {
                   disabled={searchSources.length === 0}
                   data-testid="search-scope-all"
                 >
-                  全部源（仅在选择后搜索）
+                  选择当前仓全部源
                 </button>
               </div>
             )}
@@ -751,7 +748,7 @@ export default function App(): JSX.Element {
                       ? sourceIdForRepository(repository.configId, bootstrap.configs)
                       : undefined
                     const rootSource = bootstrap.configs.find((config) => config.id === rootSourceId)
-                    const sourceName = rootSource ? sourceDisplayName(rootSource) : '已删除或停用的源'
+                    const sourceName = rootSource ? sourceDisplayName(rootSource) : '已删除或停用的仓'
                     const repositoryName = repository?.name || entry.siteName
                     const progress = entry.durationSeconds > 0
                       ? Math.min(100, (entry.positionSeconds / entry.durationSeconds) * 100)
@@ -825,22 +822,22 @@ export default function App(): JSX.Element {
             <div
               className="banner warn"
               data-testid="zero-compatible-warning"
-              title="可切换到“全部”查看不支持原因，或在“设置 → 源管理”中刷新 / 启用其他配置。"
+              title="可切换到“全部”查看不支持原因，或在“设置 → 仓管理”中刷新 / 启用其他仓。"
             >
-              当前没有兼容仓，已暂停自动选择。
+              当前没有兼容源，已暂停自动选择。
             </div>
           )}
           {actionError && <div className="banner error">{actionError}</div>}
 
           {noEnabledSites && (
             <div className="empty-state" data-testid="no-sites-state">
-              暂无启用仓。请在“设置 → 源管理”中添加或启用配置。
+              暂无启用源。请在“设置 → 仓管理”中添加或启用仓。
             </div>
           )}
 
           {!selectedSite && !noEnabledSites && (
             <div className="empty-state" data-testid="no-selection-state">
-              {zeroCompatible ? '当前没有可选的兼容仓。' : '未选择仓，请从左侧选择。'}
+              {zeroCompatible ? '当前没有可选的兼容源。' : '未选择源，请从左侧选择。'}
             </div>
           )}
 

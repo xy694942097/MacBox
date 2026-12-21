@@ -267,9 +267,9 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-section-title">
-        <span>仓</span>
-        <button type="button" onClick={() => onOpenSettings('sources')} data-testid="open-config" title="源管理">
-          <span>源管理</span>
+        <span>仓与源</span>
+        <button type="button" onClick={() => onOpenSettings('sources')} data-testid="open-config" title="仓管理">
+          <span>仓管理</span>
         </button>
       </div>
 
@@ -279,9 +279,9 @@ export function Sidebar({
           <input
             value={queryInput}
             onChange={(event) => setQueryInput(event.target.value)}
-            placeholder="筛选仓"
-            title="按仓名、key、域名或地址筛选"
-            aria-label="筛选仓（支持仓名、key 或域名）"
+            placeholder="筛选源"
+            title="按源名、key、域名或地址筛选"
+            aria-label="筛选源（支持源名、key 或域名）"
             data-testid="site-filter-input"
           />
           {queryInput !== '' && (
@@ -325,8 +325,8 @@ export function Sidebar({
           ))}
         </div>
         {effectiveFilter !== prefs.siteFilterMode && (
-          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint" title="当前配置没有协议兼容仓，已自动显示全部仓">
-            无兼容仓，已显示全部
+          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint" title="当前仓没有协议兼容源，已自动显示全部源">
+            无兼容源，已显示全部
           </div>
         )}
       </div>
@@ -334,7 +334,7 @@ export function Sidebar({
       <div className="site-list" data-testid="site-list">
         {effectiveFilter === 'hidden' ? (
           hiddenCount === 0 ? (
-            <div className="empty-state small">没有已隐藏的仓。</div>
+            <div className="empty-state small">没有已隐藏的源或仓。</div>
           ) : (
             <div className="hidden-restore" data-testid="hidden-restore-list">
               <div className="hidden-restore-head">
@@ -348,7 +348,7 @@ export function Sidebar({
                   <div className="hidden-row-copy">
                     <span className="hidden-row-name">{item.name}</span>
                     <span className="hidden-row-meta">
-                      配置{item.sourceHint ? ` · ${item.sourceHint}` : ''} · {item.siteCount} 个仓
+                      仓{item.sourceHint ? ` · ${item.sourceHint}` : ''} · {item.siteCount} 个源
                     </span>
                   </div>
                   <button
@@ -378,8 +378,8 @@ export function Sidebar({
                       type="button"
                       className="btn small ghost"
                       onClick={() => restoreSite(site.id)}
-                      title="恢复仓"
-                      aria-label={`恢复仓 ${displayName}`}
+                      title="恢复源"
+                      aria-label={`恢复源 ${displayName}`}
                       data-testid={`site-restore-${site.key || site.name}`}
                     >
                       恢复
@@ -390,18 +390,18 @@ export function Sidebar({
             </div>
           )
         ) : bootstrap.configs.length === 0 ? (
-          <div className="empty-state small">暂无配置。打开“设置 → 源管理”添加或导入。</div>
+          <div className="empty-state small">暂无仓。打开“设置 → 仓管理”添加或导入。</div>
         ) : bootstrap.sites.length === 0 ? (
-          <div className="empty-state small">暂无启用仓。请在“设置 → 源管理”中启用配置。</div>
+          <div className="empty-state small">暂无启用源。请在“设置 → 仓管理”中启用仓。</div>
         ) : groups.length === 0 ? (
           <div className="empty-state small">
             {queryInput.trim() !== ''
-              ? `没有匹配「${queryInput.trim()}」的仓`
+              ? `没有匹配「${queryInput.trim()}」的源`
               : effectiveFilter === 'available'
-                ? '没有未隐藏的可用仓'
+                ? '没有未隐藏的可用源'
                 : effectiveFilter === 'unsupported'
-                  ? '没有不支持的仓'
-                  : '当前没有可显示的仓'}
+                  ? '没有不支持的源'
+                  : '当前没有可显示的源'}
           </div>
         ) : (
           groups.map((group) => {
@@ -449,8 +449,8 @@ export function Sidebar({
                       type="button"
                       className="repo-action"
                       onClick={() => restoreRepo(group.hiddenByRepoId!)}
-                      title="恢复配置"
-                      aria-label={`恢复配置 ${group.hiddenRepoName ?? group.configName}`}
+                      title="恢复仓"
+                      aria-label={`恢复仓 ${group.hiddenRepoName ?? group.configName}`}
                       data-testid={`repo-restore-${token}`}
                     >
                       <Icon name="eye" size={13} />
@@ -460,8 +460,8 @@ export function Sidebar({
                       type="button"
                       className="repo-action"
                       onClick={() => hideRepo(group.configId)}
-                      title="隐藏此配置的全部仓"
-                      aria-label={`隐藏配置 ${group.configName}`}
+                      title="隐藏此仓的全部源"
+                      aria-label={`隐藏仓 ${group.configName}`}
                       data-testid={`repo-hide-${token}`}
                     >
                       <Icon name="eye-off" size={13} />
@@ -475,12 +475,12 @@ export function Sidebar({
                 )}
                 {group.isHiddenRepo ? (
                   <div className="repo-hidden-note">
-                    已隐藏配置{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
+                    已隐藏仓{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
                     {group.hiddenRepoSourceHint ? ` · ${group.hiddenRepoSourceHint}` : ''}
                   </div>
                 ) : group.isCollapsed ? (
                   <div className="repo-collapsed-note" data-testid={`repo-collapsed-${token}`}>
-                    已折叠 · {group.entries.length} 个仓
+                    已折叠 · {group.entries.length} 个源
                   </div>
                 ) : (
                   <div className="site-rows">
@@ -516,8 +516,8 @@ export function Sidebar({
                               type="button"
                               className="site-action"
                               onClick={() => hideSite(site.id)}
-                              title="隐藏仓"
-                              aria-label={`隐藏仓 ${displayName}`}
+                              title="隐藏源"
+                              aria-label={`隐藏源 ${displayName}`}
                               data-testid={`site-hide-${site.key || site.name}`}
                             >
                               <Icon name="eye-off" size={13} />
@@ -530,7 +530,7 @@ export function Sidebar({
                                   disabled={index === 0}
                                   onClick={() => moveSite(group.configId, site.id, 'up', visibleIds)}
                                   title="上移"
-                                  aria-label={`上移仓 ${displayName}`}
+                                  aria-label={`上移源 ${displayName}`}
                                   data-testid={`site-move-up-${site.key || site.name}`}
                                 >
                                   <Icon name="arrow-up" size={13} />
@@ -541,7 +541,7 @@ export function Sidebar({
                                   disabled={index === group.entries.length - 1}
                                   onClick={() => moveSite(group.configId, site.id, 'down', visibleIds)}
                                   title="下移"
-                                  aria-label={`下移仓 ${displayName}`}
+                                  aria-label={`下移源 ${displayName}`}
                                   data-testid={`site-move-down-${site.key || site.name}`}
                                 >
                                   <Icon name="arrow-down" size={13} />
@@ -567,7 +567,7 @@ export function Sidebar({
             <span>关于与格式支持</span>
           </summary>
           <div className="sidebar-help-body">
-            预置真实源自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。支持夸克官方扫码登录（凭证仅存系统安全存储）；不转存、不写入或删除云盘文件；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
+            预置仓自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。支持夸克官方扫码登录（凭证仅存系统安全存储）；不转存、不写入或删除云盘文件；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
           </div>
         </details>
       </footer>

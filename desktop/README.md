@@ -43,7 +43,7 @@ desktop/
       wogg.ts                  Wogg HTML 搜索/详情解析、wogg:// 选集与云盘解析
       redaction.ts             异常消息中的 token/Cookie/签名 URL 脱敏
       looseJson.ts             未知 JSON 值的安全读取辅助
-      defaultSources.json      预置公开源（三个 CMS 源 + 玩偶哥哥 Wogg）
+      defaultSources.json      预置仓配置（三个 CMS 源 + 玩偶哥哥 Wogg 源）
       sourceLibrary.ts         纯逻辑站点库：偏好、筛选/排序/多仓分组、隐藏链、默认选择解析
       http.ts                  HttpClient 接口与带超时/大小上限的 fetch 实现
     shared/ipc.ts              主进程 / preload / renderer 共享的受限类型化 IPC 契约
@@ -54,7 +54,7 @@ desktop/
       ipc.ts                   白名单 IPC handler、参数校验、站点解析、CMS/Wogg/播放解析、夸克登录 IPC
       cloudAuth.ts             云盘登录会话协调与 renderer 视图脱敏（不返回 token/cookie）
       secureCredentialStore.ts 系统安全存储（safeStorage 加密文件 0600，拒绝明文回退）
-      store.ts                 state.json 持久化、预置源自动加载、远程/本地/多仓配置、偏好与损坏备份恢复
+      store.ts                 state.json 持久化、预置仓自动加载、远程/本地/多仓配置、偏好与损坏备份恢复
     preload/index.ts           contextBridge 暴露窄接口 window.macbox（不暴露 ipcRenderer/Node）
     renderer/src/
       App.tsx                  站点/浏览/搜索/详情/播放状态编排
@@ -92,8 +92,9 @@ desktop/
 - **站点分类**：与 Swift 版一致的保守分类，明确标注 `csp_`、JAR/DEX、Python、XML、type=2/3/4、缺少/无效 api；`wogg` API 识别为 `woggCloud`。
 - **多仓**：`urls`/`repos`/`storeHouse`/`configs`/map/数组/包裹形态、相对地址解析；递归加载支持失败隔离、重复跳过、循环检测和最大深度；桌面端“添加远程配置”会自动展开多仓子配置。
 - **CMS（type=1）**：分类、最新/分类列表、搜索、详情（`ac=detail` 失败/空列表/HTML 时回退 `ac=videolist`）、多线路多选集解析、HTML 实体与 HTML 字段清洗；支持 `pageindex`/`recordcount`/`data`/`result`、`JSONP` 等真实站点变体。
-- **预置公开源**：首次启动自动加载 `defaultSources.json`（淘片采集、虎牙采集、360采集、玩偶哥哥），无需手工导入 JSON；状态持久化到 `MACBOX_STATE_DIR` 或 `~/Library/Application Support/MacBox/state.json`。
+- **预置仓**：首次启动自动加载 `defaultSources.json`（淘片采集、虎牙采集、360采集、玩偶哥哥四个源），无需手工导入 JSON；状态持久化到 `MACBOX_STATE_DIR` 或 `~/Library/Application Support/MacBox/state.json`。
 - **配置管理**：支持添加远程 TVBox/多仓地址、导入本地 JSON/本地多仓、启用/停用配置、逐配置/全部刷新、两段确认删除（多仓根同时清理子树）；配置保存到本机状态文件并跨重启自动加载；刷新失败保留缓存站点/子仓库缓存并显示错误，恢复后可刷新清除；损坏状态文件先备份再恢复并提示。
+- **仓内搜索（Item 109/120）**：一个远程或本地配置 URL 是一个**仓**，其 TVBox `sites[]` 条目是**源**。搜索默认聚合当前仓全部支持搜索的可用源，也可勾选一个或多个源；不会跨仓搜索。切换仓会清空旧仓的源选择并回退到新仓全部源；失效选择同样回退到当前仓全部源。主进程独立校验当前仓，结果保留仓别名和源名称，单源失败不影响其他源。配置别名始终是整仓别名。
 - **站点库与侧栏**：多仓按子仓分组并标注所属多仓、分组折叠、名称/key/域名筛选、可用/全部/不支持/已隐藏过滤与计数、自动/手动/可用排序、手动上下移动、隐藏/恢复站点与仓库；排序、隐藏、折叠、过滤、侧栏折叠与外观偏好均持久化。
 - **默认选择与 0 兼容警告**：恢复上次可用站点，否则选首个兼容站点；隐藏/删除后顺延；没有兼容站点时明确警告且不自动选择不支持站点。
 - **外观主题**：浅色/深色/跟随系统 + 蓝色/紫罗兰/青绿/琥珀主题色（沿用 SwiftUI 色板），main 同步 `nativeTheme`，跨重启保存。
@@ -128,6 +129,7 @@ npm run verify:real   # 构建后运行一次真实 CMS 核心播放与控制验
 npm run verify:cache  # 构建后运行一次真实公共 CMS 有界缓存 miss/hit 冒烟
 npm run verify:phase3 # 构建后运行一次配置持久化/偏好/失败恢复冒烟并输出 artifacts/
 npm run verify:cloud-login # 构建后运行一次夸克登录 UI 冒烟（运行时 IPC fixture，不触发真实登录）
+npm run verify:item120  # 构建后运行本地真实 Electron 单仓多源搜索与切仓限制冒烟
 ```
 
 可选真实 provider 探测（每个环境只运行一次核心链路，不记录 token/签名 URL）：
@@ -139,7 +141,7 @@ MACBOX_LIVE_PHASE2=1 npx vitest run tests/liveProviders.test.ts
 环境变量：
 
 - `MACBOX_STATE_DIR`：覆盖状态目录（验证脚本使用临时目录，避免污染本机数据）。
-- `MACBOX_DISABLE_AUTO_DEFAULTS=1`：跳过首次启动的预置源写入。
+- `MACBOX_DISABLE_AUTO_DEFAULTS=1`：跳过首次启动的预置仓写入。
 - `MACBOX_EXECUTABLE`：`verify-real-playback.mjs` 用于指定已打包的 MacBox 可执行文件进行启动验证。
 - `MACBOX_LIVE_PHASE2=1`：显式开启 `tests/liveProviders.test.ts` 的真实公开分享探测。
 

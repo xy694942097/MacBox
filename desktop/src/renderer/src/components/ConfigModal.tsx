@@ -85,14 +85,14 @@ function ConfigAliasField({
 
   return (
     <div className="config-alias-field" data-testid={`config-alias-field-${config.id}`}>
-      <label htmlFor={`config-alias-input-${config.id}`}>配置别名</label>
+      <label htmlFor={`config-alias-input-${config.id}`}>仓别名</label>
       <input
         id={`config-alias-input-${config.id}`}
         value={draft}
         maxLength={CONFIG_ALIAS_MAX_LENGTH}
         placeholder={fallbackName}
         disabled={disabled || saving}
-        aria-label={`配置别名：${config.name}`}
+        aria-label={`仓别名：${config.name}`}
         title="留空回退到原配置名或主机名；原始地址不变"
         data-testid={`config-alias-input-${config.id}`}
         onChange={(event) => setDraft(event.target.value)}
@@ -108,7 +108,7 @@ function ConfigAliasField({
         }}
       />
       {duplicateHint !== '' && (
-        <span className="config-alias-hint" title={`另有配置使用相同别名；类型：${duplicateHint}`}>
+        <span className="config-alias-hint" title={`另有配置使用相同别名；地址：${duplicateHint}`}>
           同名 · {duplicateHint}
         </span>
       )}
@@ -220,8 +220,8 @@ export function ConfigPanel({
       await onUpdatePreferences({ configAliases: next })
       setMessage(
         trimmed === '' || trimmed === fallback
-          ? `已恢复配置名称：${fallback}`
-          : `已更新配置别名：${trimmed}`
+          ? `已恢复仓名称：${fallback}`
+          : `已更新仓别名：${trimmed}`
       )
       return true
     } catch (err) {
@@ -299,7 +299,7 @@ export function ConfigPanel({
               />
               <span
                 className="config-child-name"
-                title={hasAlias ? `原名：${child.name}${source ? `\n类型：${source}` : ''}` : source}
+                title={hasAlias ? `原名：${child.name}${source ? `\n地址：${source}` : ''}` : source}
               >
                 {displayName}
               </span>
@@ -318,7 +318,7 @@ export function ConfigPanel({
             </div>
           </div>
           <div className="config-child-meta">
-            仓 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
+            源 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
             {child.kind === 'repository' ? ` · 子配置 ${stats.childCount}` : ''}
             {' · '}更新：{new Date(child.fetchedAt).toLocaleString()}
             {hasAlias ? (
@@ -332,7 +332,7 @@ export function ConfigPanel({
             {source ? (
               <>
                 <br />
-                <span title={source}>类型：{source}</span>
+                <span title={source}>地址：{source}</span>
               </>
             ) : null}
           </div>
@@ -357,7 +357,7 @@ export function ConfigPanel({
 
   return (
     <div className="config-panel" data-testid="config-panel">
-      <div className="settings-hint">更改自动保存；刷新失败保留缓存。</div>
+      <div className="settings-hint">每个配置 URL 为一个仓，仓内 TVBox sites[] 站点为源；更改自动保存，刷新失败保留缓存。</div>
 
         {error && (
           <div className="banner error" style={{ marginBottom: 12 }}>
@@ -376,7 +376,7 @@ export function ConfigPanel({
         )}
         {bootstrap.configs.length > 0 && totalSupported === 0 && (
           <div className="banner warn" style={{ marginBottom: 12 }} data-testid="config-zero-compatible-warning">
-            当前配置中没有兼容仓，请查看下方原因或启用其他配置。
+            当前仓中没有兼容源，请查看下方原因或启用其他仓。
           </div>
         )}
 
@@ -411,7 +411,7 @@ export function ConfigPanel({
                   />
                   <strong
                     className="config-item-name"
-                    title={hasAlias ? `原名：${config.name}${source ? `\n类型：${source}` : ''}` : source}
+                    title={hasAlias ? `原名：${config.name}${source ? `\n地址：${source}` : ''}` : source}
                   >
                     {displayName}
                   </strong>
@@ -443,7 +443,7 @@ export function ConfigPanel({
                 </div>
               </div>
               <div className="config-item-meta">
-                仓 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
+                源 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
                 {hasChildren ? ` · 子配置 ${stats.childCount}` : ''}
                 {stats.failedCount > 0 ? ` · 失败项 ${stats.failedCount}` : ''}
                 {!config.enabled ? ' · 已停用' : ''}
@@ -461,7 +461,7 @@ export function ConfigPanel({
                 {source ? (
                   <>
                     <br />
-                    <span title={source}>类型：{source}</span>
+                    <span title={source}>地址：{source}</span>
                   </>
                 ) : null}
               </div>
@@ -503,8 +503,8 @@ export function ConfigPanel({
             className="config-alias-add-input"
             value={addAlias}
             onChange={(event) => setAddAlias(event.target.value)}
-            placeholder="配置别名（可选）"
-            aria-label="配置别名（可选）"
+            placeholder="仓别名（可选）"
+            aria-label="仓别名（可选）"
             maxLength={CONFIG_ALIAS_MAX_LENGTH}
             title="添加时可选填；留空使用原配置名或主机名"
             onKeyDown={(event) => {
