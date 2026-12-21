@@ -24,7 +24,7 @@ export interface ConfigPanelProps {
 }
 
 function kindLabel(config: ConfigView): string {
-  if (config.kind === 'preset') return '预置'
+  if (config.kind === 'preset') return '内置'
   if (config.kind === 'repository') return config.origin === 'local' ? '本地多仓' : '远程多仓'
   if (config.kind === 'local') return '本地'
   return '远程'
