@@ -1023,6 +1023,7 @@ button:disabled {
 }
 
 .search-form {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1084,6 +1085,221 @@ button:disabled {
   padding: 0 16px;
   border-radius: 10px;
   font-size: 13px;
+}
+
+.history-anchor {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.recent-playback-button {
+  height: 34px;
+}
+
+.history-popover {
+  position: absolute;
+  top: calc(100% + 9px);
+  z-index: 40;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: var(--surface-panel);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 24%);
+}
+
+.search-history {
+  left: 0;
+  width: min(100%, 440px);
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.playback-history {
+  right: 0;
+  width: min(410px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 90px));
+  overflow-y: auto;
+}
+
+.history-popover-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.history-popover-head button {
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.history-popover-head button:hover {
+  color: var(--accent);
+}
+
+.history-row,
+.playback-history-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 4px;
+}
+
+.history-row.active,
+.history-row:hover,
+.playback-history-row:hover {
+  background: var(--surface-hover);
+}
+
+.history-main,
+.playback-history-main {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.history-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  font-size: 12px;
+}
+
+.history-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-delete {
+  display: grid;
+  flex: 0 0 25px;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.history-delete:hover {
+  background: var(--surface-control);
+  color: var(--text-primary);
+}
+
+.history-empty {
+  padding: 28px 16px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.playback-history-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 8px;
+}
+
+.playback-history-title {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playback-history-meta,
+.playback-history-time {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playback-history-time {
+  color: var(--text-tertiary);
+}
+
+.playback-history-progress {
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-inset);
+}
+
+.playback-history-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.resume-note {
+  margin-top: 2px;
+  color: var(--accent);
+  font-size: 10.5px;
+}
+
+.buffer-setting {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.buffer-setting-control {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.buffer-setting-control input {
+  width: 64px;
+  height: 30px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  outline: none;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  padding: 0 6px;
+}
+
+.buffer-setting-control input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-dim);
+}
+
+.buffer-setting p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
 }
 
 /* Buttons */

@@ -10,6 +10,11 @@ import type {
   CMSVideoDetail,
   CloudDriveProviderKind,
   MediaFormat,
+  PlaybackHistoryEntry,
+  PlaybackPreferences,
+  PlaybackPreferencesPatch,
+  PlaybackProgressInput,
+  SearchHistoryEntry,
   SiteCompatibility,
   SourceLibraryPreferences,
   SourceLibraryPreferencesPatch
@@ -24,6 +29,13 @@ export const IPC_CHANNELS = {
   setConfigEnabled: 'macbox:config:set-enabled',
   removeConfig: 'macbox:config:remove',
   updatePreferences: 'macbox:preferences:update',
+  updatePlaybackPreferences: 'macbox:playback:preferences:update',
+  recordSearch: 'macbox:history:search:record',
+  removeSearchHistory: 'macbox:history:search:remove',
+  clearSearchHistory: 'macbox:history:search:clear',
+  savePlaybackProgress: 'macbox:history:playback:save',
+  removePlaybackHistory: 'macbox:history:playback:remove',
+  clearPlaybackHistory: 'macbox:history:playback:clear',
   selectSite: 'macbox:site:select',
   cmsCategories: 'macbox:cms:categories',
   cmsVideos: 'macbox:cms:videos',
@@ -88,6 +100,9 @@ export interface AppBootstrap {
   sites: SiteView[]
   selectedSiteId?: string
   preferences: SourceLibraryPreferences
+  playbackPreferences: PlaybackPreferences
+  searchHistory: SearchHistoryEntry[]
+  playbackHistory: PlaybackHistoryEntry[]
   stateWarning?: string
   playback: PlaybackCapabilities
 }
@@ -170,6 +185,13 @@ export interface MacBoxBridge {
   setConfigEnabled(configId: string, enabled: boolean): Promise<AppBootstrap>
   removeConfig(configId: string): Promise<AppBootstrap>
   updatePreferences(patch: SourceLibraryPreferencesPatch): Promise<AppBootstrap>
+  updatePlaybackPreferences(patch: PlaybackPreferencesPatch): Promise<AppBootstrap>
+  recordSearch(keyword: string): Promise<AppBootstrap>
+  removeSearchHistory(keyword: string): Promise<AppBootstrap>
+  clearSearchHistory(): Promise<AppBootstrap>
+  savePlaybackProgress(progress: PlaybackProgressInput): Promise<AppBootstrap>
+  removePlaybackHistory(id: string): Promise<AppBootstrap>
+  clearPlaybackHistory(): Promise<AppBootstrap>
   selectSite(siteId: string | null): Promise<AppBootstrap>
   cmsCategories(siteId: string): Promise<CMSCategory[]>
   cmsVideos(query: CMSVideosQuery): Promise<CMSPage>

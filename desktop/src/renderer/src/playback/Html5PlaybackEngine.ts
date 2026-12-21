@@ -13,6 +13,7 @@
 
 import Hls, { ErrorData as HlsErrorData, Events as HlsEvents } from 'hls.js'
 import type { MediaFormat } from '../../../core/media'
+import { clampForwardBufferSeconds } from '../../../core/playbackHistory'
 import {
   PlaybackEngine,
   PlaybackEngineCapabilities,
@@ -62,6 +63,8 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   private hls: Hls | null = null
   private listeners = new Set<(snapshot: PlaybackSnapshot) => void>()
   private currentRequest: PlaybackLoadRequest | null = null
+  private pendingSeek: number | null = null
+  private forwardBufferSeconds = 30
   private state: PlaybackState = 'idle'
   private errorMessage: string | undefined
   private loadSettle: {
@@ -112,7 +115,10 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     video.setAttribute('data-engine', 'html5')
     this.video = video
 
-    const update = () => this.emit()
+    const update = () => {
+      this.applyPendingSeek()
+      this.emit()
+    }
     video.addEventListener('loadedmetadata', update)
     video.addEventListener('durationchange', update)
     video.addEventListener('timeupdate', update)
@@ -154,6 +160,21 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       }
     }
     document.addEventListener('visibilitychange', this.visibilityListener)
+  }
+
+  private applyPendingSeek(): void {
+    const video = this.video
+    const target = this.pendingSeek
+    if (!video || target === null || video.readyState < 1) return
+    const duration = video.duration
+    if (!Number.isFinite(duration) || duration <= 0) return
+    this.pendingSeek = null
+    try {
+      video.currentTime = Math.min(Math.max(0, target), duration)
+    } catch {
+      // A later metadata/canplay event can still apply the one-time restore.
+      this.pendingSeek = target
+    }
   }
 
   private detachVisual(): void {
@@ -214,6 +235,15 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     this.currentRequest = request
     this.errorMessage = undefined
     this.state = 'loading'
+    this.pendingSeek =
+      typeof request.startPosition === 'number' && Number.isFinite(request.startPosition)
+        ? Math.max(0, request.startPosition)
+        : null
+    this.setForwardBufferSeconds(request.forwardBufferSeconds ?? 30)
+    video.defaultPlaybackRate = request.playbackRate ?? 1
+    video.playbackRate = request.playbackRate ?? 1
+    video.volume = Math.min(1, Math.max(0, request.volume ?? 1))
+    video.muted = request.muted ?? false
     this.emit()
 
     const format: MediaFormat = request.format
@@ -244,6 +274,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
           }
           const hls = new Hls({
             enableWorker: true,
+            maxBufferLength: this.forwardBufferSeconds,
             lowLatencyMode: false,
             backBufferLength: 30,
             manifestLoadingTimeOut: 15_000,
@@ -349,6 +380,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   }
 
   seek(seconds: number): void {
+    this.pendingSeek = null
     const video = this.video
     if (!video) return
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined
@@ -378,6 +410,11 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     if (!this.video) return
     this.video.muted = muted
     this.emit()
+  }
+
+  setForwardBufferSeconds(seconds: number): void {
+    this.forwardBufferSeconds = clampForwardBufferSeconds(seconds)
+    if (this.hls) this.hls.config.maxBufferLength = this.forwardBufferSeconds
   }
 
   setRate(rate: number): void {
@@ -446,6 +483,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   }
 
   destroy(): void {
+    this.pendingSeek = null
     this.settleLoad(false, new Error('播放器已销毁'))
     this.detachVisual()
     this.listeners.clear()

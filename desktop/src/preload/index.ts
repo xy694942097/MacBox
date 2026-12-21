@@ -17,7 +17,14 @@ import {
   ResolvePlaybackQuery,
   ResolvedPlaybackView
 } from '../shared/ipc'
-import type { CMSCategory, CMSPage, CMSVideoDetail, SourceLibraryPreferencesPatch } from '../core'
+import type {
+  CMSCategory,
+  CMSPage,
+  CMSVideoDetail,
+  PlaybackPreferencesPatch,
+  PlaybackProgressInput,
+  SourceLibraryPreferencesPatch
+} from '../core'
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const result = (await ipcRenderer.invoke(channel, ...args)) as IpcResult<T>
@@ -40,6 +47,16 @@ const bridge: MacBoxBridge = {
   removeConfig: (configId: string) => invoke<AppBootstrap>('macbox:config:remove', configId),
   updatePreferences: (patch: SourceLibraryPreferencesPatch) =>
     invoke<AppBootstrap>('macbox:preferences:update', patch),
+  updatePlaybackPreferences: (patch: PlaybackPreferencesPatch) =>
+    invoke<AppBootstrap>('macbox:playback:preferences:update', patch),
+  recordSearch: (keyword: string) => invoke<AppBootstrap>('macbox:history:search:record', keyword),
+  removeSearchHistory: (keyword: string) =>
+    invoke<AppBootstrap>('macbox:history:search:remove', keyword),
+  clearSearchHistory: () => invoke<AppBootstrap>('macbox:history:search:clear'),
+  savePlaybackProgress: (progress: PlaybackProgressInput) =>
+    invoke<AppBootstrap>('macbox:history:playback:save', progress),
+  removePlaybackHistory: (id: string) => invoke<AppBootstrap>('macbox:history:playback:remove', id),
+  clearPlaybackHistory: () => invoke<AppBootstrap>('macbox:history:playback:clear'),
   selectSite: (siteId: string | null) => invoke<AppBootstrap>('macbox:site:select', siteId),
   cmsCategories: (siteId: string) => invoke<CMSCategory[]>('macbox:cms:categories', siteId),
   cmsVideos: (query: CMSVideosQuery) => invoke<CMSPage>('macbox:cms:videos', query),

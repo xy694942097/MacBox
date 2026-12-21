@@ -8,6 +8,8 @@ import { BrowserWindow, IpcMainInvokeEvent, dialog, ipcMain, nativeTheme } from 
 import { IPC_CHANNELS, IpcResult, ResolvedPlaybackView } from '../shared/ipc'
 import {
   CMSClient,
+  PlaybackPreferencesPatch,
+  PlaybackProgressInput,
   SourceLibraryPreferencesPatch,
   WoggClient,
   buildHttpRequest,
@@ -56,6 +58,20 @@ function optionalString(value: unknown, maxLength = 200): string | undefined {
   if (trimmed === '') return undefined
   if (trimmed.length > maxLength) throw new Error('参数过长')
   return trimmed
+}
+
+function requireFiniteNumber(value: unknown, name: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`参数 ${name} 无效`)
+  }
+  return value
+}
+
+function requireIndex(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10000) {
+    throw new Error(`参数 ${name} 无效`)
+  }
+  return value
 }
 
 export function registerIpcHandlers(
@@ -242,6 +258,79 @@ export function registerIpcHandlers(
     }
     await store.updatePreferences(allowed)
     nativeTheme.themeSource = store.getPreferences().appearanceMode
+    return store.bootstrapPayload()
+  })
+
+  handle(IPC_CHANNELS.updatePlaybackPreferences, async (_event, patch) => {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new Error('播放偏好参数无效')
+    }
+    const record = patch as Record<string, unknown>
+    const allowed: PlaybackPreferencesPatch = {}
+    if ('playbackRate' in record) {
+      allowed.playbackRate = requireFiniteNumber(record.playbackRate, '倍速', 0.25, 4)
+    }
+    if ('volume' in record) {
+      allowed.volume = requireFiniteNumber(record.volume, '音量', 0, 1)
+    }
+    if ('muted' in record) {
+      if (typeof record.muted !== 'boolean') throw new Error('静音参数无效')
+      allowed.muted = record.muted
+    }
+    if ('forwardBufferSeconds' in record) {
+      allowed.forwardBufferSeconds = requireFiniteNumber(record.forwardBufferSeconds, '提前缓冲秒数', 10, 120)
+    }
+    await store.updatePlaybackPreferences(allowed)
+    return store.bootstrapPayload()
+  })
+
+  handle(IPC_CHANNELS.recordSearch, async (_event, keyword) => {
+    await store.recordSearch(requireString(keyword, '搜索关键词', 200))
+    return store.bootstrapPayload()
+  })
+
+  handle(IPC_CHANNELS.removeSearchHistory, async (_event, keyword) => {
+    await store.removeSearchHistory(requireString(keyword, '搜索关键词', 200))
+    return store.bootstrapPayload()
+  })
+
+  handle(IPC_CHANNELS.clearSearchHistory, async () => {
+    await store.clearSearchHistory()
+    return store.bootstrapPayload()
+  })
+
+  handle(IPC_CHANNELS.savePlaybackProgress, async (_event, progress) => {
+    if (!progress || typeof progress !== 'object' || Array.isArray(progress)) {
+      throw new Error('播放进度参数无效')
+    }
+    const record = progress as Record<string, unknown>
+    if (record.ended !== undefined && typeof record.ended !== 'boolean') {
+      throw new Error('播放结束状态无效')
+    }
+    const input: PlaybackProgressInput = {
+      siteId: requireString(record.siteId, '站点 ID', 1024),
+      siteName: requireString(record.siteName, '来源名称', 300),
+      videoId: requireString(record.videoId, '影片 ID', 200),
+      videoTitle: requireString(record.videoTitle, '影片名称', 300),
+      sourceIndex: requireIndex(record.sourceIndex, '线路'),
+      sourceName: requireString(record.sourceName, '线路名称', 300),
+      episodeIndex: requireIndex(record.episodeIndex, '选集'),
+      episodeTitle: requireString(record.episodeTitle, '选集名称', 300),
+      positionSeconds: requireFiniteNumber(record.positionSeconds, '播放位置', 0, 365 * 24 * 3600),
+      durationSeconds: requireFiniteNumber(record.durationSeconds, '媒体时长', 0, 365 * 24 * 3600)
+    }
+    if (record.ended === true) input.ended = true
+    await store.savePlaybackProgress(input)
+    return store.bootstrapPayload()
+  })
+
+  handle(IPC_CHANNELS.removePlaybackHistory, async (_event, id) => {
+    await store.removePlaybackHistory(requireString(id, '播放记录 ID', 4096))
+    return store.bootstrapPayload()
+  })
+
+  handle(IPC_CHANNELS.clearPlaybackHistory, async () => {
+    await store.clearPlaybackHistory()
     return store.bootstrapPayload()
   })
 

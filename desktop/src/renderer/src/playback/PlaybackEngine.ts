@@ -17,6 +17,12 @@ export interface PlaybackLoadRequest {
   url: string
   format: MediaFormat
   title?: string
+  /** Restored only after metadata is ready; a user seek cancels it. */
+  startPosition?: number
+  playbackRate?: number
+  volume?: number
+  muted?: boolean
+  forwardBufferSeconds?: number
 }
 
 export interface PlaybackSnapshot {
@@ -54,6 +60,7 @@ export interface PlaybackEngine {
   setVolume(volume: number): void
   setMuted(muted: boolean): void
   setRate(rate: number): void
+  setForwardBufferSeconds(seconds: number): void
   retry(): Promise<void>
   snapshot(): PlaybackSnapshot
   subscribe(listener: (snapshot: PlaybackSnapshot) => void): () => void

@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
 import type { CMSVideoDetail } from '../../../core/cmsModels'
 import {
+  clampForwardBufferSeconds,
+  resumePositionForEntry,
+  type PlaybackHistoryEntry,
+  type PlaybackPreferences,
+  type PlaybackPreferencesPatch,
+  type PlaybackProgressInput
+} from '../../../core/playbackHistory'
+import {
   classifyMediaURL,
   mediaFormatBadge,
   resolveMediaURL,
@@ -26,6 +34,10 @@ interface PlayerViewProps {
   detail: CMSVideoDetail
   sourceIndex: number
   episodeIndex: number
+  playbackPreferences: PlaybackPreferences
+  playbackHistory: PlaybackHistoryEntry[]
+  onSaveProgress: (progress: PlaybackProgressInput) => void
+  onUpdatePlaybackPreferences: (patch: PlaybackPreferencesPatch) => void
   onBack: () => void
   onNavigate: (sourceIndex: number, episodeIndex: number) => void
 }
@@ -41,7 +53,7 @@ const STATE_LABELS: Record<PlaybackSnapshot['state'], string> = {
   error: '播放失败'
 }
 
-const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
+const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4]
 
 const PROVIDER_LABELS: Record<string, string> = {
   quark: '夸克网盘',
@@ -62,6 +74,10 @@ export function PlayerView({
   detail,
   sourceIndex,
   episodeIndex,
+  playbackPreferences,
+  playbackHistory,
+  onSaveProgress,
+  onUpdatePlaybackPreferences,
   onBack,
   onNavigate
 }: PlayerViewProps): JSX.Element {
@@ -161,6 +177,61 @@ export function PlayerView({
   const safeSourceIndex = source ? detail.playSources.indexOf(source) : 0
   const episode = source?.episodes[episodeIndex] ?? source?.episodes[0]
   const safeEpisodeIndex = episode && source ? source.episodes.indexOf(episode) : 0
+  const historyEntry = playbackHistory.find(
+    (entry) =>
+      entry.siteId === site.id &&
+      entry.videoId === detail.summary.id &&
+      entry.sourceIndex === safeSourceIndex &&
+      entry.episodeIndex === safeEpisodeIndex
+  )
+  const resumePosition = historyEntry ? resumePositionForEntry(historyEntry) : 0
+  const resumePositionRef = useRef(resumePosition)
+  const preferencesRef = useRef(playbackPreferences)
+  resumePositionRef.current = resumePosition
+  preferencesRef.current = playbackPreferences
+
+  const lastProgressSaveRef = useRef(0)
+  const previousPlaybackStateRef = useRef<PlaybackSnapshot['state']>('idle')
+  const saveProgress = useCallback(
+    (force: boolean, ended = false) => {
+      const current = engine.snapshot()
+      if (!source || !episode || current.duration <= 0) return
+      const now = Date.now()
+      if (!force && now - lastProgressSaveRef.current < 5000) return
+      lastProgressSaveRef.current = now
+      onSaveProgress({
+        siteId: site.id,
+        siteName: site.name,
+        videoId: detail.summary.id,
+        videoTitle: detail.summary.name,
+        sourceIndex: safeSourceIndex,
+        sourceName: source.name,
+        episodeIndex: safeEpisodeIndex,
+        episodeTitle: episode.title,
+        positionSeconds: current.currentTime,
+        durationSeconds: current.duration,
+        ended: ended || current.state === 'ended'
+      })
+    },
+    [detail.summary.id, detail.summary.name, engine, episode, onSaveProgress, safeEpisodeIndex, safeSourceIndex, site.id, site.name, source]
+  )
+
+  useEffect(() => {
+    const previous = previousPlaybackStateRef.current
+    if (snapshot.state === 'playing') saveProgress(false)
+    if (snapshot.state === 'paused' && previous !== 'paused') saveProgress(true)
+    if (snapshot.state === 'ended' && previous !== 'ended') saveProgress(true, true)
+    previousPlaybackStateRef.current = snapshot.state
+  }, [saveProgress, snapshot.currentTime, snapshot.state])
+
+  useEffect(
+    () => () => saveProgress(true, previousPlaybackStateRef.current === 'ended'),
+    [saveProgress]
+  )
+
+  useEffect(() => {
+    engine.setForwardBufferSeconds(playbackPreferences.forwardBufferSeconds)
+  }, [engine, playbackPreferences.forwardBufferSeconds])
 
   useEffect(() => {
     const host = hostRef.current
@@ -244,7 +315,17 @@ export function PlayerView({
             ? resolved.format
             : ({ kind: 'unsupported', reason: resolved.reason } as const)
         }
-        await engine.load({ url, format, title: episode.title })
+        const preferences = preferencesRef.current
+        await engine.load({
+          url,
+          format,
+          title: episode.title,
+          startPosition: resumePositionRef.current,
+          playbackRate: preferences.playbackRate,
+          volume: preferences.volume,
+          muted: preferences.muted,
+          forwardBufferSeconds: preferences.forwardBufferSeconds
+        })
         if (cancelled) return
         await engine.play()
       } catch (error) {
@@ -270,7 +351,9 @@ export function PlayerView({
   }
 
   const toggleMute = () => {
-    engine.setMuted(!snapshot.muted)
+    const muted = !snapshot.muted
+    engine.setMuted(muted)
+    onUpdatePlaybackPreferences({ muted })
   }
 
   const toggleFullscreen = () => {
@@ -336,8 +419,10 @@ export function PlayerView({
   }
 
   const changeVolumeBy = (delta: number) => {
+    const volume = Math.min(1, Math.max(0, snapshot.volume + delta))
     engine.setMuted(false)
-    engine.setVolume(Math.min(1, Math.max(0, snapshot.volume + delta)))
+    engine.setVolume(volume)
+    onUpdatePlaybackPreferences({ volume, muted: false })
   }
 
   const changeEpisode = (delta: number) => {
@@ -485,6 +570,11 @@ export function PlayerView({
           <div className="player-head-meta">
             {site.name} · {source.name} · {episode.title}
           </div>
+          {historyEntry && !historyEntry.completed && historyEntry.positionSeconds >= 1 && (
+            <div className="resume-note" data-testid="resume-note">
+              续播位置 {formatTime(historyEntry.positionSeconds)}
+            </div>
+          )}
         </div>
       </div>
 
@@ -650,8 +740,10 @@ export function PlayerView({
                   step={0.05}
                   value={snapshot.muted ? 0 : snapshot.volume}
                   onChange={(event) => {
+                    const volume = Number(event.target.value)
                     engine.setMuted(false)
-                    engine.setVolume(Number(event.target.value))
+                    engine.setVolume(volume)
+                    onUpdatePlaybackPreferences({ volume, muted: false })
                   }}
                   aria-label="音量"
                   data-testid="volume-slider"
@@ -669,7 +761,11 @@ export function PlayerView({
                 <select
                   className="rate-select"
                   value={snapshot.playbackRate}
-                  onChange={(event) => engine.setRate(Number(event.target.value))}
+                  onChange={(event) => {
+                    const playbackRate = Number(event.target.value)
+                    engine.setRate(playbackRate)
+                    onUpdatePlaybackPreferences({ playbackRate })
+                  }}
                   aria-label="倍速"
                   title="播放速度"
                   data-testid="rate-select"
@@ -794,6 +890,33 @@ export function PlayerView({
                 {resolvedInfo.qualityLabel} · {PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider}
               </span>
             )}
+          </div>
+
+          <div className="buffer-setting">
+            <label htmlFor="forward-buffer-seconds">HLS 向前预缓冲</label>
+            <div className="buffer-setting-control">
+              <input
+                key={playbackPreferences.forwardBufferSeconds}
+                id="forward-buffer-seconds"
+                type="number"
+                min={10}
+                max={120}
+                step={1}
+                defaultValue={playbackPreferences.forwardBufferSeconds}
+                onBlur={(event) => {
+                  const forwardBufferSeconds = clampForwardBufferSeconds(event.target.valueAsNumber)
+                  event.target.value = String(forwardBufferSeconds)
+                  engine.setForwardBufferSeconds(forwardBufferSeconds)
+                  onUpdatePlaybackPreferences({ forwardBufferSeconds })
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur()
+                }}
+                data-testid="buffer-seconds"
+              />
+              <span>秒</span>
+            </div>
+            <p>范围 10–120 秒，仅控制 hls.js 内存前向缓冲；MP4 由浏览器管理。与磁盘元数据缓存无关。</p>
           </div>
 
           <details className="player-tech">

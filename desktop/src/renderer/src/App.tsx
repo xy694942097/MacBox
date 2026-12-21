@@ -1,6 +1,11 @@
-import {  useEffect, useMemo, useRef, useState , type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { AppBootstrap, SiteView } from '../../shared/ipc'
 import type { SourceLibraryPreferencesPatch } from '../../core/sourceLibrary'
+import type {
+  PlaybackHistoryEntry,
+  PlaybackPreferencesPatch,
+  PlaybackProgressInput
+} from '../../core/playbackHistory'
 import type { CMSCategory, CMSVideoDetail, CMSPage, CMSVideoSummary } from '../../core/cmsModels'
 import { Sidebar } from './components/Sidebar'
 import { BrowseView } from './components/BrowseView'
@@ -8,7 +13,7 @@ import { DetailView } from './components/DetailView'
 import { PlayerView } from './components/PlayerView'
 import { ConfigModal } from './components/ConfigModal'
 import { Icon } from './components/Icon'
-import { toErrorMessage } from './utils'
+import { formatTime, toErrorMessage } from './utils'
 
 type ViewName = 'browse' | 'detail' | 'player'
 
@@ -55,6 +60,10 @@ export default function App(): JSX.Element {
   const [listError, setListError] = useState<string | undefined>()
   const [configOpen, setConfigOpen] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [searchHistoryOpen, setSearchHistoryOpen] = useState(false)
+  const [searchHistoryIndex, setSearchHistoryIndex] = useState(-1)
+  const [playbackHistoryOpen, setPlaybackHistoryOpen] = useState(false)
+  const [pendingResume, setPendingResume] = useState<PlaybackHistoryEntry | null>(null)
 
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
@@ -124,6 +133,17 @@ export default function App(): JSX.Element {
     setActionError(undefined)
   }, [bootstrap?.selectedSiteId])
 
+  const recordSearch = useCallback(async (rawKeyword: string) => {
+    const keyword = rawKeyword.trim()
+    if (!keyword) return
+    try {
+      const next = await api.recordSearch(keyword)
+      setBootstrap(next)
+    } catch (error) {
+      setActionError(toErrorMessage(error))
+    }
+  }, [])
+
   // Debounced search (550 ms); Enter submits immediately.
   useEffect(() => {
     const trimmed = searchInput.trim()
@@ -132,9 +152,11 @@ export default function App(): JSX.Element {
       setSearchKeyword(trimmed)
       setPage(1)
       setView('browse')
+      setSearchHistoryOpen(false)
+      void recordSearch(trimmed)
     }, 550)
     return () => clearTimeout(timer)
-  }, [searchInput, searchKeyword])
+  }, [searchInput, searchKeyword, recordSearch])
 
   const siteId = selectedSite?.id
   const siteKind = selectedSite?.compatibility.kind
@@ -224,11 +246,43 @@ export default function App(): JSX.Element {
     }
   }
 
-  const handleSearchSubmit = (event: React.FormEvent) => {
-    event.preventDefault()
-    setSearchKeyword(searchInput.trim())
+  const handleUpdatePlaybackPreferences = useCallback((patch: PlaybackPreferencesPatch) => {
+    void api
+      .updatePlaybackPreferences(patch)
+      .then((next) => setBootstrap(next))
+      .catch((error) => setActionError(toErrorMessage(error)))
+  }, [])
+
+  const handleSaveProgress = useCallback((progress: PlaybackProgressInput) => {
+    void api
+      .savePlaybackProgress(progress)
+      .then((next) => {
+        setBootstrap((current) =>
+          current ? { ...current, playbackHistory: next.playbackHistory } : next
+        )
+      })
+      .catch((error) => setActionError(toErrorMessage(error)))
+  }, [])
+
+  const selectSearchKeyword = (keyword: string) => {
+    setSearchInput(keyword)
+    setSearchKeyword(keyword)
     setPage(1)
     setView('browse')
+    setSearchHistoryOpen(false)
+    setSearchHistoryIndex(-1)
+    void recordSearch(keyword)
+  }
+
+  const handleSearchSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
+    const keyword = searchInput.trim()
+    setSearchKeyword(keyword)
+    setPage(1)
+    setView('browse')
+    setSearchHistoryOpen(false)
+    setSearchHistoryIndex(-1)
+    void recordSearch(keyword)
   }
 
   const openDetail = async (summary: CMSVideoSummary) => {
@@ -251,6 +305,68 @@ export default function App(): JSX.Element {
       if (seq === detailSeqRef.current) setDetailLoading(false)
     }
   }
+
+  const handleQuickResume = async (entry: PlaybackHistoryEntry) => {
+    setPlaybackHistoryOpen(false)
+    setActionError(undefined)
+    const site = bootstrap?.sites.find((item) => item.id === entry.siteId)
+    if (!site) {
+      setActionError(`无法续播：来源“${entry.siteName}”已删除或停用。`)
+      return
+    }
+    setPendingResume(entry)
+    if (selectedSite?.id === entry.siteId) return
+    try {
+      const next = await api.selectSite(entry.siteId)
+      setBootstrap(next)
+    } catch (error) {
+      setPendingResume(null)
+      setActionError(`无法切换续播来源：${toErrorMessage(error)}`)
+    }
+  }
+
+  useEffect(() => {
+    const entry = pendingResume
+    if (!entry || !selectedSite || selectedSite.id !== entry.siteId) return
+    const seq = ++detailSeqRef.current
+    let cancelled = false
+    setSelectedSummary({ id: entry.videoId, name: entry.videoTitle })
+    setDetail(null)
+    setDetailError(undefined)
+    setDetailLoading(true)
+    setPlayerState(null)
+    setView('detail')
+    const run = async () => {
+      try {
+        const result = await api.cmsDetail({ siteId: entry.siteId, videoId: entry.videoId })
+        if (cancelled || seq !== detailSeqRef.current) return
+        const source = result.playSources[entry.sourceIndex]
+        if (!source || source.name.trim() !== entry.sourceName.trim()) {
+          throw new Error(`原线路“${entry.sourceName}”已变化，未播放其他线路。`)
+        }
+        const episode = source.episodes[entry.episodeIndex]
+        if (!episode || episode.title.trim() !== entry.episodeTitle.trim()) {
+          throw new Error(`原选集“${entry.episodeTitle}”已变化或下线，未播放其他选集。`)
+        }
+        setDetail(result)
+        setPlayerState({ sourceIndex: entry.sourceIndex, episodeIndex: entry.episodeIndex })
+        setView('player')
+      } catch (error) {
+        if (!cancelled && seq === detailSeqRef.current) {
+          setDetailError(`无法快速续播：${toErrorMessage(error)}`)
+        }
+      } finally {
+        if (!cancelled && seq === detailSeqRef.current) {
+          setDetailLoading(false)
+          setPendingResume(null)
+        }
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [pendingResume, selectedSite?.id])
 
   const applyBootstrap = (next: AppBootstrap) => {
     setBootstrap(next)
@@ -306,7 +422,16 @@ export default function App(): JSX.Element {
             </div>
             <div className="topbar-sub">{selectedSite ? '媒体库' : 'MacBox'}</div>
           </div>
-          <form className="search-form" onSubmit={handleSearchSubmit}>
+          <form
+            className="search-form"
+            onSubmit={handleSearchSubmit}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                setSearchHistoryOpen(false)
+                setSearchHistoryIndex(-1)
+              }
+            }}
+          >
             <div className="search-field">
               <Icon name="search" size={15} />
               <input
@@ -314,17 +439,170 @@ export default function App(): JSX.Element {
                 className="search-input"
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
+                onFocus={() => {
+                  setSearchHistoryOpen(true)
+                  setSearchHistoryIndex(-1)
+                }}
+                onKeyDown={(event) => {
+                  const count = bootstrap.searchHistory.length
+                  if (event.key === 'ArrowDown' && count > 0) {
+                    event.preventDefault()
+                    setSearchHistoryOpen(true)
+                    setSearchHistoryIndex((index) => (index + 1) % count)
+                  } else if (event.key === 'ArrowUp' && count > 0) {
+                    event.preventDefault()
+                    setSearchHistoryOpen(true)
+                    setSearchHistoryIndex((index) => (index <= 0 ? count - 1 : index - 1))
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setSearchHistoryOpen(false)
+                    setSearchHistoryIndex(-1)
+                  } else if (
+                    event.key === 'Enter' &&
+                    searchHistoryOpen &&
+                    searchHistoryIndex >= 0 &&
+                    bootstrap.searchHistory[searchHistoryIndex]
+                  ) {
+                    event.preventDefault()
+                    selectSearchKeyword(bootstrap.searchHistory[searchHistoryIndex].keyword)
+                  }
+                }}
                 placeholder={searchPlaceholder}
                 disabled={!canSearch}
                 data-testid="search-input"
                 aria-label="搜索影片"
+                aria-expanded={searchHistoryOpen && bootstrap.searchHistory.length > 0}
+                aria-controls="search-history-list"
               />
               {canSearch && <kbd className="search-kbd">⌘K</kbd>}
             </div>
             <button type="submit" className="btn primary search-submit" disabled={!canSearch} data-testid="search-button">
               搜索
             </button>
+            {searchHistoryOpen && bootstrap.searchHistory.length > 0 && (
+              <div className="history-popover search-history" id="search-history-list" data-testid="search-history">
+                <div className="history-popover-head">
+                  <span>最近搜索</span>
+                  <button
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => void api.clearSearchHistory().then(setBootstrap)}
+                  >
+                    清空
+                  </button>
+                </div>
+                {bootstrap.searchHistory.map((entry, index) => (
+                  <div className={`history-row${index === searchHistoryIndex ? ' active' : ''}`} key={entry.keyword}>
+                    <button
+                      type="button"
+                      className="history-main"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setSearchHistoryIndex(index)}
+                      onClick={() => selectSearchKeyword(entry.keyword)}
+                      role="option"
+                      aria-selected={index === searchHistoryIndex}
+                    >
+                      <Icon name="search" size={13} />
+                      <span>{entry.keyword}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="history-delete"
+                      aria-label={`删除搜索记录 ${entry.keyword}`}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => void api.removeSearchHistory(entry.keyword).then(setBootstrap)}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </form>
+          <div
+            className="history-anchor"
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setPlaybackHistoryOpen(false)
+            }}
+          >
+            <button
+              type="button"
+              className="btn small ghost recent-playback-button"
+              onClick={() => setPlaybackHistoryOpen((open) => !open)}
+              aria-expanded={playbackHistoryOpen}
+              data-testid="recent-playback"
+            >
+              <Icon name="play" size={12} />
+              最近播放
+            </button>
+            {playbackHistoryOpen && (
+              <div className="history-popover playback-history" data-testid="playback-history">
+                <div className="history-popover-head">
+                  <span>最近播放</span>
+                  {bootstrap.playbackHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void api.clearPlaybackHistory().then(setBootstrap)}
+                      data-testid="clear-playback-history"
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
+                {bootstrap.playbackHistory.length === 0 ? (
+                  <div className="history-empty">还没有播放记录</div>
+                ) : (
+                  bootstrap.playbackHistory.map((entry) => {
+                    const site = bootstrap.sites.find((item) => item.id === entry.siteId)
+                    const sourceName = site
+                      ? bootstrap.preferences.siteAliases[site.id]?.trim() || site.name
+                      : entry.siteName
+                    const progress = entry.durationSeconds > 0
+                      ? Math.min(100, (entry.positionSeconds / entry.durationSeconds) * 100)
+                      : 0
+                    return (
+                      <div className="playback-history-row" key={entry.id} data-testid="playback-history-entry">
+                        <button
+                          type="button"
+                          className="playback-history-main"
+                          onClick={() => void handleQuickResume(entry)}
+                          data-testid="quick-resume"
+                        >
+                          <span className="playback-history-title">{entry.videoTitle}</span>
+                          <span className="playback-history-meta">
+                            {sourceName} · {entry.sourceName} · {entry.episodeTitle}
+                          </span>
+                          <span className="playback-history-time">
+                            {entry.completed
+                              ? '已看完 · 从头播放'
+                              : `${formatTime(entry.positionSeconds)} / ${formatTime(entry.durationSeconds)}`}
+                            {' · '}
+                            {new Date(entry.updatedAt).toLocaleString('zh-CN', {
+                              month: 'numeric',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </span>
+                          <span className="playback-history-progress">
+                            <span style={{ width: `${entry.completed ? 100 : progress}%` }} />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="history-delete"
+                          aria-label={`删除播放记录 ${entry.videoTitle}`}
+                          onClick={() => void api.removePlaybackHistory(entry.id).then(setBootstrap)}
+                        >
+                          <Icon name="close" size={12} />
+                        </button>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            )}
+          </div>
         </header>
 
         <div className="content">
@@ -398,6 +676,10 @@ export default function App(): JSX.Element {
               detail={detail}
               sourceIndex={playerState.sourceIndex}
               episodeIndex={playerState.episodeIndex}
+              playbackPreferences={bootstrap.playbackPreferences}
+              playbackHistory={bootstrap.playbackHistory}
+              onSaveProgress={handleSaveProgress}
+              onUpdatePlaybackPreferences={handleUpdatePlaybackPreferences}
               onBack={() => setView('detail')}
               onNavigate={(sourceIndex, episodeIndex) =>
                 setPlayerState({ sourceIndex, episodeIndex })

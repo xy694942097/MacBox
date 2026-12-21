@@ -19,3 +19,4 @@ export * from './wogg'
 export * from './defaultSources'
 
 export * from './sourceLibrary'
+export * from './playbackHistory'

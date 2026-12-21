@@ -16,21 +16,35 @@ import {
   LibraryConfigMeta,
   LibrarySiteDescriptor,
   MultiRepoLoader,
+  PlaybackHistoryEntry,
+  PlaybackPreferences,
+  PlaybackPreferencesPatch,
+  PlaybackProgressInput,
+  SearchHistoryEntry,
   SiteSelectionResolver,
   SourceLibraryPreferences,
   SourceLibraryPreferencesPatch,
   TVBoxConfig,
   TVBoxSite,
   applySourceLibraryPreferencesPatch,
+  applyPlaybackPreferencesPatch,
   configParentMap,
   createFetchHttpClient,
+  defaultPlaybackPreferences,
   isSupportedSite,
+  normalizePlaybackHistory,
+  normalizePlaybackPreferences,
+  normalizeSearchHistory,
   normalizeSourceLibraryPreferences,
   parseDefaultSources,
   parseMultiRepoString,
   parseTVBoxConfigText,
+  recordSearchHistory,
+  removePlaybackHistoryEntry,
+  removeSearchHistoryEntry,
   selectionCandidates,
-  siteIdentity
+  siteIdentity,
+  upsertPlaybackProgress
 } from '../core'
 
 export type ConfigOrigin = 'preset' | 'remote' | 'local'
@@ -61,10 +75,24 @@ export interface PersistedState {
   configs: StoredConfig[]
   selectedSiteId?: string
   preferences?: SourceLibraryPreferences
+  playbackPreferences: PlaybackPreferences
+  searchHistory: SearchHistoryEntry[]
+  playbackHistory: PlaybackHistoryEntry[]
 }
 
 const PRESET_CONFIG_ID = 'preset-default'
 const MAX_LOCAL_CONFIG_BYTES = 8 * 1024 * 1024
+
+function emptyPersistedState(): PersistedState {
+  return {
+    version: 1,
+    configs: [],
+    preferences: normalizeSourceLibraryPreferences(undefined),
+    playbackPreferences: defaultPlaybackPreferences(),
+    searchHistory: [],
+    playbackHistory: []
+  }
+}
 
 export const PLAYBACK_CAPABILITIES: PlaybackCapabilities = {
   html5: {
@@ -161,10 +189,12 @@ function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string }): Sto
 }
 
 export class StateStore {
-  private state: PersistedState = { version: 1, configs: [], preferences: normalizeSourceLibraryPreferences(undefined) }
+  private state: PersistedState = emptyPersistedState()
   private readonly stateDir: string
   private readonly stateFile: string
   private stateWarning: string | undefined
+  private persistQueue: Promise<void> = Promise.resolve()
+  private persistSequence = 0
 
   constructor() {
     this.stateDir = process.env.MACBOX_STATE_DIR
@@ -203,7 +233,10 @@ export class StateStore {
           this.state = {
             version: 1,
             configs,
-            preferences: normalizeSourceLibraryPreferences(parsed.preferences)
+            preferences: normalizeSourceLibraryPreferences(parsed.preferences),
+            playbackPreferences: normalizePlaybackPreferences(parsed.playbackPreferences),
+            searchHistory: normalizeSearchHistory(parsed.searchHistory),
+            playbackHistory: normalizePlaybackHistory(parsed.playbackHistory)
           }
           if (typeof parsed.selectedSiteId === 'string') {
             this.state.selectedSiteId = parsed.selectedSiteId
@@ -247,11 +280,7 @@ export class StateStore {
   }
 
   private async seedDefaults(warning?: string): Promise<void> {
-    this.state = {
-      version: 1,
-      configs: [],
-      preferences: normalizeSourceLibraryPreferences(undefined)
-    }
+    this.state = emptyPersistedState()
     if (process.env.MACBOX_DISABLE_AUTO_DEFAULTS !== '1') {
       try {
         const config = parseDefaultSources()
@@ -274,10 +303,23 @@ export class StateStore {
   }
 
   private async persist(): Promise<void> {
-    await fs.mkdir(this.stateDir, { recursive: true })
-    const tempFile = `${this.stateFile}.${process.pid}.tmp`
-    await fs.writeFile(tempFile, JSON.stringify(this.state, null, 2), 'utf8')
-    await fs.rename(tempFile, this.stateFile)
+    const write = async () => {
+      await fs.mkdir(this.stateDir, { recursive: true })
+      this.persistSequence += 1
+      const tempFile = `${this.stateFile}.${process.pid}.${this.persistSequence}.tmp`
+      try {
+        await fs.writeFile(tempFile, JSON.stringify(this.state, null, 2), 'utf8')
+        await fs.rename(tempFile, this.stateFile)
+      } catch (error) {
+        await fs.rm(tempFile, { force: true }).catch(() => undefined)
+        throw error
+      }
+    }
+    // Progress and preference events can arrive together. Serialize atomic
+    // replacements so an older write can never overwrite a newer one.
+    const operation = this.persistQueue.catch(() => undefined).then(write)
+    this.persistQueue = operation
+    return operation
   }
 
   private buildConfigFromTVBox(input: {
@@ -471,6 +513,9 @@ export class StateStore {
         ),
         siteAliases: { ...(this.state.preferences?.siteAliases ?? {}) }
       },
+      playbackPreferences: { ...this.state.playbackPreferences },
+      searchHistory: this.state.searchHistory.map((entry) => ({ ...entry })),
+      playbackHistory: this.state.playbackHistory.map((entry) => ({ ...entry })),
       playback: PLAYBACK_CAPABILITIES
     }
     if (this.state.selectedSiteId) payload.selectedSiteId = this.state.selectedSiteId
@@ -498,6 +543,44 @@ export class StateStore {
     const previousSelected = this.state.selectedSiteId
     this.state.preferences = applySourceLibraryPreferencesPatch(current, patch)
     this.pendingHideSelection(previousSelected)
+    await this.persist()
+  }
+
+  async updatePlaybackPreferences(patch: PlaybackPreferencesPatch): Promise<void> {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new Error('播放偏好参数无效')
+    }
+    this.state.playbackPreferences = applyPlaybackPreferencesPatch(this.state.playbackPreferences, patch)
+    await this.persist()
+  }
+
+  async recordSearch(keyword: string): Promise<void> {
+    this.state.searchHistory = recordSearchHistory(this.state.searchHistory, keyword)
+    await this.persist()
+  }
+
+  async removeSearchHistory(keyword: string): Promise<void> {
+    this.state.searchHistory = removeSearchHistoryEntry(this.state.searchHistory, keyword)
+    await this.persist()
+  }
+
+  async clearSearchHistory(): Promise<void> {
+    this.state.searchHistory = []
+    await this.persist()
+  }
+
+  async savePlaybackProgress(progress: PlaybackProgressInput): Promise<void> {
+    this.state.playbackHistory = upsertPlaybackProgress(this.state.playbackHistory, progress)
+    await this.persist()
+  }
+
+  async removePlaybackHistory(id: string): Promise<void> {
+    this.state.playbackHistory = removePlaybackHistoryEntry(this.state.playbackHistory, id)
+    await this.persist()
+  }
+
+  async clearPlaybackHistory(): Promise<void> {
+    this.state.playbackHistory = []
     await this.persist()
   }
 
