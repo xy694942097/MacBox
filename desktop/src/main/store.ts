@@ -177,6 +177,11 @@ export class StateStore {
     return this.stateFile
   }
 
+  /** Base cache directory, kept alongside state and isolated per MACBOX_STATE_DIR. */
+  getCacheDir(): string {
+    return path.join(this.stateDir, 'cache')
+  }
+
   async init(): Promise<void> {
     let loaded = false
     let existed = false
@@ -463,7 +468,8 @@ export class StateStore {
         collapsedRepoIds: [...(this.state.preferences?.collapsedRepoIds ?? [])],
         siteOrderByRepo: Object.fromEntries(
           Object.entries(this.state.preferences?.siteOrderByRepo ?? {}).map(([key, value]) => [key, [...value]])
-        )
+        ),
+        siteAliases: { ...(this.state.preferences?.siteAliases ?? {}) }
       },
       playback: PLAYBACK_CAPABILITIES
     }
@@ -526,6 +532,7 @@ export class StateStore {
     prefs.collapsedRepoIds = prefs.collapsedRepoIds.filter((id) => !ids.has(id))
     prefs.hiddenSiteIds = prefs.hiddenSiteIds.filter((id) => !removedSiteIds.has(id))
     for (const id of ids) delete prefs.siteOrderByRepo[id]
+    for (const siteId of removedSiteIds) delete prefs.siteAliases[siteId]
   }
 
   async removeConfig(configId: string): Promise<void> {

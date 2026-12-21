@@ -1,6 +1,7 @@
-import {  useState , type JSX } from 'react'
+import type { JSX } from 'react'
 import type { CMSCategory, CMSPage, CMSVideoSummary } from '../../../core/cmsModels'
 import type { SiteView } from '../../../shared/ipc'
+import { CachedPoster } from './CachedPoster'
 
 interface BrowseViewProps {
   site: SiteView
@@ -15,19 +16,14 @@ interface BrowseViewProps {
   onPageChange: (page: number) => void
 }
 
-function Poster({ summary }: { summary: CMSVideoSummary }): JSX.Element {
-  const [failed, setFailed] = useState(false)
-  if (!summary.posterURL || failed) {
-    return <div className="poster-fallback">{summary.name.slice(0, 1)}</div>
-  }
+function Poster({ siteId, summary }: { siteId: string; summary: CMSVideoSummary }): JSX.Element {
   return (
-    <img
+    <CachedPoster
+      siteId={siteId}
+      summary={summary}
       className="poster"
-      src={summary.posterURL}
-      alt={summary.name}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      fallbackClassName="poster-fallback"
+      lazy
     />
   )
 }
@@ -63,16 +59,16 @@ export function BrowseView({
   if (isWogg && !isSearch) {
     return (
       <div className="banner warn" data-testid="wogg-banner">
-        <strong>玩偶哥哥 / Wogg 云盘聚合站点</strong>
-        <div style={{ marginTop: 6 }}>
-          已接入 Wogg 搜索/详情与夸克网盘、阿里云盘、UC 网盘公开分享解析。请在上方搜索影片名称
-          （例如“古乐风华录”）；若源站触发访问校验（如 Cloudflare 403）会明确报错，不会绕过防护。
-        </div>
-        <div style={{ marginTop: 6 }}>
-          仅解析官方公开分享预览：不登录、不转存、不写入或删除网盘文件；公开预览可能有时长限制；
-          当前 HTML5 播放器仅支持 MP4/M3U8，不伪称支持 MKV/ASS。
-        </div>
-        <div style={{ marginTop: 6, fontSize: 12 }}>基础地址：{site.compatibility.baseURL}</div>
+        <strong>玩偶哥哥</strong>
+        <div className="banner-line">在上方搜索影片；仅解析公开分享，不登录、不转存。</div>
+        <details className="banner-details">
+          <summary>格式与限制</summary>
+          <div className="banner-details-body">
+            支持闪电/夸克/阿里云盘/UC 公开分享预览（可能有时长限制）；源站访问校验会直接报错。
+            HTML5 + hls.js 仅支持 MP4 / M3U8，不支持 MKV / ASS。
+          </div>
+        </details>
+        <div className="banner-meta">基础地址：{site.compatibility.baseURL}</div>
       </div>
     )
   }
@@ -130,7 +126,7 @@ export function BrowseView({
       )}
 
       {!loading && !error && page && page.items.length === 0 && (
-        <div className="empty-state">暂无内容，请尝试其他分类或搜索关键词。</div>
+        <div className="empty-state">暂无内容。</div>
       )}
 
       {page && page.items.length > 0 && (
@@ -145,7 +141,7 @@ export function BrowseView({
                 data-testid="video-card"
                 title={summary.name}
               >
-                <Poster summary={summary} />
+                <Poster siteId={site.id} summary={summary} />
                 <div className="video-card-body">
                   <div className="video-card-title">{summary.name}</div>
                   <div className="video-card-sub">

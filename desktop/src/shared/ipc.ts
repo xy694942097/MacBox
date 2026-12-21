@@ -29,7 +29,10 @@ export const IPC_CHANNELS = {
   cmsVideos: 'macbox:cms:videos',
   cmsSearch: 'macbox:cms:search',
   cmsDetail: 'macbox:cms:detail',
-  cmsResolvePlayback: 'macbox:cms:resolve-playback'
+  cmsResolvePlayback: 'macbox:cms:resolve-playback',
+  cmsPoster: 'macbox:cms:poster',
+  cacheStats: 'macbox:cache:stats',
+  clearCache: 'macbox:cache:clear'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
@@ -112,6 +115,33 @@ export interface ResolvePlaybackQuery {
   rawUrl: string
 }
 
+export interface CMSPosterQuery {
+  siteId: string
+  url: string
+}
+
+export interface CMSPosterView {
+  /** Base64 data URL for a cached public CMS poster image. */
+  dataURL: string
+}
+
+export interface CacheStatsView {
+  schemaVersion: number
+  entries: number
+  bytes: number
+  maxBytes: number
+  maxEntries: number
+  maxEntryBytes: number
+  metadataTtlMs: number
+  posterTtlMs: number
+  posterMaxBytes: number
+  hits: number
+  misses: number
+  evictions: number
+  expired: number
+  corruptions: number
+}
+
 export interface ResolvedPlaybackView {
   provider: CloudDriveProviderKind
   /** Temporary official playback URL. Kept in renderer memory, never logged. */
@@ -146,5 +176,8 @@ export interface MacBoxBridge {
   cmsSearch(query: CMSSearchQuery): Promise<CMSPage>
   cmsDetail(query: CMSDetailQuery): Promise<CMSVideoDetail>
   cmsResolvePlayback(query: ResolvePlaybackQuery): Promise<ResolvedPlaybackView>
+  cmsPoster(query: CMSPosterQuery): Promise<CMSPosterView>
+  cacheStats(): Promise<CacheStatsView>
+  clearCache(): Promise<CacheStatsView>
   readonly platform: string
 }

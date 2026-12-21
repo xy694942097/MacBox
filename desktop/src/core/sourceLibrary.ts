@@ -10,6 +10,8 @@ export type SiteMoveDirection = 'up' | 'down'
 export type AppAppearanceMode = 'system' | 'light' | 'dark'
 export type AppAccentTheme = 'blue' | 'violet' | 'teal' | 'amber'
 
+export const SITE_ALIAS_MAX_LENGTH = 80
+
 export interface SourceLibraryPreferences {
   sidebarCollapsed: boolean
   hiddenSiteIds: string[]
@@ -21,6 +23,8 @@ export interface SourceLibraryPreferences {
   appearanceMode: AppAppearanceMode
   accentTheme: AppAccentTheme
   siteFilterMode: SiteFilterMode
+  /** Editable display aliases keyed by site ID. Empty/blank falls back to the original site name. */
+  siteAliases: Record<string, string>
 }
 
 export type SourceLibraryPreferencesPatch = Partial<SourceLibraryPreferences>
@@ -35,7 +39,8 @@ export function defaultSourceLibraryPreferences(): SourceLibraryPreferences {
     siteOrderByRepo: {},
     appearanceMode: 'system',
     accentTheme: 'blue',
-    siteFilterMode: 'available'
+    siteFilterMode: 'available',
+    siteAliases: {}
   }
 }
 
@@ -71,6 +76,23 @@ function stringRecord(value: unknown): Record<string, string[]> {
   return result
 }
 
+function aliasRecord(value: unknown): Record<string, string> {
+  const result: Record<string, string> = {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result
+  let count = 0
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const normalizedKey = key.trim()
+    if (normalizedKey === '' || normalizedKey.length > 1024) continue
+    if (typeof entry !== 'string') continue
+    const alias = entry.trim().slice(0, SITE_ALIAS_MAX_LENGTH)
+    if (alias === '') continue
+    result[normalizedKey] = alias
+    count += 1
+    if (count >= 10000) break
+  }
+  return result
+}
+
 function pickEnum<T extends string>(value: unknown, allowed: T[], fallback: T): T {
   return typeof value === 'string' && (allowed as string[]).includes(value) ? (value as T) : fallback
 }
@@ -89,7 +111,8 @@ export function normalizeSourceLibraryPreferences(raw: unknown): SourceLibraryPr
     siteOrderByRepo: stringRecord(record.siteOrderByRepo),
     appearanceMode: pickEnum(record.appearanceMode, APPEARANCE_MODES, defaults.appearanceMode),
     accentTheme: pickEnum(record.accentTheme, ACCENT_THEMES, defaults.accentTheme),
-    siteFilterMode: pickEnum(record.siteFilterMode, FILTER_MODES, defaults.siteFilterMode)
+    siteFilterMode: pickEnum(record.siteFilterMode, FILTER_MODES, defaults.siteFilterMode),
+    siteAliases: aliasRecord(record.siteAliases)
   }
 }
 
@@ -119,7 +142,8 @@ export function applySourceLibraryPreferencesPatch(
     siteFilterMode:
       patch.siteFilterMode !== undefined
         ? pickEnum(patch.siteFilterMode, FILTER_MODES, current.siteFilterMode)
-        : current.siteFilterMode
+        : current.siteFilterMode,
+    siteAliases: patch.siteAliases !== undefined ? aliasRecord(patch.siteAliases) : current.siteAliases
   }
   return merged
 }
@@ -139,9 +163,17 @@ export interface LibrarySiteDescriptor {
   configId: string
   configName: string
   name: string
+  /** Optional user-entered alias; the original name/key/api stay untouched. */
+  alias?: string
   key: string
   api: string
   isSupported: boolean
+}
+
+/** Sidebar/sort/query-facing name: trimmed alias when present, otherwise the original name. */
+export function siteDisplayName(descriptor: Pick<LibrarySiteDescriptor, 'name' | 'alias'>): string {
+  const alias = typeof descriptor.alias === 'string' ? descriptor.alias.trim() : ''
+  return alias === '' ? descriptor.name : alias
 }
 
 export interface SelectionCandidate {
@@ -236,6 +268,7 @@ function apiHost(api: string): string {
 function siteMatchesQuery(descriptor: LibrarySiteDescriptor, query: string): boolean {
   const q = normalized(query)
   if (q === '') return true
+  if (siteDisplayName(descriptor).toLowerCase().includes(q)) return true
   if (descriptor.name.toLowerCase().includes(q)) return true
   if (descriptor.key !== '' && descriptor.key.toLowerCase().includes(q)) return true
   if (descriptor.api.toLowerCase().includes(q)) return true
@@ -323,13 +356,17 @@ function ordered(
       return manualOrdered(descriptors, configurationId, preferences)
     case 'name':
       return [...descriptors].sort((lhs, rhs) => {
-        if (lhs.name !== rhs.name) return compareNames(lhs.name, rhs.name)
+        const lhsName = siteDisplayName(lhs)
+        const rhsName = siteDisplayName(rhs)
+        if (lhsName !== rhsName) return compareNames(lhsName, rhsName)
         return lhs.id < rhs.id ? -1 : lhs.id > rhs.id ? 1 : 0
       })
     case 'availability':
       return [...descriptors].sort((lhs, rhs) => {
         if (lhs.isSupported !== rhs.isSupported) return lhs.isSupported ? -1 : 1
-        if (lhs.name !== rhs.name) return compareNames(lhs.name, rhs.name)
+        const lhsName = siteDisplayName(lhs)
+        const rhsName = siteDisplayName(rhs)
+        if (lhsName !== rhsName) return compareNames(lhsName, rhsName)
         return lhs.id < rhs.id ? -1 : lhs.id > rhs.id ? 1 : 0
       })
   }

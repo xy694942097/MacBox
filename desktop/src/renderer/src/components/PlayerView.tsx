@@ -1,4 +1,4 @@
-import {  useEffect, useRef, useState , type JSX } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import type { CMSVideoDetail } from '../../../core/cmsModels'
 import {
   classifyMediaURL,
@@ -13,6 +13,11 @@ import {
   PlaybackSnapshot,
   PLANNED_MPV_CAPABILITIES
 } from '../playback/PlaybackEngine'
+import {
+  IMMERSIVE_CONTROLS_HIDE_MS,
+  resolvePlayerChrome,
+  shouldAutoHideControls
+} from '../../../core/playerChrome'
 import { formatTime, toErrorMessage } from '../utils'
 
 interface PlayerViewProps {
@@ -65,12 +70,71 @@ export function PlayerView({
 
   const hostRef = useRef<HTMLDivElement>(null)
   const stageWrapRef = useRef<HTMLDivElement>(null)
+  const controlsRef = useRef<HTMLDivElement>(null)
   const [snapshot, setSnapshot] = useState<PlaybackSnapshot>(() => engine.snapshot())
   const [localError, setLocalError] = useState<string | undefined>()
   const [retryToken, setRetryToken] = useState(0)
   const [resolvedInfo, setResolvedInfo] = useState<ResolvedPlaybackView | null>(null)
   const [resolving, setResolving] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [controlsVisible, setControlsVisible] = useState(true)
+
+  // Refs mirror the latest render values for timers and window-level events.
+  const isFullscreenRef = useRef(false)
+  const snapshotStateRef = useRef<PlaybackSnapshot['state']>('idle')
+  const controlsVisibleRef = useRef(true)
+  const hideTimerRef = useRef<number | null>(null)
+  const pointerHeldRef = useRef(false)
+  const keyboardFocusRef = useRef(false)
+  isFullscreenRef.current = isFullscreen
+  snapshotStateRef.current = snapshot.state
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current)
+      hideTimerRef.current = null
+    }
+  }, [])
+
+  const applyControlsVisible = useCallback((visible: boolean) => {
+    if (controlsVisibleRef.current === visible) return
+    controlsVisibleRef.current = visible
+    setControlsVisible(visible)
+  }, [])
+
+  const controlsHaveFocus = useCallback(() => {
+    const controls = controlsRef.current
+    const active = document.activeElement as HTMLElement | null
+    if (!controls || !active || !controls.contains(active)) return false
+    // Mouse clicks focus buttons too; only keyboard interaction (Tab, arrow
+    // keys on a focused control) or an active select should pin controls open.
+    if (active.tagName === 'SELECT') return true
+    return keyboardFocusRef.current
+  }, [])
+
+  const canAutoHide = useCallback(() => {
+    return shouldAutoHideControls({
+      elementFullscreen: isFullscreenRef.current,
+      playbackState: snapshotStateRef.current,
+      controlsFocused: controlsHaveFocus(),
+      pointerActive: pointerHeldRef.current
+    })
+  }, [controlsHaveFocus])
+
+  const scheduleHide = useCallback(() => {
+    clearHideTimer()
+    if (!canAutoHide()) return
+    hideTimerRef.current = window.setTimeout(() => {
+      hideTimerRef.current = null
+      if (canAutoHide()) applyControlsVisible(false)
+    }, IMMERSIVE_CONTROLS_HIDE_MS)
+  }, [applyControlsVisible, canAutoHide, clearHideTimer])
+
+  const revealControls = useCallback(() => {
+    clearHideTimer()
+    applyControlsVisible(true)
+    scheduleHide()
+  }, [applyControlsVisible, clearHideTimer, scheduleHide])
 
   const source = detail.playSources[sourceIndex] ?? detail.playSources[0]
   const safeSourceIndex = source ? detail.playSources.indexOf(source) : 0
@@ -90,12 +154,46 @@ export function PlayerView({
 
   useEffect(() => {
     const onChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement && document.fullscreenElement === stageWrapRef.current))
+      // Element Fullscreen API only: normal window fullscreen must not be
+      // mistaken for the immersive player surface.
+      const next = Boolean(
+        document.fullscreenElement && document.fullscreenElement === stageWrapRef.current
+      )
+      isFullscreenRef.current = next
+      setIsFullscreen(next)
     }
     document.addEventListener('fullscreenchange', onChange)
     onChange()
     return () => document.removeEventListener('fullscreenchange', onChange)
   }, [])
+
+  // Keep overlay controls usable while paused/loading/errored, and schedule
+  // the inactivity fade only while the element is actually fullscreen+playing.
+  useEffect(() => {
+    if (!isFullscreen || snapshot.state !== 'playing') {
+      clearHideTimer()
+      applyControlsVisible(true)
+      return
+    }
+    if (controlsVisibleRef.current) scheduleHide()
+  }, [isFullscreen, snapshot.state, applyControlsVisible, clearHideTimer, scheduleHide])
+
+  useEffect(() => clearHideTimer, [clearHideTimer])
+
+  // Releasing a drag (for example the seek or volume range) restarts idle timer.
+  useEffect(() => {
+    const releasePointer = () => {
+      if (!pointerHeldRef.current) return
+      pointerHeldRef.current = false
+      scheduleHide()
+    }
+    window.addEventListener('pointerup', releasePointer)
+    window.addEventListener('pointercancel', releasePointer)
+    return () => {
+      window.removeEventListener('pointerup', releasePointer)
+      window.removeEventListener('pointercancel', releasePointer)
+    }
+  }, [scheduleHide])
 
   useEffect(() => {
     if (!episode) return
@@ -151,13 +249,44 @@ export function PlayerView({
   const toggleFullscreen = () => {
     const el = stageWrapRef.current
     if (!el) return
-    if (document.fullscreenElement) {
-      void document.exitFullscreen()
+    if (document.fullscreenElement === el) {
+      void document.exitFullscreen().catch(() => undefined)
+    } else if (document.fullscreenElement) {
+      void document
+        .exitFullscreen()
+        .then(() => el.requestFullscreen())
+        .catch(() => {
+          setLocalError('当前环境无法进入全屏')
+        })
     } else {
       void el.requestFullscreen().catch(() => {
         setLocalError('当前环境无法进入全屏')
       })
     }
+  }
+
+  const handleActivity = () => {
+    if (!isFullscreenRef.current) return
+    revealControls()
+  }
+
+  const handlePointerDown = () => {
+    pointerHeldRef.current = true
+    keyboardFocusRef.current = false
+    if (isFullscreenRef.current) revealControls()
+  }
+
+  const handleControlsFocus = () => {
+    if (isFullscreenRef.current) revealControls()
+  }
+
+  const handleControlsBlur = () => {
+    window.setTimeout(() => {
+      if (!controlsRef.current?.contains(document.activeElement)) {
+        keyboardFocusRef.current = false
+      }
+      if (isFullscreenRef.current) scheduleHide()
+    }, 0)
   }
 
   const changeVolumeBy = (delta: number) => {
@@ -182,15 +311,33 @@ export function PlayerView({
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      const activeInControls = Boolean(
+        controlsRef.current && target && controlsRef.current.contains(target)
+      )
+      const activeIsAdjustable = Boolean(
+        activeInControls &&
+          target &&
+          (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')
+      )
+      if (event.key === 'Tab' || activeIsAdjustable) keyboardFocusRef.current = true
+      if (isFullscreenRef.current) revealControls()
       // Esc must always leave fullscreen, even when a control (for example
       // the speed <select>) still owns focus after a mouse click.
-      if (event.key === 'Escape' && (document.fullscreenElement || isFullscreen)) {
+      if (event.key === 'Escape' && (document.fullscreenElement || isFullscreenRef.current)) {
         event.preventDefault()
-        void document.exitFullscreen()
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => undefined)
+        } else {
+          isFullscreenRef.current = false
+          setIsFullscreen(false)
+        }
         return
       }
-      const target = event.target as HTMLElement | null
+      const fullscreenToggle =
+        isFullscreenRef.current && (event.key === 'f' || event.key === 'F')
       if (
+        !fullscreenToggle &&
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'SELECT' ||
@@ -262,6 +409,7 @@ export function PlayerView({
   const statusText =
     errorText ?? (resolving ? '正在解析云盘公开分享播放地址…' : STATE_LABELS[snapshot.state])
   const engineCaps = engine.capabilities()
+  const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
 
   return (
     <div data-testid="player-view">
@@ -281,7 +429,18 @@ export function PlayerView({
       )}
 
       <div className="player-layout">
-        <div className="player-stage-wrap" ref={stageWrapRef}>
+        <div
+          className={`player-stage-wrap${chrome.immersive ? ' is-fullscreen' : ''}${
+            chrome.controlsHidden ? ' controls-hidden' : ''
+          }`}
+          ref={stageWrapRef}
+          data-testid="player-stage-wrap"
+          data-fullscreen={chrome.immersive ? 'true' : 'false'}
+          data-controls-visible={chrome.controlsHidden ? 'false' : 'true'}
+          onPointerMove={handleActivity}
+          onPointerDown={handlePointerDown}
+          onTouchStart={handleActivity}
+        >
           <div className="player-stage">
             <div ref={hostRef} style={{ width: '100%', height: '100%' }} data-testid="engine-host" />
             <div
@@ -292,7 +451,13 @@ export function PlayerView({
               {snapshot.state !== 'playing' || errorText ? statusText : `播放中 · ${formatTime(snapshot.currentTime)}`}
             </div>
           </div>
-          <div className="player-controls">
+          <div
+            className="player-controls"
+            ref={controlsRef}
+            data-testid="player-controls"
+            onFocus={handleControlsFocus}
+            onBlur={handleControlsBlur}
+          >
             <div className="seek-row">
               <span data-testid="current-time">{formatTime(snapshot.currentTime)}</span>
               <input
@@ -308,70 +473,72 @@ export function PlayerView({
               <span>{formatTime(snapshot.duration)}</span>
             </div>
             <div className="controls-row">
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => engine.seekBy(-10)}
-                title="快退 10 秒（←）"
-                data-testid="seek-back"
-              >
-                « 10s
-              </button>
-              <button
-                type="button"
-                className="btn small primary"
-                onClick={togglePlay}
-                title="播放 / 暂停（空格）"
-                data-testid="play-pause"
-              >
-                {snapshot.state === 'playing' ? '暂停' : '播放'}
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => engine.seekBy(10)}
-                title="快进 10 秒（→）"
-                data-testid="seek-forward"
-              >
-                10s »
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                disabled={safeEpisodeIndex <= 0}
-                onClick={() => changeEpisode(-1)}
-                title="上一集（[）"
-                data-testid="prev-episode"
-              >
-                上一集
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                disabled={safeEpisodeIndex >= source.episodes.length - 1}
-                onClick={() => changeEpisode(1)}
-                title="下一集（]）"
-                data-testid="next-episode"
-              >
-                下一集
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setRetryToken((value) => value + 1)}
-                data-testid="retry"
-              >
-                重试
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                onClick={toggleFullscreen}
-                title="全屏（F）"
-                data-testid="fullscreen-button"
-              >
-                {isFullscreen ? '退出全屏' : '全屏'}
-              </button>
+              <div className="transport-controls">
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => engine.seekBy(-10)}
+                  title="快退 10 秒（←）"
+                  data-testid="seek-back"
+                >
+                  « 10s
+                </button>
+                <button
+                  type="button"
+                  className="btn small primary"
+                  onClick={togglePlay}
+                  title="播放 / 暂停（空格）"
+                  data-testid="play-pause"
+                >
+                  {snapshot.state === 'playing' ? '暂停' : '播放'}
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => engine.seekBy(10)}
+                  title="快进 10 秒（→）"
+                  data-testid="seek-forward"
+                >
+                  10s »
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={safeEpisodeIndex <= 0}
+                  onClick={() => changeEpisode(-1)}
+                  title="上一集（[）"
+                  data-testid="prev-episode"
+                >
+                  上一集
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={safeEpisodeIndex >= source.episodes.length - 1}
+                  onClick={() => changeEpisode(1)}
+                  title="下一集（]）"
+                  data-testid="next-episode"
+                >
+                  下一集
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => setRetryToken((value) => value + 1)}
+                  data-testid="retry"
+                >
+                  重试
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={toggleFullscreen}
+                  title="全屏（F）"
+                  data-testid="fullscreen-button"
+                >
+                  {isFullscreen ? '退出全屏' : '全屏'}
+                </button>
+              </div>
               <div className="volume-group">
                 <button
                   type="button"
@@ -470,10 +637,10 @@ export function PlayerView({
                 {resolvedInfo
                   ? `${
                       PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider
-                    } · 临时播放地址已隐藏（仅在本机播放器内存中使用）`
+                    } · 临时地址已隐藏`
                   : resolving
-                    ? '正在解析官方公开分享播放地址…'
-                    : '尚未解析（播放时通过受限 IPC 解析）'}
+                    ? '正在解析播放地址…'
+                    : '尚未解析'}
               </div>
             ) : (
               <div className="player-url">{episode.rawURL || '（空）'}</div>
@@ -532,15 +699,19 @@ export function PlayerView({
           </div>
 
           <div className="engine-note" data-testid="engine-note">
-            <div>
-              <strong>当前引擎：</strong>
-              {engineCaps.label}
-            </div>
-            <div style={{ marginTop: 4 }}>{engineCaps.notes.join('；')}</div>
-            <div style={{ marginTop: 4 }}>
-              <strong>{PLANNED_MPV_CAPABILITIES.label}：</strong>
-              {PLANNED_MPV_CAPABILITIES.unavailableReason}
-            </div>
+            <details>
+              <summary>
+                <strong>引擎：</strong>
+                {engineCaps.label}
+              </summary>
+              <div className="engine-note-body">
+                <div>{engineCaps.notes.join('；')}</div>
+                <div style={{ marginTop: 4 }}>
+                  <strong>{PLANNED_MPV_CAPABILITIES.label}：</strong>
+                  {PLANNED_MPV_CAPABILITIES.unavailableReason}
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </div>

@@ -51,6 +51,7 @@ desktop/
   scripts/verify-real-playback.mjs  第一阶段/第三阶段真实 CMS 核心播放与控制验证脚本
   scripts/verify-phase3.mjs    第三阶段配置持久化、偏好与失败恢复冒烟脚本
   docs/playback-engine.md      播放引擎选择与 libmpv/mpv 路线调研、验证记录
+  docs/bounded-cache.md        有界本地缓存（Item 85）：范围、上限、TTL、LRU、来源隔离与清理
   docs/phase1-verification.md  第一阶段验证证据
   docs/phase2-verification.md  第二阶段验证证据与限制
   docs/phase3-verification.md  第三阶段验证证据与剩余事项
@@ -60,7 +61,7 @@ desktop/
 ## 安全边界
 
 - Renderer 启用 `contextIsolation`、禁用 `nodeIntegration`、开启 `sandbox`；不暴露 `ipcRenderer`、任意 Node/文件/Shell 能力。
-- Preload 只暴露固定白名单方法（`bootstrap`、远程/本地配置导入、配置增删/刷新/启用、偏好更新、站点选择、CMS 分类/列表/搜索/详情、`cmsResolvePlayback`），全部经 `IPC_CHANNELS`。
+- Preload 只暴露固定白名单方法（`bootstrap`、远程/本地配置导入、配置增删/刷新/启用、偏好更新、站点选择、CMS 分类/列表/搜索/详情、`cmsResolvePlayback`、`cmsPoster`、`cacheStats`、`clearCache`），全部经 `IPC_CHANNELS`。
 - Main 校验调用窗口来源与每个参数长度/类型；CMS/云盘请求只接受已保存在 main 状态中的站点 ID 和受支持的 `wogg://` 选集 URL，renderer 不能指定任意请求地址。
 - 新增远程配置只允许 HTTP(S) URL，并限制响应大小与超时；远程多仓不允许 `file://`。本地配置仅由用户通过 main 进程原生文件对话框选择（最大 8 MB），本地多仓相对文件由 main 注入的有界读取器读取，Core 保持文件系统无关；绝对本地路径不暴露给 renderer。
 - 窗口拒绝新窗口与外部导航（仅显式 http/https 链接交给系统浏览器）；web 权限仅放行播放器舞台 `fullscreen`，其他权限（媒体设备、通知、地理定位等）继续拒绝。
@@ -79,6 +80,7 @@ desktop/
 - **默认选择与 0 兼容警告**：恢复上次可用站点，否则选首个兼容站点；隐藏/删除后顺延；没有兼容站点时明确警告且不自动选择不支持站点。
 - **外观主题**：浅色/深色/跟随系统 + 蓝色/紫罗兰/青绿/琥珀主题色（沿用 SwiftUI 色板），main 同步 `nativeTheme`，跨重启保存。
 - **播放控制**：倍速、快退/快进 10 秒、上一集/下一集、音量减/静音/滑块/音量加、全屏进入/退出状态与快捷键（空格、←/→、↑/↓、`[`/`]`、`F`、`Esc` 退出全屏/返回详情）。
+- **有界本地缓存（Item 85）**：仅缓存公共 Apple CMS 分类/列表/搜索/详情元数据与经来源 allowlist 校验的海报图片；总字节上限 64 MiB、单条 2 MiB、最多 500 条、元数据 TTL 10 分钟、海报 TTL 24 小时，按来源 SHA-256 隔离、版本化 schema、LRU 淘汰、启动/读写清理、损坏自动恢复、内存索引有界。绝不缓存完整影视、HLS 分片、`cmsResolvePlayback` 临时播放地址、Wogg/云盘数据或 token/cookie/认证响应。详见 [`docs/bounded-cache.md`](docs/bounded-cache.md)。
 - **Wogg**：公开 HTML 搜索/详情/云盘链接解析；仅支持搜索模式，不提供分类浏览；Cloudflare 403/访问校验明确报错且不绕过；选集解析夸克/阿里云盘/UC 公开分享并生成 `wogg://` 选集；若仅有不支持的网盘或全部解析失败给出明确错误。
 - **云盘公开分享**：`QuarkClient`/`AliyunClient`/`UCClient` 实现 `CloudDriveShareProvider`，支持递归目录解析、可播放预览地址解析、清晰度标签、官方试看提示与网关错误映射；不登录、不转存、不写入、不删除。
 
@@ -101,6 +103,7 @@ npm run build   # typecheck + electron-vite build 到 out/
 npm run package:mac   # 生成 release/mac-arm64/MacBox.app（不安装到 /Applications）
 npm run dist:mac      # 生成 macOS zip（electron-builder）
 npm run verify:real   # 构建后运行一次真实 CMS 核心播放与控制验证并输出 artifacts/
+npm run verify:cache  # 构建后运行一次真实公共 CMS 有界缓存 miss/hit 冒烟
 npm run verify:phase3 # 构建后运行一次配置持久化/偏好/失败恢复冒烟并输出 artifacts/
 ```
 

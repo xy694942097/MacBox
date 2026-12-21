@@ -7,8 +7,11 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   AppBootstrap,
   CMSDetailQuery,
+  CMSPosterQuery,
+  CMSPosterView,
   CMSSearchQuery,
   CMSVideosQuery,
+  CacheStatsView,
   IpcResult,
   MacBoxBridge,
   ResolvePlaybackQuery,
@@ -43,7 +46,10 @@ const bridge: MacBoxBridge = {
   cmsSearch: (query: CMSSearchQuery) => invoke<CMSPage>('macbox:cms:search', query),
   cmsDetail: (query: CMSDetailQuery) => invoke<CMSVideoDetail>('macbox:cms:detail', query),
   cmsResolvePlayback: (query: ResolvePlaybackQuery) =>
-    invoke<ResolvedPlaybackView>('macbox:cms:resolve-playback', query)
+    invoke<ResolvedPlaybackView>('macbox:cms:resolve-playback', query),
+  cmsPoster: (query: CMSPosterQuery) => invoke<CMSPosterView>('macbox:cms:poster', query),
+  cacheStats: () => invoke<CacheStatsView>('macbox:cache:stats'),
+  clearCache: () => invoke<CacheStatsView>('macbox:cache:clear')
 }
 
 contextBridge.exposeInMainWorld('macbox', Object.freeze(bridge))

@@ -2,6 +2,7 @@ import { app, BrowserWindow, nativeTheme, session, shell } from 'electron'
 import * as path from 'node:path'
 import { StateStore } from './store'
 import { registerIpcHandlers } from './ipc'
+import { CMSCache } from './cmsCache'
 
 // Keep Electron's userData at ~/Library/Application Support/MacBox on macOS
 // (matching the Swift prototype's state location).
@@ -28,6 +29,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 680,
     show: false,
+    autoHideMenuBar: true,
     backgroundColor: '#0f1115',
     title: 'MacBox',
     webPreferences: {
@@ -88,8 +90,13 @@ app.whenReady().then(async () => {
 
   const store = new StateStore()
   await store.init()
+  const cache = new CMSCache({
+    cacheDir: store.getCacheDir(),
+    onWarning: (message) => console.warn('[macbox] cache:', message)
+  })
+  await cache.init()
   nativeTheme.themeSource = store.getPreferences().appearanceMode
-  registerIpcHandlers(store, () => mainWindow)
+  registerIpcHandlers(store, () => mainWindow, cache)
   createWindow()
 
   app.on('activate', () => {

@@ -3,6 +3,7 @@ import type { CMSVideoDetail, CMSVideoSummary } from '../../../core/cmsModels'
 import { classifyMediaURL, mediaFormatBadge, resolveMediaURL } from '../../../core/media'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { SiteView } from '../../../shared/ipc'
+import { CachedPoster } from './CachedPoster'
 
 function isWoggEpisode(rawURL: string): boolean {
   return WoggEpisodeURL.parse(rawURL) !== undefined
@@ -59,11 +60,9 @@ export function DetailView({
   onPlayEpisode
 }: DetailViewProps): JSX.Element {
   const [sourceIndex, setSourceIndex] = useState(0)
-  const [posterFailed, setPosterFailed] = useState(false)
 
   useEffect(() => {
     setSourceIndex(detail ? pickDefaultSource(detail) : 0)
-    setPosterFailed(false)
   }, [detail])
 
   const info = detail?.summary ?? summary
@@ -95,13 +94,12 @@ export function DetailView({
 
       <div className="detail-layout">
         <div>
-          {info.posterURL && !posterFailed ? (
-            <img
+          {info.posterURL ? (
+            <CachedPoster
+              siteId={site.id}
+              summary={info}
               className="detail-poster"
-              src={info.posterURL}
-              alt={info.name}
-              referrerPolicy="no-referrer"
-              onError={() => setPosterFailed(true)}
+              fallbackClassName="detail-poster-fallback"
             />
           ) : (
             <div className="detail-poster-fallback">{info.name.slice(0, 1)}</div>
@@ -135,10 +133,13 @@ export function DetailView({
             detail?.playSources.some((item) =>
               item.episodes.some((episode) => isWoggEpisode(episode.rawURL))
             )) && (
-            <div className="banner warn" data-testid="cloud-preview-note" style={{ marginBottom: 14 }}>
-              云盘线路仅解析官方公开分享：不登录、不转存、不写入或删除网盘文件。公开预览可能有时长限制
-              （夸克/阿里云盘/UC 均以实际返回为准）；播放器当前仅支持网盘转码返回的 MP4/M3U8，
-              MKV/ASS 等格式不支持。
+            <div
+              className="banner warn"
+              data-testid="cloud-preview-note"
+              style={{ marginBottom: 14 }}
+              title="仅解析官方公开分享预览，不登录、不转存、不写入或删除网盘文件；时长与清晰度以网盘实际返回为准，HTML5 仅支持 MP4/M3U8。"
+            >
+              云盘线路仅解析官方公开分享；预览可能有时长限制，仅支持 MP4 / M3U8。
             </div>
           )}
 

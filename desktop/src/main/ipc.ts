@@ -10,6 +10,7 @@ import {
   CMSClient,
   SourceLibraryPreferencesPatch,
   WoggClient,
+  buildHttpRequest,
   cloudPreviewNotice,
   cloudProviderLabel,
   createFetchHttpClient,
@@ -18,6 +19,8 @@ import {
   redactSensitiveText,
   truncateMessage
 } from '../core'
+import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
+import { CMSCache, normalizePosterURL } from './cmsCache'
 import { StateStore } from './store'
 
 function ok<T>(value: T): IpcResult<T> {
@@ -55,8 +58,13 @@ function optionalString(value: unknown, maxLength = 200): string | undefined {
   return trimmed
 }
 
-export function registerIpcHandlers(store: StateStore, getMainWindow: () => BrowserWindow | null): void {
+export function registerIpcHandlers(
+  store: StateStore,
+  getMainWindow: () => BrowserWindow | null,
+  cache: CMSCache
+): void {
   const httpClient = createFetchHttpClient()
+  const posterHttpClient = createFetchHttpClient({ maxBytes: DEFAULT_POSTER_MAX_BYTES })
   const cms = new CMSClient(httpClient)
   const wogg = new WoggClient(httpClient)
 
@@ -99,6 +107,26 @@ export function registerIpcHandlers(store: StateStore, getMainWindow: () => Brow
       throw new Error('当前站点不是玩偶哥哥云盘聚合站点')
     }
     return siteId
+  }
+
+  const cacheThenLoad = async <T>(
+    read: () => Promise<T | undefined>,
+    write: (value: T) => Promise<boolean>,
+    load: () => Promise<T>
+  ): Promise<T> => {
+    try {
+      const cached = await read()
+      if (cached !== undefined) return cached
+    } catch {
+      // Cache reads must never break a live request.
+    }
+    const value = await load()
+    try {
+      await write(value)
+    } catch {
+      // Cache writes must never break a live response.
+    }
+    return value
   }
 
   handle(IPC_CHANNELS.bootstrap, async () => store.bootstrapPayload())
@@ -191,6 +219,16 @@ export function registerIpcHandlers(store: StateStore, getMainWindow: () => Brow
       if (typeof record.accentTheme !== 'string') throw new Error('主题色设置参数无效')
       allowed.accentTheme = record.accentTheme as SourceLibraryPreferencesPatch['accentTheme']
     }
+    if ('siteAliases' in record) {
+      const value = record.siteAliases
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('源别名参数无效')
+      for (const [siteId, alias] of Object.entries(value as Record<string, unknown>)) {
+        if (siteId.trim().length === 0 || siteId.length > 1024 || typeof alias !== 'string' || alias.length > 200) {
+          throw new Error('源别名参数无效')
+        }
+      }
+      allowed.siteAliases = value as Record<string, string>
+    }
     if ('siteOrderByRepo' in record) {
       const value = record.siteOrderByRepo
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('手动排序参数无效')
@@ -221,7 +259,11 @@ export function registerIpcHandlers(store: StateStore, getMainWindow: () => Brow
     const site = resolveSite(id)
     if (site.compatibility.kind === 'woggCloud') return []
     const baseURL = resolveAppleCMSBaseURL(id)
-    return cms.fetchCategories(baseURL)
+    return cacheThenLoad(
+      () => cache.getCategories(baseURL),
+      (value) => cache.setCategories(baseURL, value),
+      () => cms.fetchCategories(baseURL)
+    )
   })
 
   handle(IPC_CHANNELS.cmsVideos, async (_event, query) => {
@@ -234,7 +276,11 @@ export function registerIpcHandlers(store: StateStore, getMainWindow: () => Brow
     const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '站点 ID', 1024))
     const categoryId = optionalString(record.categoryId, 200)
     const page = requirePage(record.page)
-    return cms.fetchVideos(baseURL, categoryId, page)
+    return cacheThenLoad(
+      () => cache.getVideos(baseURL, categoryId, page),
+      (value) => cache.setVideos(baseURL, categoryId, page, value),
+      () => cms.fetchVideos(baseURL, categoryId, page)
+    )
   })
 
   handle(IPC_CHANNELS.cmsSearch, async (_event, query) => {
@@ -248,7 +294,11 @@ export function registerIpcHandlers(store: StateStore, getMainWindow: () => Brow
     }
     const baseURL = resolveAppleCMSBaseURL(siteId)
     const page = requirePage(record.page)
-    return cms.search(baseURL, keyword, page)
+    return cacheThenLoad(
+      () => cache.getSearch(baseURL, keyword, page),
+      (value) => cache.setSearch(baseURL, keyword, page, value),
+      () => cms.search(baseURL, keyword, page)
+    )
   })
 
   handle(IPC_CHANNELS.cmsDetail, async (_event, query) => {
@@ -261,7 +311,11 @@ export function registerIpcHandlers(store: StateStore, getMainWindow: () => Brow
       return wogg.fetchDetail(videoId)
     }
     const baseURL = resolveAppleCMSBaseURL(siteId)
-    return cms.fetchDetail(baseURL, videoId)
+    return cacheThenLoad(
+      () => cache.getDetail(baseURL, videoId),
+      (value) => cache.setDetail(baseURL, videoId, value),
+      () => cms.fetchDetail(baseURL, videoId)
+    )
   })
 
   handle(IPC_CHANNELS.cmsResolvePlayback, async (_event, query) => {
@@ -296,5 +350,42 @@ export function registerIpcHandlers(store: StateStore, getMainWindow: () => Brow
     if (info.right !== undefined) view.right = info.right
     if (info.transcodingStatus !== undefined) view.transcodingStatus = info.transcodingStatus
     return view
+  })
+
+  handle(IPC_CHANNELS.cmsPoster, async (_event, query) => {
+    if (!query || typeof query !== 'object') throw new Error('查询参数无效')
+    const record = query as Record<string, unknown>
+    const siteId = requireString(record.siteId, '站点 ID', 1024)
+    const baseURL = resolveAppleCMSBaseURL(siteId)
+    const rawURL = requireString(record.url, '海报地址', 4096)
+    const normalized = normalizePosterURL(rawURL)
+    if (!normalized) throw new Error('海报地址无效')
+    if (!cache.isAllowedPosterURL(baseURL, normalized)) {
+      throw new Error('海报地址不属于当前站点返回的数据')
+    }
+    const cached = await cache.getPoster(baseURL, normalized)
+    if (cached) {
+      return { dataURL: `data:${cached.contentType};base64,${cached.bytes.toString('base64')}` }
+    }
+    const request = buildHttpRequest(normalized, 15_000)
+    request.accept = 'image/avif,image/webp,image/png,image/jpeg,image/gif'
+    const response = await posterHttpClient.send(request)
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`海报请求失败：HTTP ${response.status}`)
+    }
+    const contentType = (response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+    if (!isAllowedPosterContentType(contentType)) {
+      throw new Error('海报响应不是受支持的图片格式')
+    }
+    if (response.body.length === 0) throw new Error('海报响应为空')
+    await cache.setPoster(baseURL, normalized, response.body, contentType)
+    return { dataURL: `data:${contentType};base64,${Buffer.from(response.body).toString('base64')}` }
+  })
+
+  handle(IPC_CHANNELS.cacheStats, async () => cache.getStats())
+
+  handle(IPC_CHANNELS.clearCache, async () => {
+    await cache.clear()
+    return cache.getStats()
   })
 }

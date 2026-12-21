@@ -1,6 +1,11 @@
-import {  useMemo, useState , type JSX } from 'react'
-import type { AppBootstrap, ConfigView } from '../../../shared/ipc'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import type { AppBootstrap, ConfigView, SiteView } from '../../../shared/ipc'
+import {
+  SITE_ALIAS_MAX_LENGTH,
+  type SourceLibraryPreferencesPatch
+} from '../../../core/sourceLibrary'
 import { toErrorMessage } from '../utils'
+import { Icon } from './Icon'
 
 interface ConfigModalProps {
   bootstrap: AppBootstrap
@@ -11,6 +16,7 @@ interface ConfigModalProps {
   onSetEnabled: (configId: string, enabled: boolean) => Promise<AppBootstrap>
   onAddRemote: (url: string) => Promise<AppBootstrap>
   onRemove: (configId: string) => Promise<AppBootstrap>
+  onUpdatePreferences: (patch: SourceLibraryPreferencesPatch) => Promise<unknown>
 }
 
 function kindLabel(config: ConfigView): string {
@@ -33,6 +39,121 @@ function sourceLabel(config: ConfigView): string | undefined {
   return undefined
 }
 
+interface SiteAliasRowProps {
+  site: SiteView
+  alias: string
+  disabled: boolean
+  onCommit: (site: SiteView, alias: string) => Promise<boolean>
+}
+
+function SiteAliasRow({ site, alias, disabled, onCommit }: SiteAliasRowProps): JSX.Element {
+  const [draft, setDraft] = useState(alias)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setDraft(alias)
+  }, [alias])
+
+  const commit = () => {
+    const trimmed = draft.trim().slice(0, SITE_ALIAS_MAX_LENGTH)
+    if (trimmed === alias.trim()) {
+      setDraft(alias)
+      return
+    }
+    setSaving(true)
+    void onCommit(site, trimmed)
+      .then((ok) => {
+        if (!ok) setDraft(alias)
+      })
+      .finally(() => setSaving(false))
+  }
+
+  return (
+    <div className="alias-row" data-testid={`alias-row-${site.key || site.id}`}>
+      <div className="alias-original" title={`${site.name}\nkey：${site.key || '无'}\n${site.api || '无地址'}`}>
+        <div className="alias-original-name">{site.name}</div>
+        <div className="alias-original-meta">
+          {site.key || '无 key'} · {site.api || '无地址'}
+        </div>
+      </div>
+      <input
+        className="alias-input"
+        value={draft}
+        maxLength={SITE_ALIAS_MAX_LENGTH}
+        placeholder="默认使用原名"
+        disabled={disabled || saving}
+        aria-label={`站点别名：${site.name}`}
+        title="留空则显示原名；原始 key 与地址不变"
+        data-testid={`site-alias-input-${site.key || site.id}`}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            event.currentTarget.blur()
+          } else if (event.key === 'Escape') {
+            event.stopPropagation()
+            setDraft(alias)
+          }
+        }}
+      />
+    </div>
+  )
+}
+
+interface SiteAliasEditorProps {
+  configId: string
+  configName: string
+  sites: SiteView[]
+  aliases: Record<string, string>
+  disabled: boolean
+  onCommit: (site: SiteView, alias: string) => Promise<boolean>
+}
+
+function SiteAliasEditor({
+  configId,
+  configName,
+  sites,
+  aliases,
+  disabled,
+  onCommit
+}: SiteAliasEditorProps): JSX.Element | null {
+  const [open, setOpen] = useState(false)
+  if (sites.length === 0) return null
+  const aliasedCount = sites.filter((site) => (aliases[site.id] ?? '').trim() !== '').length
+  return (
+    <div className="alias-editor">
+      <button
+        type="button"
+        className="alias-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        title={`${configName} 的站点别名`}
+        data-testid={`alias-toggle-${configId}`}
+      >
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+        <span>站点别名</span>
+        <span className="alias-count">
+          {aliasedCount > 0 ? `${aliasedCount}/${sites.length}` : sites.length}
+        </span>
+      </button>
+      {open && (
+        <div className="alias-list" data-testid={`alias-list-${configId}`}>
+          {sites.map((site) => (
+            <SiteAliasRow
+              key={site.id}
+              site={site}
+              alias={aliases[site.id] ?? ''}
+              disabled={disabled}
+              onCommit={onCommit}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ConfigModal({
   bootstrap,
   onClose,
@@ -41,13 +162,33 @@ export function ConfigModal({
   onRefreshOne,
   onSetEnabled,
   onAddRemote,
-  onRemove
+  onRemove,
+  onUpdatePreferences
 }: ConfigModalProps): JSX.Element {
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [message, setMessage] = useState<string | undefined>()
   const [error, setError] = useState<string | undefined>()
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
+  const [aliasSaving, setAliasSaving] = useState(false)
+  const aliasesRef = useRef(bootstrap.preferences.siteAliases)
+
+  useEffect(() => {
+    aliasesRef.current = bootstrap.preferences.siteAliases
+  }, [bootstrap.preferences.siteAliases])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+        return
+      }
+      onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
 
   const run = async (label: string, action: () => Promise<AppBootstrap>, successMessage?: string): Promise<boolean> => {
     setBusy(label)
@@ -64,6 +205,16 @@ export function ConfigModal({
       setBusy(null)
     }
   }
+
+  const sitesByConfig = useMemo(() => {
+    const map = new Map<string, SiteView[]>()
+    for (const site of bootstrap.sites) {
+      const list = map.get(site.configId) ?? []
+      list.push(site)
+      map.set(site.configId, list)
+    }
+    return map
+  }, [bootstrap.sites])
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, ConfigView[]>()
@@ -108,19 +259,44 @@ export function ConfigModal({
     (site) => site.compatibility.kind !== 'unsupported'
   ).length
 
+  const commitAlias = async (site: SiteView, rawAlias: string): Promise<boolean> => {
+    const trimmed = rawAlias.trim().slice(0, SITE_ALIAS_MAX_LENGTH)
+    const next = { ...aliasesRef.current }
+    if (trimmed === '' || trimmed === site.name) {
+      delete next[site.id]
+    } else {
+      next[site.id] = trimmed
+    }
+    const previous = aliasesRef.current
+    aliasesRef.current = next
+    setError(undefined)
+    setAliasSaving(true)
+    try {
+      await onUpdatePreferences({ siteAliases: next })
+      setMessage(trimmed === '' || trimmed === site.name ? `已恢复原名：${site.name}` : `已更新别名：${trimmed}`)
+      return true
+    } catch (err) {
+      aliasesRef.current = previous
+      setError(toErrorMessage(err))
+      return false
+    } finally {
+      setAliasSaving(false)
+    }
+  }
+
   const handleAdd = () => {
     const trimmed = url.trim()
     if (trimmed === '') {
-      setError('请输入远程 TVBox 配置地址')
+      setError('请输入远程配置地址')
       return
     }
-    void run('add', () => onAddRemote(trimmed), '远程配置已加载（支持多仓展开；失败子仓库会保留错误提示）').then((ok) => {
+    void run('add', () => onAddRemote(trimmed), '远程配置已加载').then((ok) => {
       if (ok) setUrl('')
     })
   }
 
   const handleImportLocal = () => {
-    void run('import-local', onImportLocal, '本地配置已导入并保存（重启后自动加载，源文件不可读时保留缓存）')
+    void run('import-local', onImportLocal, '本地配置已导入')
   }
 
   const handleToggleEnabled = (config: ConfigView, enabled: boolean) => {
@@ -131,11 +307,11 @@ export function ConfigModal({
   const handleDelete = (config: ConfigView) => {
     if (pendingDeleteId !== config.id) {
       setPendingDeleteId(config.id)
-      setMessage(`再次点击“确认删除”将删除“${config.name}”${childrenByParent.has(config.id) ? '及其所有子仓库' : ''}。`)
+      setMessage(`再次点击“确认删除”将删除“${config.name}”${childrenByParent.has(config.id) ? '及其子仓库' : ''}。`)
       return
     }
     setPendingDeleteId(null)
-    void run(`remove-${config.id}`, () => onRemove(config.id), `已删除配置：${config.name}`)
+    void run(`remove-${config.id}`, () => onRemove(config.id), `已删除：${config.name}`)
   }
 
   const renderChildRows = (parentId: string, depth: number): JSX.Element[] => {
@@ -167,7 +343,7 @@ export function ConfigModal({
                 className="btn small"
                 disabled={busy !== null}
                 onClick={() =>
-                  void run(`refresh-${child.id}`, () => onRefreshOne(child.id), `已刷新：${child.name}（失败时保留缓存）`)
+                  void run(`refresh-${child.id}`, () => onRefreshOne(child.id), `已刷新：${child.name}`)
                 }
                 data-testid={`config-refresh-${child.id}`}
               >
@@ -182,7 +358,7 @@ export function ConfigModal({
             {sourceLabel(child) ? (
               <>
                 <br />
-                来源：{sourceLabel(child)}
+                <span title={sourceLabel(child)}>来源：{sourceLabel(child)}</span>
               </>
             ) : null}
           </div>
@@ -190,6 +366,14 @@ export function ConfigModal({
           {child.warnings.length > 0 && (
             <div className="config-item-warning">提示：{child.warnings.slice(0, 2).join('；')}</div>
           )}
+          <SiteAliasEditor
+            configId={child.id}
+            configName={child.name}
+            sites={sitesByConfig.get(child.id) ?? []}
+            aliases={bootstrap.preferences.siteAliases}
+            disabled={busy !== null || aliasSaving}
+            onCommit={commitAlias}
+          />
           {renderChildRows(child.id, depth + 1)}
         </div>
       )
@@ -199,17 +383,33 @@ export function ConfigModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(event) => event.stopPropagation()} data-testid="config-modal">
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="config-modal-title"
+        onClick={(event) => event.stopPropagation()}
+        data-testid="config-modal"
+      >
         <div className="modal-head">
-          <h2>配置管理</h2>
+          <h2 id="config-modal-title">配置管理</h2>
           <button type="button" className="btn small ghost" onClick={onClose} data-testid="config-close">
             关闭
           </button>
         </div>
 
-        <div className="section-meta" style={{ marginBottom: 12, lineHeight: 1.6 }}>
-          预置真实源启动时自动加载；可添加远程 TVBox JSON / JSONC / base64 / FongMi 多仓，也可导入本地 JSON
-          配置。配置、排序、隐藏、外观与主题设置会自动保存到本机状态文件，重启后继续生效。刷新失败时保留上次缓存并显示错误原因；不会读取或存储任何 Cookie / token。
+        <div className="modal-subtitle-row">
+          <span className="modal-subtitle">更改自动保存；刷新失败保留缓存。</span>
+          <details className="inline-help">
+            <summary>
+              <Icon name="help" size={12} />
+              <span>说明</span>
+            </summary>
+            <div className="inline-help-body">
+              预置真实源启动时自动加载；支持远程 TVBox JSON / JSONC / base64 / FongMi 多仓与本地 JSON。
+              配置、排序、隐藏、别名、外观与主题保存在本机状态文件，不读取或存储 Cookie / token。
+            </div>
+          </details>
         </div>
 
         {error && (
@@ -229,13 +429,13 @@ export function ConfigModal({
         )}
         {bootstrap.configs.length > 0 && totalSupported === 0 && (
           <div className="banner warn" style={{ marginBottom: 12 }} data-testid="config-zero-compatible-warning">
-            当前启用的配置共包含 0 个协议兼容站点。请刷新、启用其他配置，或查看下方各配置的不支持 / 加载错误原因。
+            当前配置中没有兼容站点，请查看下方原因或启用其他配置。
           </div>
         )}
 
         {topLevelConfigs.length === 0 && (
           <div className="empty-state small" style={{ padding: '20px 10px' }}>
-            暂无配置。可添加远程配置或导入本地 JSON。
+            暂无配置。
           </div>
         )}
 
@@ -257,7 +457,7 @@ export function ConfigModal({
                     onChange={(event) => handleToggleEnabled(config, event.target.checked)}
                     data-testid={`config-enabled-${config.id}`}
                   />
-                  <strong style={{ fontSize: 13 }}>{config.name}</strong>
+                  <strong className="config-item-name">{config.name}</strong>
                   <span className={kindClass(config)} style={{ verticalAlign: 1 }}>
                     {kindLabel(config)}
                   </span>
@@ -268,7 +468,7 @@ export function ConfigModal({
                     className="btn small"
                     disabled={busy !== null}
                     onClick={() =>
-                      void run(`refresh-${config.id}`, () => onRefreshOne(config.id), `已刷新：${config.name}（失败时保留缓存）`)
+                      void run(`refresh-${config.id}`, () => onRefreshOne(config.id), `已刷新：${config.name}`)
                     }
                     data-testid={`config-refresh-${config.id}`}
                   >
@@ -298,7 +498,7 @@ export function ConfigModal({
                 {sourceLabel(config) ? (
                   <>
                     <br />
-                    来源：{sourceLabel(config)}
+                    <span title={sourceLabel(config)}>来源：{sourceLabel(config)}</span>
                   </>
                 ) : null}
               </div>
@@ -310,6 +510,14 @@ export function ConfigModal({
               {config.warnings.length > 0 && (
                 <div className="config-item-warning">提示：{config.warnings.slice(0, 3).join('；')}</div>
               )}
+              <SiteAliasEditor
+                configId={config.id}
+                configName={config.name}
+                sites={sitesByConfig.get(config.id) ?? []}
+                aliases={bootstrap.preferences.siteAliases}
+                disabled={busy !== null || aliasSaving}
+                onCommit={commitAlias}
+              />
               {hasChildren && <div className="config-children">{renderChildRows(config.id, 0)}</div>}
             </div>
           )
@@ -319,7 +527,8 @@ export function ConfigModal({
           <input
             value={url}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://example.com/tvbox.json（支持多仓 URL）"
+            placeholder="TVBox / 多仓配置地址"
+            aria-label="远程配置地址"
             onKeyDown={(event) => {
               if (event.key === 'Enter') handleAdd()
             }}
@@ -350,7 +559,7 @@ export function ConfigModal({
             type="button"
             className="btn"
             disabled={busy !== null}
-            onClick={() => void run('refresh', onRefresh, '已刷新全部配置（失败项保留缓存）')}
+            onClick={() => void run('refresh', onRefresh, '已刷新全部配置')}
             data-testid="refresh-configs"
           >
             {busy === 'refresh' ? '刷新中…' : '刷新全部配置'}

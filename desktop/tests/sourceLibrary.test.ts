@@ -9,6 +9,7 @@ import {
   normalizeSourceLibraryPreferences,
   selectionCandidates,
   sidebarFilterCounts,
+  siteDisplayName,
   type LibraryConfigMeta,
   type LibrarySiteDescriptor,
   type SourceLibraryPreferences
@@ -49,7 +50,8 @@ describe('SourceLibraryPreferences', () => {
       siteOrderByRepo: { preset: ['s2', 's1', 4], bad: 'x' },
       appearanceMode: 'blue',
       accentTheme: 'pink',
-      siteFilterMode: 'hidden'
+      siteFilterMode: 'hidden',
+      siteAliases: { s1: '  我的主站  ', s2: '   ', s3: 42, '  ': 'bad' }
     })
     expect(normalized.hiddenSiteIds).toEqual(['s1'])
     expect(normalized.hiddenRepoIds).toEqual(['child-a'])
@@ -59,6 +61,7 @@ describe('SourceLibraryPreferences', () => {
     expect(normalized.appearanceMode).toBe('system')
     expect(normalized.accentTheme).toBe('blue')
     expect(normalized.siteFilterMode).toBe('hidden')
+    expect(normalized.siteAliases).toEqual({ s1: '我的主站' })
   })
 
   it('applies partial patches including appearance and accent themes', () => {
@@ -74,6 +77,20 @@ describe('SourceLibraryPreferences', () => {
     expect(patched.hiddenSiteIds).toEqual(['s1'])
     expect(patched.sortMode).toBe('name')
     expect(patched.siteFilterMode).toBe('available')
+    const withAliases = applySourceLibraryPreferencesPatch(base, {
+      siteAliases: { s1: '  主站别名  ', s2: '', s3: '   ' }
+    })
+    expect(withAliases.siteAliases).toEqual({ s1: '主站别名' })
+    const cleared = applySourceLibraryPreferencesPatch(withAliases, { siteAliases: {} })
+    expect(cleared.siteAliases).toEqual({})
+    expect(applySourceLibraryPreferencesPatch(cleared, { sortMode: 'name' }).siteAliases).toEqual({})
+  })
+
+  it('uses trimmed alias for display and falls back to the original name when blank', () => {
+    expect(siteDisplayName({ name: '原始站点', alias: '  别名站点  ' })).toBe('别名站点')
+    expect(siteDisplayName({ name: '原始站点', alias: '' })).toBe('原始站点')
+    expect(siteDisplayName({ name: '原始站点', alias: '   ' })).toBe('原始站点')
+    expect(siteDisplayName({ name: '原始站点' })).toBe('原始站点')
   })
 })
 
@@ -85,6 +102,14 @@ describe('SourceLibraryQuery', () => {
     expect(SourceLibraryQuery.matches(sites[2], 'alpha.example.com/api')).toBe(true)
     expect(SourceLibraryQuery.matches(sites[2], 'nope')).toBe(false)
     expect(SourceLibraryQuery.matches(sites[2], '   ')).toBe(true)
+  })
+
+  it('matches aliases while keeping original name, key and api searchable', () => {
+    const aliased = { ...sites[0], alias: '客厅主源' }
+    expect(SourceLibraryQuery.matches(aliased, '客厅')).toBe(true)
+    expect(SourceLibraryQuery.matches(aliased, '360采集')).toBe(true)
+    expect(SourceLibraryQuery.matches(aliased, '360zy')).toBe(true)
+    expect(SourceLibraryQuery.matches(aliased, '360.example.com')).toBe(true)
   })
 
   it('hides a config when itself or an ancestor repository is hidden', () => {
@@ -99,6 +124,23 @@ describe('SourceLibraryQuery', () => {
 
   it('orders manually, by name, and by availability with manual fallback', () => {
     const presetSites = sites.filter((site) => site.configId === 'preset')
+    const aliasOrder: LibrarySiteDescriptor[] = [
+      { id: 'a', configId: 'preset', configName: '预置', name: 'Beta', alias: 'Zulu', key: 'b', api: '', isSupported: false },
+      { id: 'b', configId: 'preset', configName: '预置', name: 'Alpha', alias: '   ', key: 'a', api: '', isSupported: true }
+    ]
+    expect(
+      SourceLibraryQuery.ordered(aliasOrder, 'preset', prefs({ sortMode: 'name' })).map(siteDisplayName)
+    ).toEqual(['Alpha', 'Zulu'])
+    expect(
+      SourceLibraryQuery.ordered(aliasOrder, 'preset', prefs({ sortMode: 'availability' })).map(siteDisplayName)
+    ).toEqual(['Alpha', 'Zulu'])
+    const availabilityAlias: LibrarySiteDescriptor[] = [
+      { id: 'a', configId: 'preset', configName: '预置', name: 'Beta', alias: 'Zulu', key: 'b', api: '', isSupported: true },
+      { id: 'b', configId: 'preset', configName: '预置', name: 'Alpha', alias: '', key: 'a', api: '', isSupported: false }
+    ]
+    expect(
+      SourceLibraryQuery.ordered(availabilityAlias, 'preset', prefs({ sortMode: 'availability' })).map(siteDisplayName)
+    ).toEqual(['Zulu', 'Alpha'])
     const manual = SourceLibraryQuery.ordered(
       presetSites,
       'preset',

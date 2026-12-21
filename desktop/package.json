@@ -19,6 +19,7 @@
     "package:mac": "npm run build && electron-builder --mac --dir --publish never",
     "package:win": "npm run build && electron-builder --win --x64 --publish never",
     "verify:real": "npm run build && node scripts/verify-real-playback.mjs",
+    "verify:cache": "npm run build && node scripts/verify-cache-smoke.mjs",
     "dist:mac": "npm run build && electron-builder --mac --publish never",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "verify:phase3": "npm run build && node scripts/verify-phase3.mjs"

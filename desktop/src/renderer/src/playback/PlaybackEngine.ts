@@ -9,16 +9,9 @@
  */
 
 import type { MediaFormat } from '../../../core/media'
+import type { PlayerChromePlaybackState } from '../../../core/playerChrome'
 
-export type PlaybackState =
-  | 'idle'
-  | 'loading'
-  | 'ready'
-  | 'playing'
-  | 'paused'
-  | 'buffering'
-  | 'ended'
-  | 'error'
+export type PlaybackState = PlayerChromePlaybackState
 
 export interface PlaybackLoadRequest {
   url: string

@@ -191,12 +191,14 @@ export default function App(): JSX.Element {
     }
   }
 
-  const handleUpdatePreferences = async (patch: SourceLibraryPreferencesPatch) => {
+  const handleUpdatePreferences = async (patch: SourceLibraryPreferencesPatch): Promise<AppBootstrap> => {
     try {
       const next = await api.updatePreferences(patch)
       setBootstrap(next)
+      return next
     } catch (error) {
       setActionError(toErrorMessage(error))
+      throw error
     }
   }
 
@@ -257,12 +259,10 @@ export default function App(): JSX.Element {
   const canSearch =
     selectedSite?.compatibility.kind === 'appleCMSJSON' ||
     selectedSite?.compatibility.kind === 'woggCloud'
-  const searchPlaceholder =
-    selectedSite?.compatibility.kind === 'woggCloud'
-      ? '搜索玩偶哥哥影片，例如：古乐风华录'
-      : canSearch
-        ? '搜索影片，例如：流浪地球'
-        : '当前站点不支持搜索'
+  const searchPlaceholder = canSearch ? '搜索影片' : '当前站点不支持搜索'
+  const selectedDisplayName = selectedSite
+    ? bootstrap.preferences.siteAliases[selectedSite.id]?.trim() || selectedSite.name
+    : 'MacBox'
 
   return (
     <div className="app-shell" data-testid="app-shell">
@@ -271,12 +271,16 @@ export default function App(): JSX.Element {
         selectedSiteId={bootstrap.selectedSiteId}
         onSelectSite={(id) => void handleSelectSite(id)}
         onOpenConfig={() => setConfigOpen(true)}
-        onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+        onUpdatePreferences={(patch) => {
+          void handleUpdatePreferences(patch).catch(() => undefined)
+        }}
       />
 
       <main className="main">
         <header className="topbar">
-          <div className="topbar-title">{selectedSite?.name ?? 'MacBox'}</div>
+          <div className="topbar-title" title={selectedSite?.name}>
+            {selectedDisplayName}
+          </div>
           <form className="search-form" onSubmit={handleSearchSubmit}>
             <input
               className="search-input"
@@ -300,24 +304,25 @@ export default function App(): JSX.Element {
             </div>
           )}
           {zeroCompatible && (
-            <div className="banner warn" data-testid="zero-compatible-warning">
-              当前已加载配置中没有协议兼容站点（0 个兼容）。默认选择已暂停，可切换到“全部”查看不支持原因，或打开“配置”刷新 / 导入包含兼容站点的配置。
+            <div
+              className="banner warn"
+              data-testid="zero-compatible-warning"
+              title="可切换到“全部”查看不支持原因，或在配置管理中刷新 / 启用其他配置。"
+            >
+              当前没有兼容站点，已暂停自动选择。
             </div>
           )}
           {actionError && <div className="banner error">{actionError}</div>}
 
           {noEnabledSites && (
             <div className="empty-state" data-testid="no-sites-state">
-              当前没有启用的站点。请点击左侧“配置”启用配置、添加远程配置或导入本地 TVBox JSON；
-              如果已有配置但加载失败，可在配置管理中查看原因并重试。
+              暂无启用站点。请在配置管理中添加或启用配置。
             </div>
           )}
 
           {!selectedSite && !noEnabledSites && (
             <div className="empty-state" data-testid="no-selection-state">
-              {zeroCompatible
-                ? '当前没有可自动选择的兼容站点。请从左侧“全部 / 不支持”查看站点并在配置管理中修复。'
-                : '未选择站点。请从左侧选择站点，或打开“配置”添加远程 / 本地配置。'}
+              {zeroCompatible ? '当前没有可选的兼容站点。' : '未选择站点，请从左侧选择。'}
             </div>
           )}
 
@@ -406,6 +411,7 @@ export default function App(): JSX.Element {
             applyBootstrap(next)
             return next
           }}
+          onUpdatePreferences={handleUpdatePreferences}
         />
       )}
     </div>

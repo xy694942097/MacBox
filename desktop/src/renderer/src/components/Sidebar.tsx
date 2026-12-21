@@ -1,4 +1,4 @@
-import {  useMemo, useState , type JSX } from 'react'
+import { useMemo, useState, type JSX } from 'react'
 import type { AppBootstrap, SiteView } from '../../../shared/ipc'
 import type {
   LibraryConfigMeta,
@@ -12,9 +12,11 @@ import {
   SourceLibraryQuery,
   buildSidebarGroups,
   effectiveSiteFilter,
-  sidebarFilterCounts
+  sidebarFilterCounts,
+  siteDisplayName
 } from '../../../core/sourceLibrary'
 import { compatibilityBadgeText, compatibilitySummaryText } from '../../../core/tvbox'
+import { Icon } from './Icon'
 
 interface SidebarProps {
   bootstrap: AppBootstrap
@@ -80,11 +82,12 @@ export function Sidebar({
         configId: site.configId,
         configName: site.configName,
         name: site.name,
+        ...(prefs.siteAliases[site.id] ? { alias: prefs.siteAliases[site.id] } : {}),
         key: site.key,
         api: site.api,
         isSupported: site.compatibility.kind !== 'unsupported'
       })),
-    [bootstrap.sites]
+    [bootstrap.sites, prefs.siteAliases]
   )
 
   const configMetas = useMemo<LibraryConfigMeta[]>(
@@ -110,12 +113,6 @@ export function Sidebar({
     [descriptors, configMetas, prefs, effectiveFilter, queryInput]
   )
 
-  const enabledLeafConfigs = bootstrap.configs.filter(
-    (config) => config.kind !== 'repository' && config.enabled
-  )
-  const supportedCount = counts.available
-  const unsupportedCount = counts.unsupported
-
   const hideSite = (siteId: string) => {
     if (prefs.hiddenSiteIds.includes(siteId)) return
     onUpdatePreferences({ hiddenSiteIds: [...prefs.hiddenSiteIds, siteId] })
@@ -132,6 +129,10 @@ export function Sidebar({
 
   const restoreRepo = (repoId: string) => {
     onUpdatePreferences({ hiddenRepoIds: prefs.hiddenRepoIds.filter((id) => id !== repoId) })
+  }
+
+  const restoreAllHidden = () => {
+    onUpdatePreferences({ hiddenSiteIds: [], hiddenRepoIds: [] })
   }
 
   const toggleRepoCollapsed = (configId: string) => {
@@ -152,6 +153,35 @@ export function Sidebar({
     })
   }
 
+  const hiddenRepos = useMemo(() => {
+    if (effectiveFilter !== 'hidden') return []
+    const byRepo = new Map<string, { repoId: string; name: string; siteCount: number }>()
+    for (const group of groups) {
+      if (!group.isHiddenRepo || !group.hiddenByRepoId) continue
+      const count = group.totalSupported + group.totalUnsupported
+      const existing = byRepo.get(group.hiddenByRepoId)
+      if (existing) {
+        existing.siteCount += count
+      } else {
+        byRepo.set(group.hiddenByRepoId, {
+          repoId: group.hiddenByRepoId,
+          name: group.hiddenRepoName ?? group.configName,
+          siteCount: count
+        })
+      }
+    }
+    return [...byRepo.values()]
+  }, [effectiveFilter, groups])
+
+  const hiddenSites = useMemo(() => {
+    if (effectiveFilter !== 'hidden') return []
+    return groups.flatMap((group) =>
+      group.isHiddenRepo
+        ? []
+        : group.entries.map((entry) => ({ entry, configName: group.configName }))
+    )
+  }, [effectiveFilter, groups])
+
   if (prefs.sidebarCollapsed) {
     return (
       <aside className="sidebar collapsed" data-testid="collapsed-sidebar">
@@ -164,7 +194,7 @@ export function Sidebar({
             aria-label="展开侧栏"
             data-testid="sidebar-expand"
           >
-            »
+            <Icon name="expand" />
           </button>
           <div className="brand-mark">M</div>
           <button
@@ -175,7 +205,7 @@ export function Sidebar({
             aria-label="配置管理"
             data-testid="open-config-collapsed"
           >
-            配
+            <Icon name="settings" />
           </button>
           <button
             type="button"
@@ -188,12 +218,14 @@ export function Sidebar({
             aria-label="外观设置"
             data-testid="appearance-button-collapsed"
           >
-            色
+            <Icon name="appearance" />
           </button>
         </div>
       </aside>
     )
   }
+
+  const hiddenCount = hiddenRepos.length + hiddenSites.length
 
   return (
     <aside className="sidebar" data-testid="sidebar">
@@ -202,7 +234,6 @@ export function Sidebar({
           <div className="brand-mark">M</div>
           <div className="brand-text">
             <div className="brand-name">MacBox</div>
-            <div className="brand-sub">Electron 桌面版 · 第三阶段</div>
           </div>
           <div className="brand-actions">
             <button
@@ -211,9 +242,10 @@ export function Sidebar({
               onClick={() => setAppearanceOpen((value) => !value)}
               title="外观与主题色"
               aria-label="外观与主题色"
+              aria-expanded={appearanceOpen}
               data-testid="appearance-button"
             >
-              外
+              <Icon name="appearance" />
             </button>
             <button
               type="button"
@@ -223,7 +255,7 @@ export function Sidebar({
               aria-label="折叠侧栏"
               data-testid="sidebar-collapse"
             >
-              «
+              <Icon name="collapse" />
             </button>
           </div>
         </div>
@@ -269,15 +301,10 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-section-title">
-        <span>站点列表</span>
+        <span>站点</span>
         <button type="button" onClick={onOpenConfig} data-testid="open-config">
           配置管理
         </button>
-      </div>
-      <div className="config-name" title={bootstrap.configs.map((config) => config.name).join(' / ')}>
-        {enabledLeafConfigs.length} 个启用配置 · {supportedCount} 个可用
-        {unsupportedCount > 0 ? ` · ${unsupportedCount} 个不支持` : ''}
-        {counts.hidden > 0 ? ` · ${counts.hidden} 个已隐藏` : ''}
       </div>
 
       <div className="sidebar-controls">
@@ -285,8 +312,9 @@ export function Sidebar({
           <input
             value={queryInput}
             onChange={(event) => setQueryInput(event.target.value)}
-            placeholder="筛选站点名称、key 或域名"
-            aria-label="筛选站点名称或域名"
+            placeholder="筛选站点"
+            title="按别名、原名、key、域名或地址筛选"
+            aria-label="筛选站点（支持别名、原名、key 或域名）"
             data-testid="site-filter-input"
           />
           {queryInput !== '' && (
@@ -330,30 +358,82 @@ export function Sidebar({
           ))}
         </div>
         {effectiveFilter !== prefs.siteFilterMode && (
-          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint">
-            当前配置没有协议兼容站点，已显示全部站点
+          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint" title="当前配置没有协议兼容站点，已自动显示全部站点">
+            无兼容站点，已显示全部
           </div>
         )}
       </div>
 
       <div className="site-list" data-testid="site-list">
-        {bootstrap.configs.length === 0 ? (
-          <div className="empty-state small">
-            还没有配置文件。打开“配置管理”添加远程配置或导入本地 JSON 后，站点会出现在这里。
-          </div>
+        {effectiveFilter === 'hidden' ? (
+          hiddenCount === 0 ? (
+            <div className="empty-state small">没有已隐藏的站点。</div>
+          ) : (
+            <div className="hidden-restore" data-testid="hidden-restore-list">
+              <div className="hidden-restore-head">
+                <span>已隐藏 {hiddenCount} 项</span>
+                <button type="button" className="text-button" onClick={restoreAllHidden} data-testid="hidden-restore-all">
+                  全部恢复
+                </button>
+              </div>
+              {hiddenRepos.map((item) => (
+                <div className="hidden-row" key={`repo-${item.repoId}`} data-testid={`hidden-repo-${item.repoId}`}>
+                  <div className="hidden-row-copy">
+                    <span className="hidden-row-name">{item.name}</span>
+                    <span className="hidden-row-meta">仓库 · {item.siteCount} 个站点</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn small ghost"
+                    onClick={() => restoreRepo(item.repoId)}
+                    data-testid={`repo-restore-${item.repoId}`}
+                  >
+                    恢复
+                  </button>
+                </div>
+              ))}
+              {hiddenSites.map(({ entry, configName }) => {
+                const site = siteById.get(entry.id)
+                if (!site) return null
+                const alias = entry.alias?.trim() ?? ''
+                const displayName = siteDisplayName(entry)
+                return (
+                  <div className="hidden-row" key={entry.id} data-testid={`hidden-site-${site.key || site.name}`}>
+                    <div className="hidden-row-copy">
+                      <span className="hidden-row-name">{displayName}</span>
+                      <span className="hidden-row-meta">
+                        {alias ? `${site.name} · ` : ''}
+                        {configName}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn small ghost"
+                      onClick={() => restoreSite(site.id)}
+                      title="恢复站点"
+                      aria-label={`恢复站点 ${displayName}`}
+                      data-testid={`site-restore-${site.key || site.name}`}
+                    >
+                      恢复
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        ) : bootstrap.configs.length === 0 ? (
+          <div className="empty-state small">暂无配置。打开“配置管理”添加或导入。</div>
         ) : bootstrap.sites.length === 0 ? (
-          <div className="empty-state small">当前没有启用的站点。请在配置管理中启用配置，或检查配置是否包含站点。</div>
+          <div className="empty-state small">暂无启用站点。请在配置管理中启用配置。</div>
         ) : groups.length === 0 ? (
           <div className="empty-state small">
             {queryInput.trim() !== ''
-              ? `没有匹配「${queryInput.trim()}」的站点。可以清空筛选或切换到“全部”。`
+              ? `没有匹配「${queryInput.trim()}」的站点`
               : effectiveFilter === 'available'
-                ? '当前没有未隐藏的可用站点。可切换到“全部”或“已隐藏”查看。'
+                ? '没有未隐藏的可用站点'
                 : effectiveFilter === 'unsupported'
-                  ? '没有不支持的站点。'
-                  : effectiveFilter === 'hidden'
-                    ? '没有已隐藏的站点或仓库。'
-                    : '当前没有可显示的站点。'}
+                  ? '没有不支持的站点'
+                  : '当前没有可显示的站点'}
           </div>
         ) : (
           groups.map((group) => {
@@ -369,12 +449,17 @@ export function Sidebar({
                       className="repo-collapse-toggle"
                       onClick={() => toggleRepoCollapsed(group.configId)}
                       aria-label={group.isCollapsed ? '展开分组' : '折叠分组'}
+                      aria-expanded={!group.isCollapsed}
+                      title={group.isCollapsed ? '展开分组' : '折叠分组'}
                       data-testid={`repo-collapse-${token}`}
                     >
-                      {group.isCollapsed ? '▸' : '▾'}
+                      <Icon name={group.isCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
                     </button>
                   )}
-                  <div className="repo-group-title" title={group.rootName ? `${group.configName} · 来自多仓 ${group.rootName}` : group.configName}>
+                  <div
+                    className="repo-group-title"
+                    title={group.rootName ? `${group.configName} · 来自多仓 ${group.rootName}` : group.configName}
+                  >
                     <span className="repo-group-name">{group.configName || label}</span>
                     <span className="repo-group-meta">
                       {group.isMultiRepoChild && group.rootName ? `${group.rootName} · ` : ''}
@@ -387,9 +472,11 @@ export function Sidebar({
                       type="button"
                       className="repo-action"
                       onClick={() => restoreRepo(group.hiddenByRepoId!)}
+                      title="恢复仓库"
+                      aria-label={`恢复仓库 ${group.hiddenRepoName ?? group.configName}`}
                       data-testid={`repo-restore-${token}`}
                     >
-                      恢复
+                      <Icon name="eye" size={13} />
                     </button>
                   ) : (
                     <button
@@ -397,20 +484,21 @@ export function Sidebar({
                       className="repo-action"
                       onClick={() => hideRepo(group.configId)}
                       title="隐藏此仓库的全部站点"
+                      aria-label={`隐藏仓库 ${group.configName}`}
                       data-testid={`repo-hide-${token}`}
                     >
-                      隐藏
+                      <Icon name="eye-off" size={13} />
                     </button>
                   )}
                 </div>
                 {group.lastError && (
-                  <div className="repo-error" data-testid={`repo-error-${token}`}>
-                    加载/刷新失败：{group.lastError}（已保留缓存配置）
+                  <div className="repo-error" title={group.lastError} data-testid={`repo-error-${token}`}>
+                    加载失败：{group.lastError}
                   </div>
                 )}
                 {group.isHiddenRepo ? (
                   <div className="repo-hidden-note">
-                    已隐藏仓库{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}，点击“恢复”重新显示。
+                    已隐藏仓库{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
                   </div>
                 ) : group.isCollapsed ? (
                   <div className="repo-collapsed-note" data-testid={`repo-collapsed-${token}`}>
@@ -422,47 +510,43 @@ export function Sidebar({
                       const site = siteById.get(entry.id)
                       if (!site) return null
                       const active = site.id === selectedSiteId
-                      const isHiddenView = effectiveFilter === 'hidden'
+                      const alias = entry.alias?.trim() ?? ''
+                      const displayName = siteDisplayName(entry)
+                      const tooltip = [
+                        displayName,
+                        alias !== '' ? `原名：${site.name}` : '',
+                        compatibilitySummaryText(site.compatibility),
+                        site.key ? `key：${site.key}` : '',
+                        site.api
+                      ]
+                        .filter((line) => line !== '')
+                        .join('\n')
                       return (
                         <div className="site-row" key={site.id}>
                           <button
                             type="button"
-                            className={`site-item${active ? ' active' : ''}`}
+                            className={`site-item${active ? ' active' : ''}${site.compatibility.kind === 'unsupported' ? ' unsupported' : ''}`}
                             onClick={() => onSelectSite(site.id)}
                             data-testid={`site-${site.key || site.name}`}
-                            title={`${site.name}\n${site.api}`}
+                            title={tooltip}
                           >
-                            <div className="site-item-top">
-                              <span className="site-name">{site.name}</span>
-                              <span className={siteBadgeClass(site)}>{compatibilityBadgeText(site.compatibility)}</span>
-                            </div>
-                            <div className="site-summary">{compatibilitySummaryText(site.compatibility)}</div>
+                            <span className="site-name">{displayName}</span>
+                            <span className={`${siteBadgeClass(site)} site-badge`}>
+                              {compatibilityBadgeText(site.compatibility)}
+                            </span>
                           </button>
                           <div className="site-row-actions">
-                            {isHiddenView ? (
-                              <button
-                                type="button"
-                                className="site-action"
-                                onClick={() => restoreSite(site.id)}
-                                title="恢复站点"
-                                aria-label={`恢复站点 ${site.name}`}
-                                data-testid={`site-restore-${site.key || site.name}`}
-                              >
-                                恢复
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="site-action"
-                                onClick={() => hideSite(site.id)}
-                                title="隐藏站点"
-                                aria-label={`隐藏站点 ${site.name}`}
-                                data-testid={`site-hide-${site.key || site.name}`}
-                              >
-                                隐藏
-                              </button>
-                            )}
-                            {prefs.sortMode === 'manual' && !isHiddenView && (
+                            <button
+                              type="button"
+                              className="site-action"
+                              onClick={() => hideSite(site.id)}
+                              title="隐藏站点"
+                              aria-label={`隐藏站点 ${displayName}`}
+                              data-testid={`site-hide-${site.key || site.name}`}
+                            >
+                              <Icon name="eye-off" size={13} />
+                            </button>
+                            {prefs.sortMode === 'manual' && (
                               <>
                                 <button
                                   type="button"
@@ -470,10 +554,10 @@ export function Sidebar({
                                   disabled={index === 0}
                                   onClick={() => moveSite(group.configId, site.id, 'up', visibleIds)}
                                   title="上移"
-                                  aria-label={`上移站点 ${site.name}`}
+                                  aria-label={`上移站点 ${displayName}`}
                                   data-testid={`site-move-up-${site.key || site.name}`}
                                 >
-                                  ↑
+                                  <Icon name="arrow-up" size={13} />
                                 </button>
                                 <button
                                   type="button"
@@ -481,10 +565,10 @@ export function Sidebar({
                                   disabled={index === group.entries.length - 1}
                                   onClick={() => moveSite(group.configId, site.id, 'down', visibleIds)}
                                   title="下移"
-                                  aria-label={`下移站点 ${site.name}`}
+                                  aria-label={`下移站点 ${displayName}`}
                                   data-testid={`site-move-down-${site.key || site.name}`}
                                 >
-                                  ↓
+                                  <Icon name="arrow-down" size={13} />
                                 </button>
                               </>
                             )}
@@ -500,10 +584,17 @@ export function Sidebar({
         )}
       </div>
 
-      <div className="sidebar-footer">
-        预置真实源自动加载；支持远程 / 本地 TVBox 配置、FongMi 多仓与失败缓存恢复。不登录、不转存、不写入或删除云盘文件；播放器仍为 HTML5 +
-        hls.js（MP4/M3U8），MKV/ASS 等明确不支持。
-      </div>
+      <footer className="sidebar-footer">
+        <details className="sidebar-help">
+          <summary>
+            <Icon name="help" size={13} />
+            <span>关于与格式支持</span>
+          </summary>
+          <div className="sidebar-help-body">
+            预置真实源自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。不登录、不转存、不写入云盘；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
+          </div>
+        </details>
+      </footer>
     </aside>
   )
 }
