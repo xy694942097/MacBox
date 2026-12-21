@@ -1,10 +1,11 @@
-import {  useEffect, useState , type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import type { CMSVideoDetail, CMSVideoSummary } from '../../../core/cmsModels'
-import { classifyMediaURL, mediaFormatBadge, resolveMediaURL } from '../../../core/media'
+import { classifyMediaURL, resolveMediaURL } from '../../../core/media'
 import { huyaEpisodeRoom } from '../../../core/huya'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
+import { EpisodeGrid, type EpisodePresentation } from './EpisodeGrid'
 import { Icon } from './Icon'
 
 function isWoggEpisode(rawURL: string): boolean {
@@ -15,25 +16,23 @@ function episodeIsPlayable(rawURL: string): boolean {
   return !!huyaEpisodeRoom(rawURL) || isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
 }
 
-function episodePresentation(rawURL: string): { playable: boolean; badge: string; tooltip: string } {
+function episodePresentation(rawURL: string): EpisodePresentation {
   if (huyaEpisodeRoom(rawURL)) {
-    return { playable: true, badge: 'HLS', tooltip: '播放时获取虎牙公开直播地址' }
+    return { playable: true, tooltip: '播放时获取虎牙公开直播地址' }
   }
   if (isWoggEpisode(rawURL)) {
     return {
       playable: true,
-      badge: '云盘',
       tooltip: '云盘公开分享选集，播放时解析临时播放地址'
     }
   }
   const resolved = resolveMediaURL(rawURL)
   if (resolved.ok) {
-    return { playable: true, badge: mediaFormatBadge(resolved.format), tooltip: rawURL }
+    return { playable: true, tooltip: rawURL }
   }
   const format = classifyMediaURL(rawURL)
   return {
     playable: false,
-    badge: mediaFormatBadge(format),
     tooltip: format.kind === 'unsupported' ? format.reason : '当前格式不可播放'
   }
 }
@@ -42,6 +41,7 @@ interface DetailViewProps {
   site: SiteView
   summary: CMSVideoSummary
   detail: CMSVideoDetail | null
+  currentEpisode?: { sourceIndex: number; episodeIndex: number } | null
   loading: boolean
   error?: string
   onBack: () => void
@@ -59,19 +59,24 @@ export function DetailView({
   site,
   summary,
   detail,
+  currentEpisode,
   loading,
   error,
   onBack,
   onPlayEpisode
 }: DetailViewProps): JSX.Element {
-  const [sourceIndex, setSourceIndex] = useState(0)
+  const [sourceIndex, setSourceIndex] = useState(currentEpisode?.sourceIndex ?? 0)
 
   useEffect(() => {
-    setSourceIndex(detail ? pickDefaultSource(detail) : 0)
-  }, [detail])
+    const currentSource =
+      currentEpisode && detail?.playSources[currentEpisode.sourceIndex] ? currentEpisode.sourceIndex : undefined
+    setSourceIndex(currentSource ?? (detail ? pickDefaultSource(detail) : 0))
+  }, [detail, currentEpisode])
 
   const info = detail?.summary ?? summary
   const source = detail?.playSources[sourceIndex]
+  const selectedEpisodeIndex =
+    currentEpisode?.sourceIndex === sourceIndex ? currentEpisode.episodeIndex : undefined
   const unsupportedEpisodes = source
     ? source.episodes.filter((episode) => !episodeIsPlayable(episode.rawURL))
     : []
@@ -188,28 +193,15 @@ export function DetailView({
               <div className="detail-block">
                 <h3>{site.compatibility.kind === 'huyaLive' ? '直播' : '选集'}</h3>
                 {source && (
-                  <div className="episode-grid" data-testid="episode-grid">
-                    {source.episodes.map((episode, episodeIndex) => {
-                      const present = episodePresentation(episode.rawURL)
-                      return (
-                        <button
-                          key={episode.id}
-                          type="button"
-                          className="episode-button"
-                          disabled={!present.playable}
-                          title={present.tooltip}
-                          onClick={() => onPlayEpisode(sourceIndex, episodeIndex)}
-                          data-testid="episode-button"
-                          data-playable={present.playable ? 'true' : 'false'}
-                        >
-                          <span className="episode-title">{episode.title}</span>
-                          <span className={`episode-format${present.playable ? '' : ' bad'}`}>
-                            {present.badge}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <EpisodeGrid
+                    episodes={source.episodes}
+                    resetKey={`${site.id}:${detail.summary.id}:${sourceIndex}`}
+                    selectedEpisodeIndex={selectedEpisodeIndex}
+                    getPresentation={(episode) => episodePresentation(episode.rawURL)}
+                    onSelect={(episodeIndex) => onPlayEpisode(sourceIndex, episodeIndex)}
+                    buttonTestId="episode-button"
+                    gridTestId="episode-grid"
+                  />
                 )}
                 {unsupportedEpisodes.length > 0 && (
                   <div className="banner warn" style={{ marginTop: 10, marginBottom: 0 }} data-testid="unsupported-episodes">

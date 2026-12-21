@@ -23,5 +23,6 @@
     "tests/**/*.ts",
     "electron.vite.config.ts",
     "vitest.config.mts"
-  ]
+  ],
+  "exclude": ["tests/episodeGrid.test.ts"]
 }

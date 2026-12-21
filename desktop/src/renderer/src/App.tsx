@@ -868,6 +868,7 @@ export default function App(): JSX.Element {
               site={detailSite}
               summary={selectedSummary}
               detail={detail}
+              currentEpisode={playerState}
               loading={detailLoading}
               error={detailError}
               onBack={() => setView('browse')}

@@ -30,6 +30,7 @@ import {
 } from '../../../core/playerChrome'
 import { PLAYBACK_RATE_OPTIONS } from '../../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from '../utils'
+import { EpisodeGrid } from './EpisodeGrid'
 import { Icon } from './Icon'
 
 interface PlayerViewProps {
@@ -867,36 +868,28 @@ export function PlayerView({
               <span className="player-info-label">选集</span>
               <span className="player-info-count">{source.episodes.length}</span>
             </div>
-            <div className="episode-grid player-episode-grid">
-              {source.episodes.map((item, index) => {
+            <EpisodeGrid
+              episodes={source.episodes}
+              resetKey={`${site.id}:${detail.summary.id}:${safeSourceIndex}`}
+              selectedEpisodeIndex={safeEpisodeIndex}
+              getPresentation={(item) => {
                 const itemWogg = isWoggEpisode(item.rawURL)
                 const itemFormat: MediaFormat = isHuya ? { kind: 'm3u8' } : classifyMediaURL(item.rawURL)
                 const playable = itemWogg || itemFormat.kind !== 'unsupported'
-                const active = index === safeEpisodeIndex
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`episode-button${active ? ' active' : ''}`}
-                    disabled={!playable}
-                    title={
-                      itemWogg
-                        ? '云盘公开分享选集，播放时解析临时播放地址'
-                        : playable
-                          ? isHuya ? '观看虎牙直播' : item.rawURL
-                          : itemFormat.reason
-                    }
-                    onClick={() => onNavigate(safeSourceIndex, index)}
-                    data-testid="player-episode-button"
-                  >
-                    <span className="episode-title">{item.title}</span>
-                    <span className={`episode-format${playable ? '' : ' bad'}`}>
-                      {itemWogg ? '云盘' : mediaFormatBadge(itemFormat)}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
+                return {
+                  playable,
+                  tooltip: itemWogg
+                    ? '云盘公开分享选集，播放时解析临时播放地址'
+                    : playable
+                      ? isHuya ? '观看虎牙直播' : item.rawURL
+                      : itemFormat.reason
+                }
+              }}
+              onSelect={(index) => onNavigate(safeSourceIndex, index)}
+              buttonTestId="player-episode-button"
+              gridTestId="player-episode-grid"
+              className="player-episode-grid"
+            />
           </div>
 
           <div className="player-format-row">
