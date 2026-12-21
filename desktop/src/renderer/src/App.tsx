@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import type { AppBootstrap, SiteView } from '../../shared/ipc'
+import type { AppBootstrap, CloudAuthStatusView, SiteView } from '../../shared/ipc'
 import type { SourceLibraryPreferencesPatch } from '../../core/sourceLibrary'
 import type {
   PlaybackHistoryEntry,
@@ -21,6 +21,7 @@ import { DetailView } from './components/DetailView'
 import { PlayerView } from './components/PlayerView'
 import { ConfigModal } from './components/ConfigModal'
 import { Icon } from './components/Icon'
+import { CloudLoginModal } from './components/CloudLoginModal'
 import { formatTime, toErrorMessage } from './utils'
 
 type ViewName = 'browse' | 'detail' | 'player'
@@ -70,6 +71,8 @@ export default function App(): JSX.Element {
   const [searchWarning, setSearchWarning] = useState<string | undefined>()
   const [searchScopeOpen, setSearchScopeOpen] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
+  const [cloudLoginOpen, setCloudLoginOpen] = useState(false)
+  const [cloudAuthStatus, setCloudAuthStatus] = useState<CloudAuthStatusView | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [searchHistoryOpen, setSearchHistoryOpen] = useState(false)
   const [searchHistoryIndex, setSearchHistoryIndex] = useState(-1)
@@ -166,6 +169,20 @@ export default function App(): JSX.Element {
     }
   }, [])
 
+  // Load redacted cloud login status for the topbar entry (never any credential material).
+  useEffect(() => {
+    let cancelled = false
+    api
+      .cloudAuthStatus()
+      .then((next) => {
+        if (!cancelled) setCloudAuthStatus(next)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   // Apply and persist-aware appearance (system/light/dark + curated accent).
   useEffect(() => {
     if (!bootstrap) return
@@ -222,9 +239,9 @@ export default function App(): JSX.Element {
   const siteBaseURL =
     selectedSite?.compatibility.kind === 'appleCMSJSON' ? selectedSite.compatibility.baseURL : ''
 
-  // Load categories for the current Apple CMS site.
+  const canBrowse = siteKind === 'appleCMSJSON' || siteKind === 'huyaLive'
   useEffect(() => {
-    if (!siteId || siteKind !== 'appleCMSJSON') {
+    if (!siteId || !canBrowse) {
       setCategories([])
       return
     }
@@ -240,13 +257,12 @@ export default function App(): JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [siteId, siteKind, siteBaseURL, reloadKey])
+  }, [siteId, canBrowse, siteBaseURL, reloadKey])
 
   // Browse the current repository, or aggregate every eligible repository in the selected sources.
   useEffect(() => {
     const isSearch = searchKeyword !== ''
-    const isAppleCMS = siteKind === 'appleCMSJSON'
-    if (!siteId || (!isSearch && !isAppleCMS) || (isSearch && effectiveSourceIds.length === 0)) {
+    if (!siteId || (!isSearch && !canBrowse) || (isSearch && effectiveSourceIds.length === 0)) {
       setListPage(null)
       setListLoading(false)
       setListError(isSearch && siteId ? '所选源中没有支持搜索的仓。' : undefined)
@@ -292,7 +308,7 @@ export default function App(): JSX.Element {
       cancelled = true
       if (isSearch) void api.cancelScopedSearch().catch(() => undefined)
     }
-  }, [siteId, siteKind, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey, effectiveSourceKey])
+  }, [siteId, siteKind, canBrowse, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey, effectiveSourceKey])
 
   useEffect(() => {
     setSelectedCategoryId('')
@@ -472,9 +488,7 @@ export default function App(): JSX.Element {
   const noEnabledSites = bootstrap.sites.length === 0
   const canSearch = effectiveSourceIds.length > 0
   const searchPlaceholder = canSearch ? `搜索 ${scopedRepositoryCount} 个仓` : '所选源中没有支持搜索的仓'
-  const selectedDisplayName = selectedSite
-    ? bootstrap.preferences.siteAliases[selectedSite.id]?.trim() || selectedSite.name
-    : 'MacBox'
+  const selectedDisplayName = selectedSite ? selectedSite.name : 'MacBox'
 
   return (
     <div className="app-shell" data-testid="app-shell">
@@ -749,6 +763,20 @@ export default function App(): JSX.Element {
               </div>
             )}
           </div>
+          <button
+            type="button"
+            className="btn small cloud-login-trigger"
+            onClick={() => setCloudLoginOpen(true)}
+            title="云盘官方扫码登录（凭证仅保存在系统安全存储）"
+            aria-label="打开云盘官方扫码登录"
+            data-testid="open-cloud-login"
+          >
+            <span
+              className={`cloud-login-dot${cloudAuthStatus?.quark.loggedIn ? ' on' : ''}`}
+              aria-hidden="true"
+            />
+            {cloudAuthStatus?.quark.loggedIn ? '夸克已登录' : '云盘登录'}
+          </button>
         </header>
 
         <div className="content">
@@ -836,6 +864,13 @@ export default function App(): JSX.Element {
         </div>
       </main>
 
+      {cloudLoginOpen && (
+        <CloudLoginModal
+          onClose={() => setCloudLoginOpen(false)}
+          onStatusChange={setCloudAuthStatus}
+        />
+      )}
+
       {configOpen && (
         <ConfigModal
           bootstrap={bootstrap}
@@ -860,8 +895,8 @@ export default function App(): JSX.Element {
             applyBootstrap(next)
             return next
           }}
-          onAddRemote={async (url) => {
-            const next = await api.addRemoteConfig(url)
+          onAddRemote={async (url, alias) => {
+            const next = await api.addRemoteConfig(url, alias)
             applyBootstrap(next)
             return next
           }}

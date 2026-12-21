@@ -19,10 +19,19 @@ interface BrowseViewProps {
   onPageChange: (page: number) => void
 }
 
-function Poster({ siteId, summary }: { siteId: string; summary: CMSVideoSummary }): JSX.Element {
+function Poster({
+  siteId,
+  direct,
+  summary
+}: {
+  siteId: string
+  direct: boolean
+  summary: CMSVideoSummary
+}): JSX.Element {
   return (
     <CachedPoster
       siteId={siteId}
+      direct={direct}
       summary={summary}
       className="poster"
       fallbackClassName="poster-fallback"
@@ -108,7 +117,7 @@ export function BrowseView({
             ? `搜索 “${keyword}”`
             : selectedCategoryId !== ''
               ? categories.find((category) => category.id === selectedCategoryId)?.name ?? '分类内容'
-              : '最新内容'}
+              : site.compatibility.kind === 'huyaLive' ? '正在直播' : '最新内容'}
         </div>
         <div className="section-meta">
           {loading ? (
@@ -156,7 +165,11 @@ export function BrowseView({
                 title={summary.name}
               >
                 <div className="poster-frame">
-                  <Poster siteId={repositoryId} summary={summary} />
+                  <Poster
+                    siteId={repositoryId}
+                    direct={!scoped && site.compatibility.kind === 'huyaLive'}
+                    summary={summary}
+                  />
                   <span className="poster-play" aria-hidden="true">
                     <Icon name="play" size={16} />
                   </span>

@@ -22,13 +22,16 @@
     "verify:cache": "npm run build && node scripts/verify-cache-smoke.mjs",
     "dist:mac": "npm run build && electron-builder --mac --publish never",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
-    "verify:phase3": "npm run build && node scripts/verify-phase3.mjs"
+    "verify:phase3": "npm run build && node scripts/verify-phase3.mjs",
+    "verify:cloud-login": "npm run build && node scripts/verify-cloud-login-ui.mjs"
   },
   "dependencies": {
-    "hls.js": "^1.7.4"
+    "hls.js": "^1.7.4",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

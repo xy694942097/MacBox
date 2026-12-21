@@ -47,7 +47,12 @@ export const IPC_CHANNELS = {
   cmsResolvePlayback: 'macbox:cms:resolve-playback',
   cmsPoster: 'macbox:cms:poster',
   cacheStats: 'macbox:cache:stats',
-  clearCache: 'macbox:cache:clear'
+  clearCache: 'macbox:cache:clear',
+  cloudAuthStatus: 'macbox:cloud:auth-status',
+  cloudQuarkQrStart: 'macbox:cloud:quark-qr-start',
+  cloudQuarkQrPoll: 'macbox:cloud:quark-qr-poll',
+  cloudQuarkQrCancel: 'macbox:cloud:quark-qr-cancel',
+  cloudQuarkLogout: 'macbox:cloud:quark-logout'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
@@ -169,7 +174,7 @@ export interface CacheStatsView {
 }
 
 export interface ResolvedPlaybackView {
-  provider: CloudDriveProviderKind
+  provider: CloudDriveProviderKind | 'huya'
   /** Temporary official playback URL. Kept in renderer memory, never logged. */
   url: string
   format: MediaFormat
@@ -185,11 +190,46 @@ export interface ResolvedPlaybackView {
   officialPreviewNotice: string
 }
 
+export interface CloudProviderAuthView {
+  provider: CloudDriveProviderKind
+  displayName: string
+  loggedIn: boolean
+  configured: boolean
+  /** ISO timestamp; never contains credential material. */
+  savedAt?: string
+  expiresAt?: string
+  message?: string
+}
+
+export interface CloudAuthStatusView {
+  quark: CloudProviderAuthView
+  /** Write operations (save/transfer/delete) are never performed by these login APIs. */
+  writeOperationsEnabled: false
+  /** Saving a public-share file to the owner's drive requires a separate flow. */
+  transferConfirmationRequired: true
+}
+
+export interface CloudQrLoginStartView {
+  provider: 'quark'
+  /** Official login URL to render locally as a QR code; transient, never logged. */
+  loginURL: string
+  createdAt: string
+  expiresInSeconds: number
+  instructions: string
+}
+
+export interface CloudQrLoginPollView {
+  provider: 'quark'
+  state: 'waiting' | 'scanned' | 'authorized' | 'expired'
+  message: string
+  savedAt?: string
+}
+
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 export interface MacBoxBridge {
   bootstrap(): Promise<AppBootstrap>
-  addRemoteConfig(url: string): Promise<AppBootstrap>
+  addRemoteConfig(url: string, alias?: string): Promise<AppBootstrap>
   importLocalConfig(): Promise<AppBootstrap>
   refreshConfigs(): Promise<AppBootstrap>
   refreshConfig(configId: string): Promise<AppBootstrap>
@@ -214,5 +254,10 @@ export interface MacBoxBridge {
   cmsPoster(query: CMSPosterQuery): Promise<CMSPosterView>
   cacheStats(): Promise<CacheStatsView>
   clearCache(): Promise<CacheStatsView>
+  cloudAuthStatus(): Promise<CloudAuthStatusView>
+  cloudQuarkQrStart(): Promise<CloudQrLoginStartView>
+  cloudQuarkQrPoll(): Promise<CloudQrLoginPollView>
+  cloudQuarkQrCancel(): Promise<CloudAuthStatusView>
+  cloudQuarkLogout(): Promise<CloudAuthStatusView>
   readonly platform: string
 }

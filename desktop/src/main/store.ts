@@ -30,10 +30,12 @@ import {
   TVBoxSite,
   applySourceLibraryPreferencesPatch,
   applyPlaybackPreferencesPatch,
+  classifySite,
   configParentMap,
   createFetchHttpClient,
   defaultPlaybackPreferences,
   isSupportedSite,
+  normalizeConfigAlias,
   normalizePlaybackHistory,
   normalizePlaybackPreferences,
   normalizeSearchHistory,
@@ -168,6 +170,12 @@ function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string }): Sto
     raw.kind === 'preset' || raw.kind === 'local' || raw.kind === 'remote' ? raw.kind : 'remote'
   const role: StoredConfig['role'] = raw.role === 'repository' ? 'repository' : 'config'
   const sites = Array.isArray(raw.sites) ? cloneSiteArray(raw.sites as TVBoxSite[]) : []
+  // Older installs persisted this JS rule as unsupported. Keep its identity and selection.
+  for (const site of sites) {
+    if (site.type === '3' && (site.compatibility.kind === 'unsupported' || site.compatibility.kind === 'huyaLive')) {
+      site.compatibility = classifySite(site.key, site.type, site.api, site.jar, site.ext)
+    }
+  }
   const stored: StoredConfig = {
     id: raw.id,
     name: typeof raw.name === 'string' && raw.name.trim() !== '' ? raw.name : '未命名配置',
@@ -391,12 +399,17 @@ export class StateStore {
   }
 
   scopedSearchInputs(): { sources: SearchSourceInput[]; repositories: SearchRepositoryInput[] } {
+    const aliases = this.getPreferences().configAliases
     return {
-      sources: this.state.configs.map((config) => ({
-        id: config.id,
-        name: config.name,
-        ...(config.parentId ? { parentId: config.parentId } : {})
-      })),
+      sources: this.state.configs.map((config) => {
+        const alias = aliases[config.id]?.trim()
+        return {
+          id: config.id,
+          name: config.name,
+          ...(alias ? { alias } : {}),
+          ...(config.parentId ? { parentId: config.parentId } : {})
+        }
+      }),
       repositories: this.allSites().map(({ config, index, site }) => ({
         id: siteEntryId(config.id, index, site),
         configId: config.id,
@@ -417,6 +430,8 @@ export class StateStore {
       }
       if (config.parentId) meta.parentId = config.parentId
       if (config.lastError) meta.lastError = config.lastError
+      if (config.url) meta.url = config.url
+      if (config.fileName) meta.fileName = config.fileName
       return meta
     })
   }
@@ -495,6 +510,7 @@ export class StateStore {
   }
 
   getConfigViews(): ConfigView[] {
+    const aliases = this.getPreferences().configAliases
     return this.state.configs.map((config) => {
       const supported = config.sites.filter(isSupportedSite).length
       const view: ConfigView = {
@@ -509,6 +525,8 @@ export class StateStore {
         supportedCount: supported,
         unsupportedCount: config.sites.length - supported
       }
+      const alias = aliases[config.id]?.trim()
+      if (alias) view.alias = alias
       if (config.author !== undefined) view.author = config.author
       if (config.parentId !== undefined) view.parentId = config.parentId
       if (config.url !== undefined) view.url = config.url
@@ -530,7 +548,7 @@ export class StateStore {
         siteOrderByRepo: Object.fromEntries(
           Object.entries(this.state.preferences?.siteOrderByRepo ?? {}).map(([key, value]) => [key, [...value]])
         ),
-        siteAliases: { ...(this.state.preferences?.siteAliases ?? {}) }
+        configAliases: { ...(this.state.preferences?.configAliases ?? {}) }
       },
       playbackPreferences: { ...this.state.playbackPreferences },
       searchHistory: this.state.searchHistory.map((entry) => ({ ...entry })),
@@ -633,8 +651,9 @@ export class StateStore {
     prefs.hiddenRepoIds = prefs.hiddenRepoIds.filter((id) => !ids.has(id))
     prefs.collapsedRepoIds = prefs.collapsedRepoIds.filter((id) => !ids.has(id))
     prefs.hiddenSiteIds = prefs.hiddenSiteIds.filter((id) => !removedSiteIds.has(id))
+    prefs.searchSourceIds = prefs.searchSourceIds.filter((id) => !ids.has(id))
     for (const id of ids) delete prefs.siteOrderByRepo[id]
-    for (const siteId of removedSiteIds) delete prefs.siteAliases[siteId]
+    for (const id of ids) delete prefs.configAliases[id]
   }
 
   async removeConfig(configId: string): Promise<void> {
@@ -931,7 +950,7 @@ export class StateStore {
     return replacement
   }
 
-  async addRemoteConfig(rawUrl: string): Promise<void> {
+  async addRemoteConfig(rawUrl: string, rawAlias?: string): Promise<void> {
     let url: URL
     try {
       url = new URL(rawUrl.trim())
@@ -951,7 +970,15 @@ export class StateStore {
     const existingRoot = this.state.configs.find(
       (config) => !config.parentId && config.kind !== 'preset' && config.url && sameRemoteUrl(config.url, urlString)
     )
-    this.installRootNode(rootNode, 'remote', { url: urlString }, existingRoot)
+    const replacement = this.installRootNode(rootNode, 'remote', { url: urlString }, existingRoot)
+    const alias = normalizeConfigAlias(rawAlias)
+    if (alias !== '') {
+      const preferences = this.getPreferences()
+      this.state.preferences = {
+        ...preferences,
+        configAliases: { ...preferences.configAliases, [replacement[0].id]: alias }
+      }
+    }
     this.reconcileSelection()
     await this.persist()
   }

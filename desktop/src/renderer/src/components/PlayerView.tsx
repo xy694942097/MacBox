@@ -14,6 +14,7 @@ import {
   resolveMediaURL,
   type MediaFormat
 } from '../../../core/media'
+import { huyaEpisodeRoom } from '../../../core/huya'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { ResolvedPlaybackView, SiteView } from '../../../shared/ipc'
 import { Html5PlaybackEngine } from '../playback/Html5PlaybackEngine'
@@ -56,6 +57,7 @@ const STATE_LABELS: Record<PlaybackSnapshot['state'], string> = {
 const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4]
 
 const PROVIDER_LABELS: Record<string, string> = {
+  huya: '虎牙',
   quark: '夸克网盘',
   aliyun: '阿里云盘',
   uc: 'UC网盘'
@@ -66,7 +68,7 @@ function isWoggEpisode(rawURL: string): boolean {
 }
 
 function episodeIsPlayable(rawURL: string): boolean {
-  return isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
+  return !!huyaEpisodeRoom(rawURL) || isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
 }
 
 export function PlayerView({
@@ -293,12 +295,12 @@ export function PlayerView({
     setLocalError(undefined)
     setResolvedInfo(null)
     setResolving(false)
-    const isWogg = isWoggEpisode(episode.rawURL)
+    const needsResolution = isWoggEpisode(episode.rawURL) || site.compatibility.kind === 'huyaLive'
     const run = async () => {
       try {
         let url: string
         let format: MediaFormat
-        if (isWogg) {
+        if (needsResolution) {
           setResolving(true)
           const result = await window.macbox.cmsResolvePlayback({
             siteId: site.id,
@@ -338,7 +340,7 @@ export function PlayerView({
     return () => {
       cancelled = true
     }
-  }, [engine, site.id, source?.id, episode?.id, episode?.rawURL, retryToken])
+  }, [engine, site.id, site.compatibility.kind, source?.id, episode?.id, episode?.rawURL, retryToken])
 
   const togglePlay = () => {
     if (snapshot.state === 'playing') {
@@ -543,12 +545,13 @@ export function PlayerView({
     )
   }
 
+  const isHuya = site.compatibility.kind === 'huyaLive'
   const isWogg = isWoggEpisode(episode.rawURL)
   const format: MediaFormat =
-    resolvedInfo?.format ?? (isWogg ? { kind: 'httpOther' } : classifyMediaURL(episode.rawURL))
+    resolvedInfo?.format ?? (isHuya ? { kind: 'm3u8' } : isWogg ? { kind: 'httpOther' } : classifyMediaURL(episode.rawURL))
   const errorText = snapshot.error ?? localError
   const statusText =
-    errorText ?? (resolving ? '正在解析云盘公开分享播放地址…' : STATE_LABELS[snapshot.state])
+    errorText ?? (resolving ? '正在获取播放地址…' : STATE_LABELS[snapshot.state])
   const engineCaps = engine.capabilities()
   const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
   const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0
@@ -578,6 +581,11 @@ export function PlayerView({
         </div>
       </div>
 
+      {isHuya && errorText && (
+        <div className="banner warn">
+          应用内直播未能播放。<a href={`https://www.huya.com/${detail.summary.id}`} target="_blank" rel="noreferrer">在虎牙官网观看</a>
+        </div>
+      )}
       {resolvedInfo?.officialPreviewNotice && (
         <div className="banner warn" data-testid="preview-notice" style={{ marginBottom: 12 }}>
           {resolvedInfo.officialPreviewNotice}
@@ -844,7 +852,7 @@ export function PlayerView({
             <div className="episode-grid player-episode-grid">
               {source.episodes.map((item, index) => {
                 const itemWogg = isWoggEpisode(item.rawURL)
-                const itemFormat = classifyMediaURL(item.rawURL)
+                const itemFormat: MediaFormat = isHuya ? { kind: 'm3u8' } : classifyMediaURL(item.rawURL)
                 const playable = itemWogg || itemFormat.kind !== 'unsupported'
                 const active = index === safeEpisodeIndex
                 return (
@@ -857,7 +865,7 @@ export function PlayerView({
                       itemWogg
                         ? '云盘公开分享选集，播放时解析临时播放地址'
                         : playable
-                          ? item.rawURL
+                          ? isHuya ? '观看虎牙直播' : item.rawURL
                           : itemFormat.reason
                     }
                     onClick={() => onNavigate(safeSourceIndex, index)}
@@ -924,7 +932,7 @@ export function PlayerView({
             <div className="player-tech-body">
               <div className="player-info-row">
                 <span className="player-info-label">播放地址</span>
-                {isWogg ? (
+                {isWogg || isHuya ? (
                   <div className="player-url">
                     {resolvedInfo
                       ? `${PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider} · 临时地址已隐藏`

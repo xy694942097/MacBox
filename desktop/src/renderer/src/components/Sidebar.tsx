@@ -12,8 +12,7 @@ import {
   SourceLibraryQuery,
   buildSidebarGroups,
   effectiveSiteFilter,
-  sidebarFilterCounts,
-  siteDisplayName
+  sidebarFilterCounts
 } from '../../../core/sourceLibrary'
 import { compatibilityBadgeText, compatibilitySummaryText } from '../../../core/tvbox'
 import { Icon } from './Icon'
@@ -53,7 +52,7 @@ const ACCENT_THEMES: Array<{ accent: AppBootstrap['preferences']['accentTheme'];
 ]
 
 function siteBadgeClass(site: SiteView): string {
-  if (site.compatibility.kind === 'appleCMSJSON') return 'badge ok'
+  if (site.compatibility.kind === 'appleCMSJSON' || site.compatibility.kind === 'huyaLive') return 'badge ok'
   if (site.compatibility.kind === 'woggCloud') return 'badge warn'
   return 'badge bad'
 }
@@ -82,12 +81,11 @@ export function Sidebar({
         configId: site.configId,
         configName: site.configName,
         name: site.name,
-        ...(prefs.siteAliases[site.id] ? { alias: prefs.siteAliases[site.id] } : {}),
         key: site.key,
         api: site.api,
         isSupported: site.compatibility.kind !== 'unsupported'
       })),
-    [bootstrap.sites, prefs.siteAliases]
+    [bootstrap.sites]
   )
 
   const configMetas = useMemo<LibraryConfigMeta[]>(
@@ -98,7 +96,9 @@ export function Sidebar({
         parentId: config.parentId,
         enabled: config.enabled,
         isRepository: config.kind === 'repository',
-        lastError: config.lastError
+        lastError: config.lastError,
+        ...(config.url ? { url: config.url } : {}),
+        ...(config.fileName ? { fileName: config.fileName } : {})
       })),
     [bootstrap.configs]
   )
@@ -155,17 +155,20 @@ export function Sidebar({
 
   const hiddenRepos = useMemo(() => {
     if (effectiveFilter !== 'hidden') return []
-    const byRepo = new Map<string, { repoId: string; name: string; siteCount: number }>()
+    const byRepo = new Map<string, { repoId: string; name: string; sourceHint?: string; siteCount: number }>()
     for (const group of groups) {
       if (!group.isHiddenRepo || !group.hiddenByRepoId) continue
       const count = group.totalSupported + group.totalUnsupported
+      const sourceHint = group.hiddenRepoSourceHint
       const existing = byRepo.get(group.hiddenByRepoId)
       if (existing) {
         existing.siteCount += count
+        if (!existing.sourceHint && sourceHint) existing.sourceHint = sourceHint
       } else {
         byRepo.set(group.hiddenByRepoId, {
           repoId: group.hiddenByRepoId,
           name: group.hiddenRepoName ?? group.configName,
+          ...(sourceHint ? { sourceHint } : {}),
           siteCount: count
         })
       }
@@ -178,7 +181,11 @@ export function Sidebar({
     return groups.flatMap((group) =>
       group.isHiddenRepo
         ? []
-        : group.entries.map((entry) => ({ entry, configName: group.configName }))
+        : group.entries.map((entry) => ({
+            entry,
+            configName: group.configName,
+            configHint: group.configNameDuplicate ? group.configSourceHint : undefined
+          }))
     )
   }, [effectiveFilter, groups])
 
@@ -319,8 +326,8 @@ export function Sidebar({
             value={queryInput}
             onChange={(event) => setQueryInput(event.target.value)}
             placeholder="筛选仓"
-            title="按别名、原名、key、域名或地址筛选"
-            aria-label="筛选仓（支持别名、原名、key 或域名）"
+            title="按仓名、key、域名或地址筛选"
+            aria-label="筛选仓（支持仓名、key 或域名）"
             data-testid="site-filter-input"
           />
           {queryInput !== '' && (
@@ -386,7 +393,9 @@ export function Sidebar({
                 <div className="hidden-row" key={`repo-${item.repoId}`} data-testid={`hidden-repo-${item.repoId}`}>
                   <div className="hidden-row-copy">
                     <span className="hidden-row-name">{item.name}</span>
-                    <span className="hidden-row-meta">配置 · {item.siteCount} 个仓</span>
+                    <span className="hidden-row-meta">
+                      配置{item.sourceHint ? ` · ${item.sourceHint}` : ''} · {item.siteCount} 个仓
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -398,18 +407,17 @@ export function Sidebar({
                   </button>
                 </div>
               ))}
-              {hiddenSites.map(({ entry, configName }) => {
+              {hiddenSites.map(({ entry, configName, configHint }) => {
                 const site = siteById.get(entry.id)
                 if (!site) return null
-                const alias = entry.alias?.trim() ?? ''
-                const displayName = siteDisplayName(entry)
+                const displayName = site.name
                 return (
                   <div className="hidden-row" key={entry.id} data-testid={`hidden-site-${site.key || site.name}`}>
                     <div className="hidden-row-copy">
                       <span className="hidden-row-name">{displayName}</span>
                       <span className="hidden-row-meta">
-                        {alias ? `${site.name} · ` : ''}
                         {configName}
+                        {configHint ? ` · ${configHint}` : ''}
                       </span>
                     </div>
                     <button
@@ -446,6 +454,17 @@ export function Sidebar({
             const visibleIds = group.entries.map((entry) => entry.id)
             const token = group.configId
             const label = groupVisibleKey(group)
+            const duplicateHint = group.configNameDuplicate ? group.configSourceHint : undefined
+            const groupTooltip = [
+              group.configName,
+              group.configAlias && group.originalConfigName !== group.configName
+                ? `原名：${group.originalConfigName}`
+                : '',
+              group.configSourceHint ? `类型：${group.configSourceHint}` : '',
+              group.isMultiRepoChild && group.rootName ? `来自多仓：${group.rootName}` : ''
+            ]
+              .filter((line) => line !== '')
+              .join('\n')
             return (
               <section className="repo-group" key={group.configId} data-testid={`repo-group-${token}`}>
                 <div className="repo-group-head">
@@ -462,13 +481,11 @@ export function Sidebar({
                       <Icon name={group.isCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
                     </button>
                   )}
-                  <div
-                    className="repo-group-title"
-                    title={group.rootName ? `${group.configName} · 来自多仓 ${group.rootName}` : group.configName}
-                  >
+                  <div className="repo-group-title" title={groupTooltip}>
                     <span className="repo-group-name">{group.configName || label}</span>
                     <span className="repo-group-meta">
                       {group.isMultiRepoChild && group.rootName ? `${group.rootName} · ` : ''}
+                      {duplicateHint ? `${duplicateHint} · ` : ''}
                       {group.totalSupported} 可用
                       {group.totalUnsupported > 0 ? ` / ${group.totalUnsupported} 不支持` : ''}
                     </span>
@@ -505,6 +522,7 @@ export function Sidebar({
                 {group.isHiddenRepo ? (
                   <div className="repo-hidden-note">
                     已隐藏配置{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
+                    {group.hiddenRepoSourceHint ? ` · ${group.hiddenRepoSourceHint}` : ''}
                   </div>
                 ) : group.isCollapsed ? (
                   <div className="repo-collapsed-note" data-testid={`repo-collapsed-${token}`}>
@@ -516,11 +534,9 @@ export function Sidebar({
                       const site = siteById.get(entry.id)
                       if (!site) return null
                       const active = site.id === selectedSiteId
-                      const alias = entry.alias?.trim() ?? ''
-                      const displayName = siteDisplayName(entry)
+                      const displayName = site.name
                       const tooltip = [
-                        displayName,
-                        alias !== '' ? `原名：${site.name}` : '',
+                        site.name,
                         compatibilitySummaryText(site.compatibility),
                         site.key ? `key：${site.key}` : '',
                         site.api
@@ -597,7 +613,7 @@ export function Sidebar({
             <span>关于与格式支持</span>
           </summary>
           <div className="sidebar-help-body">
-            预置真实源自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。不登录、不转存、不写入云盘；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
+            预置真实源自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。支持夸克官方扫码登录（凭证仅存系统安全存储）；不转存、不写入或删除云盘文件；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
           </div>
         </details>
       </footer>

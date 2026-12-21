@@ -7,6 +7,7 @@ interface CachedPosterProps {
   className: string
   fallbackClassName: string
   lazy?: boolean
+  direct?: boolean
 }
 
 /**
@@ -18,6 +19,7 @@ export function CachedPoster({
   summary,
   className,
   fallbackClassName,
+  direct = false,
   lazy = false
 }: CachedPosterProps): JSX.Element {
   const [failed, setFailed] = useState(false)
@@ -29,6 +31,10 @@ export function CachedPoster({
     setSrc(null)
     const posterURL = summary.posterURL
     if (!posterURL) return
+    if (direct) {
+      setSrc(posterURL)
+      return
+    }
     window.macbox
       .cmsPoster({ siteId, url: posterURL })
       .then((result) => {
@@ -42,7 +48,7 @@ export function CachedPoster({
     return () => {
       cancelled = true
     }
-  }, [siteId, summary.posterURL])
+  }, [direct, siteId, summary.posterURL])
 
   if (!summary.posterURL || failed) {
     return <div className={fallbackClassName}>{summary.name.slice(0, 1)}</div>

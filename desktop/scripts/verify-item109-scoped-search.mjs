@@ -126,6 +126,7 @@ async function readStateWhen(stateDir, predicate, timeout = 10_000) {
 async function search(page, keyword = '星海航线') {
   await page.getByTestId('search-input').fill(keyword)
   await page.getByTestId('search-input').press('Enter')
+  await page.locator('.section-title').filter({ hasText: `搜索 “${keyword}”` }).waitFor({ state: 'visible', timeout: 20_000 })
   await page.locator('[data-testid="video-card"]').first().waitFor({ state: 'visible', timeout: 20_000 })
   await page.waitForFunction(() => !document.querySelector('.loading-inline'), null, { timeout: 20_000 })
 }
@@ -158,8 +159,8 @@ async function main() {
     let { page } = running
 
     await page.evaluate(async (base) => {
-      await window.macbox.addRemoteConfig(`${base}/config/primary.json`)
-      await window.macbox.addRemoteConfig(`${base}/config/other.json`)
+      await window.macbox.addRemoteConfig(`${base}/config/primary.json`, '主源别名')
+      await window.macbox.addRemoteConfig(`${base}/config/other.json`, '其他源别名')
     }, configs.base)
     await page.reload()
     await page.waitForSelector('[data-testid="site-mock_cms"]', { timeout: 15_000 })
@@ -170,7 +171,7 @@ async function main() {
     let cards = await scopedCards(page)
     assert(cards.length === 2, `current source should return two repositories, got ${cards.length}`)
     assert(new Set(cards.map((card) => card.repositoryId)).size === 2, 'same video ID collided across repositories')
-    assert(cards.every((card) => card.title === '星海航线' && card.origin.includes('Item109 主源')), 'source/result labels are wrong')
+    assert(cards.every((card) => card.title === '星海航线' && card.origin.includes('主源别名')), 'source alias/result labels are wrong')
     const partial = await page.getByTestId('search-partial-warning').textContent()
     assert(partial?.includes('2 / 4 个仓搜索失败'), `wrong partial failure notice: ${partial}`)
     evidence.steps.currentSource = { cards, partial }
@@ -190,7 +191,7 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector('.loading-inline'), null, { timeout: 20_000 })
     cards = await scopedCards(page)
     assert(cards.length === 3, `all-source search should return three repositories, got ${cards.length}`)
-    assert(cards.some((card) => card.origin.includes('Item109 其他源')), 'second source did not contribute results')
+    assert(cards.some((card) => card.origin.includes('其他源别名')), 'second source alias did not contribute results')
     assert((await page.getByTestId('search-partial-warning').textContent())?.includes('2 / 5 个仓搜索失败'), 'wrong multi-source partial failure count')
     const saved = await readStateWhen(
       stateDir,
@@ -214,7 +215,7 @@ async function main() {
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="video-card"]').length === 3, null, { timeout: 20_000 })
     await page.waitForFunction(() => !document.querySelector('.loading-inline'), null, { timeout: 20_000 })
     cards = await scopedCards(page)
-    assert(cards.length === 3 && cards.some((card) => card.origin.includes('Item109 其他源')), 'history search did not reuse restored source scope')
+    assert(cards.length === 3 && cards.some((card) => card.origin.includes('其他源别名')), 'history search did not reuse restored source scope')
     evidence.steps.afterRestart = { scope: '2 个源', cards }
 
     const pageErrors = logs.filter((line) => line.startsWith('[pageerror]'))

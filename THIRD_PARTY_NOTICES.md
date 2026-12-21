@@ -28,7 +28,13 @@ MacBox 是一个原生 macOS SwiftUI 原型；本文件记录实际参考或适�
 - `MacBox/DefaultSources.json` 包含的站点定义来自公开 TVBox 配置 `https://www.tvbox.org/cfg/official.json` 与 `https://tv.203511.xyz/0821.json` 的站点定义，并于 2026-12-21 经本项目 `CMSClient` 联机实测；只保存接口地址和站点元数据，不内置影视内容。
 - `MockServer/` 与 `scripts/generate_media.sh`、`scripts/generate_posters.py`、`scripts/generate_icon.py` 只用于协议/失败测试与本地合成素材，不参与真实源 UI 主流程验收。
 
+## qrcode（MIT，二维码本地渲染）
+
+- npm 包：`qrcode` 1.5.4（`https://github.com/soldair/node-qrcode`），开发类型 `@types/qrcode` 1.5.6。
+- 许可证：MIT License（Copyright (c) 2012 Ryan Day）。
+- 用途：`desktop/src/shared/qrCode.ts` 在 renderer 本地把主进程返回的瞬时官方登录 URL 渲染为 PNG data URL 二维码；不发送内容到第三方，不落盘、不写入日志。未修改其源码。
+
 ## 未引入的接口/内容
 
 - 未使用任何第三方影视内容、受版权保护的封面、台标或商标；播放验证只通过公开 CMS 接口返回的公开 HLS 地址进行短时在线播放。
-- 未内置任何云盘 token、cookie、账号凭据或绕过登录的接口；云盘登录流程说明见 `docs/research/cloud-drive-auth-and-type3.md`。
+- 未内置任何云盘 token、cookie、账号凭据或绕过登录的接口；夸克登录流程说明见 `docs/research/cloud-drive-auth-and-type3.md` 与 `docs/research/item89-quark-official-qr-login.md`。
