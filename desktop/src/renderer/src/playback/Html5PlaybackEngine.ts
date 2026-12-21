@@ -87,6 +87,11 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     bufferedEnd: 0
   }
 
+  /** Read-only access for media-time overlays such as the danmaku canvas. */
+  getMediaElement(): HTMLVideoElement | null {
+    return this.video
+  }
+
   capabilities(): PlaybackEngineCapabilities {
     return {
       engineId: this.id,

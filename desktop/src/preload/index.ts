@@ -25,6 +25,8 @@ import type {
   CMSCategory,
   CMSPage,
   CMSVideoDetail,
+  DanmakuQuery,
+  DanmakuResult,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
   ScopedSearchResult,
@@ -74,6 +76,8 @@ const bridge: MacBoxBridge = {
   cmsResolvePlayback: (query: ResolvePlaybackQuery) =>
     invoke<ResolvedPlaybackView>('macbox:cms:resolve-playback', query),
   cmsPoster: (query: CMSPosterQuery) => invoke<CMSPosterView>('macbox:cms:poster', query),
+  danmakuLoad: (query: DanmakuQuery) => invoke<DanmakuResult>('macbox:danmaku:load', query),
+  danmakuCancel: () => invoke<void>('macbox:danmaku:cancel'),
   cacheStats: () => invoke<CacheStatsView>('macbox:cache:stats'),
   clearCache: () => invoke<CacheStatsView>('macbox:cache:clear'),
   cloudAuthStatus: () => invoke<CloudAuthStatusView>('macbox:cloud:auth-status'),

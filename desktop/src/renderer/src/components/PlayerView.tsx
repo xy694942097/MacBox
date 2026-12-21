@@ -17,7 +17,9 @@ import {
 } from '../../../core/media'
 import { huyaEpisodeRoom } from '../../../core/huya'
 import { WoggEpisodeURL } from '../../../core/wogg'
+import type { DanmakuResult } from '../../../core/danmaku'
 import type { ResolvedPlaybackView, SiteView } from '../../../shared/ipc'
+import { DanmakuCanvasRenderer } from '../playback/DanmakuCanvasRenderer'
 import { Html5PlaybackEngine } from '../playback/Html5PlaybackEngine'
 import {
   PlaybackSnapshot,
@@ -89,6 +91,9 @@ export function PlayerView({
   const engine = engineRef.current
 
   const hostRef = useRef<HTMLDivElement>(null)
+  const danmakuCanvasRef = useRef<HTMLCanvasElement>(null)
+  const danmakuLayerRef = useRef<DanmakuCanvasRenderer | null>(null)
+  if (!danmakuLayerRef.current) danmakuLayerRef.current = new DanmakuCanvasRenderer()
   const stageWrapRef = useRef<HTMLDivElement>(null)
   const controlsRef = useRef<HTMLDivElement>(null)
   const [snapshot, setSnapshot] = useState<PlaybackSnapshot>(() => engine.snapshot())
@@ -99,6 +104,12 @@ export function PlayerView({
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const [hud, setHud] = useState<'play' | 'pause' | null>(null)
+  const [danmakuResult, setDanmakuResult] = useState<DanmakuResult | null>(null)
+  const [danmakuStatus, setDanmakuStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [danmakuError, setDanmakuError] = useState<string | undefined>()
+  const [danmakuRetryToken, setDanmakuRetryToken] = useState(0)
+  const [danmakuKeyword, setDanmakuKeyword] = useState('')
+  const [danmakuKeywordDraft, setDanmakuKeywordDraft] = useState('')
 
   // Refs mirror the latest render values for timers and window-level events.
   const isFullscreenRef = useRef(false)
@@ -240,12 +251,37 @@ export function PlayerView({
     const host = hostRef.current
     if (!host) return
     engine.attach(host)
+    const video = engine.getMediaElement()
+    const canvas = danmakuCanvasRef.current
+    if (video && canvas) danmakuLayerRef.current?.attach(video, canvas)
     const unsubscribe = engine.subscribe(setSnapshot)
     return () => {
       unsubscribe()
+      danmakuLayerRef.current?.destroy()
+      void window.macbox.danmakuCancel().catch(() => undefined)
       engine.destroy()
     }
   }, [engine])
+
+  useEffect(() => {
+    danmakuLayerRef.current?.setOptions({
+      enabled: playbackPreferences.danmakuEnabled,
+      opacity: playbackPreferences.danmakuOpacity,
+      fontScale: playbackPreferences.danmakuFontScale,
+      speed: playbackPreferences.danmakuSpeed,
+      displayArea: playbackPreferences.danmakuDisplayArea
+    })
+  }, [
+    playbackPreferences.danmakuEnabled,
+    playbackPreferences.danmakuOpacity,
+    playbackPreferences.danmakuFontScale,
+    playbackPreferences.danmakuSpeed,
+    playbackPreferences.danmakuDisplayArea
+  ])
+
+  useEffect(() => {
+    danmakuLayerRef.current?.setItems(danmakuResult?.comments ?? [])
+  }, [danmakuResult])
 
   useEffect(() => {
     const onChange = () => {
@@ -289,6 +325,50 @@ export function PlayerView({
       window.removeEventListener('pointercancel', releasePointer)
     }
   }, [scheduleHide])
+
+  useEffect(() => {
+    if (!episode || !playbackPreferences.danmakuEnabled) {
+      setDanmakuStatus('idle')
+      setDanmakuError(undefined)
+      void window.macbox.danmakuCancel().catch(() => undefined)
+      return
+    }
+    let cancelled = false
+    danmakuLayerRef.current?.setItems([])
+    setDanmakuResult(null)
+    setDanmakuError(undefined)
+    setDanmakuStatus('loading')
+    const query = {
+      title: detail.summary.name,
+      episodeNumber: safeEpisodeIndex + 1,
+      episodeTitle: episode.title,
+      ...(danmakuKeyword.trim() ? { keyword: danmakuKeyword.trim() } : {})
+    }
+    void window.macbox.danmakuLoad(query)
+      .then((result) => {
+        if (cancelled) return
+        setDanmakuResult(result)
+        setDanmakuStatus('ready')
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setDanmakuError(toErrorMessage(error))
+        setDanmakuStatus('error')
+      })
+    return () => {
+      cancelled = true
+      void window.macbox.danmakuCancel().catch(() => undefined)
+    }
+  }, [
+    detail.summary.id,
+    detail.summary.name,
+    episode?.id,
+    episode?.title,
+    safeEpisodeIndex,
+    playbackPreferences.danmakuEnabled,
+    danmakuRetryToken,
+    danmakuKeyword
+  ])
 
   useEffect(() => {
     if (!episode) return
@@ -508,6 +588,11 @@ export function PlayerView({
           event.preventDefault()
           toggleMute()
           break
+        case 'd':
+        case 'D':
+          event.preventDefault()
+          onUpdatePlaybackPreferences({ danmakuEnabled: !preferencesRef.current.danmakuEnabled })
+          break
         case 'f':
         case 'F':
           event.preventDefault()
@@ -613,6 +698,13 @@ export function PlayerView({
             onDoubleClick={handleStageDoubleClick}
           >
             <div ref={hostRef} style={{ width: '100%', height: '100%' }} data-testid="engine-host" />
+            <canvas
+              ref={danmakuCanvasRef}
+              className="danmaku-canvas"
+              aria-hidden="true"
+              data-testid="danmaku-canvas"
+              data-enabled={playbackPreferences.danmakuEnabled ? 'true' : 'false'}
+            />
             <div className="player-stage-top" aria-hidden="true">
               <div className="player-stage-top-title">{detail.summary.name}</div>
               <div className="player-stage-top-sub">
@@ -805,6 +897,16 @@ export function PlayerView({
                 </select>
                 <button
                   type="button"
+                  className={`player-btn danmaku-toggle${playbackPreferences.danmakuEnabled ? ' active' : ''}`}
+                  onClick={() => onUpdatePlaybackPreferences({ danmakuEnabled: !playbackPreferences.danmakuEnabled })}
+                  aria-pressed={playbackPreferences.danmakuEnabled}
+                  title={playbackPreferences.danmakuEnabled ? '关闭弹幕（D）' : '开启弹幕（D）'}
+                  data-testid="danmaku-toggle"
+                >
+                  弹幕
+                </button>
+                <button
+                  type="button"
                   className="player-btn fullscreen-btn"
                   onClick={toggleFullscreen}
                   title="全屏（F）"
@@ -834,6 +936,9 @@ export function PlayerView({
               <span>
                 <kbd>[</kbd>
                 <kbd>]</kbd> 选集
+              </span>
+              <span>
+                <kbd>D</kbd> 弹幕
               </span>
               <span>
                 <kbd>F</kbd> 全屏
@@ -890,6 +995,64 @@ export function PlayerView({
               gridTestId="player-episode-grid"
               className="player-episode-grid"
             />
+          </div>
+
+          <div className="danmaku-match-panel" data-testid="danmaku-match-panel">
+            <div className="player-info-label-row">
+              <span className="player-info-label">内置弹幕</span>
+              <span className={`danmaku-status ${danmakuStatus}`} data-testid="danmaku-status">
+                {!playbackPreferences.danmakuEnabled
+                  ? '已关闭'
+                  : danmakuStatus === 'loading'
+                    ? '正在匹配…'
+                    : danmakuStatus === 'ready'
+                      ? `${danmakuResult?.comments.length ?? 0} 条`
+                      : danmakuStatus === 'error'
+                        ? '匹配失败'
+                        : '待匹配'}
+              </span>
+            </div>
+            {danmakuResult && playbackPreferences.danmakuEnabled && (
+              <div className="danmaku-match-copy" data-testid="danmaku-match-copy">
+                <strong>{danmakuResult.sourceName}</strong>
+                <span>{danmakuResult.matchedTitle} · {danmakuResult.matchedEpisodeTitle}</span>
+              </div>
+            )}
+            {danmakuError && danmakuStatus === 'error' && (
+              <div className="danmaku-error" role="status">{danmakuError}</div>
+            )}
+            <form
+              className="danmaku-keyword-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const keyword = danmakuKeywordDraft.trim()
+                setDanmakuKeyword(keyword)
+                if (keyword === danmakuKeyword) setDanmakuRetryToken((value) => value + 1)
+              }}
+            >
+              <input
+                value={danmakuKeywordDraft}
+                onChange={(event) => setDanmakuKeywordDraft(event.target.value)}
+                maxLength={100}
+                placeholder="自动匹配不准？输入片名"
+                aria-label="弹幕匹配关键词"
+                data-testid="danmaku-keyword"
+              />
+              <button type="submit" className="btn small" disabled={!playbackPreferences.danmakuEnabled}>
+                匹配
+              </button>
+              {danmakuStatus === 'error' && (
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  onClick={() => setDanmakuRetryToken((value) => value + 1)}
+                  data-testid="danmaku-retry"
+                >
+                  重试
+                </button>
+              )}
+            </form>
+            <p>默认使用 Bilibili 公开弹幕，无需源地址或登录。修改关键词会重新匹配；不影响视频播放。</p>
           </div>
 
           <div className="player-format-row">

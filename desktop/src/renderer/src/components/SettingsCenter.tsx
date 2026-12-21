@@ -141,6 +141,90 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
       </div>
 
       <div className="settings-row">
+        <label className="settings-row-copy" htmlFor="settings-danmaku-enabled">
+          <span className="settings-row-title">内置弹幕</span>
+          <span className="settings-row-meta">Bilibili 公开弹幕 · 自动按影片与选集匹配，无需配置源</span>
+        </label>
+        <input
+          id="settings-danmaku-enabled"
+          type="checkbox"
+          checked={preferences.danmakuEnabled}
+          onChange={(event) => onUpdate({ danmakuEnabled: event.target.checked })}
+          data-testid="settings-danmaku-enabled"
+        />
+      </div>
+
+      <div className="settings-row">
+        <label className="settings-row-copy" htmlFor="settings-danmaku-opacity">
+          <span className="settings-row-title">弹幕不透明度</span>
+          <span className="settings-row-meta">{Math.round(preferences.danmakuOpacity * 100)}%</span>
+        </label>
+        <input
+          id="settings-danmaku-opacity"
+          className="settings-range"
+          type="range"
+          min={10}
+          max={100}
+          step={5}
+          value={Math.round(preferences.danmakuOpacity * 100)}
+          onChange={(event) => onUpdate({ danmakuOpacity: Number(event.target.value) / 100 })}
+          data-testid="settings-danmaku-opacity"
+        />
+      </div>
+
+      <div className="settings-row">
+        <label className="settings-row-copy" htmlFor="settings-danmaku-font-scale">
+          <span className="settings-row-title">弹幕字号</span>
+          <span className="settings-row-meta">{Math.round(preferences.danmakuFontScale * 100)}%</span>
+        </label>
+        <input
+          id="settings-danmaku-font-scale"
+          className="settings-range"
+          type="range"
+          min={70}
+          max={160}
+          step={10}
+          value={Math.round(preferences.danmakuFontScale * 100)}
+          onChange={(event) => onUpdate({ danmakuFontScale: Number(event.target.value) / 100 })}
+          data-testid="settings-danmaku-font-scale"
+        />
+      </div>
+
+      <div className="settings-row">
+        <label className="settings-row-copy" htmlFor="settings-danmaku-speed">
+          <span className="settings-row-title">弹幕滚动速度</span>
+          <span className="settings-row-meta">跟随媒体时间，暂停与倍速保持同步</span>
+        </label>
+        <select
+          id="settings-danmaku-speed"
+          className="settings-select"
+          value={preferences.danmakuSpeed}
+          onChange={(event) => onUpdate({ danmakuSpeed: Number(event.target.value) })}
+          data-testid="settings-danmaku-speed"
+        >
+          {[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => <option key={speed} value={speed}>{speed}x</option>)}
+        </select>
+      </div>
+
+      <div className="settings-row">
+        <label className="settings-row-copy" htmlFor="settings-danmaku-area">
+          <span className="settings-row-title">弹幕显示区域</span>
+          <span className="settings-row-meta">从视频顶部计算</span>
+        </label>
+        <select
+          id="settings-danmaku-area"
+          className="settings-select"
+          value={preferences.danmakuDisplayArea}
+          onChange={(event) => onUpdate({ danmakuDisplayArea: Number(event.target.value) })}
+          data-testid="settings-danmaku-area"
+        >
+          <option value={0.25}>1/4 屏</option>
+          <option value={0.5}>半屏</option>
+          <option value={1}>全屏</option>
+        </select>
+      </div>
+
+      <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-title">恢复默认</span>
           <span className="settings-row-meta">1x、100% 音量、预缓冲 {DEFAULT_FORWARD_BUFFER_SECONDS} 秒</span>
@@ -153,7 +237,12 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
               playbackRate: 1,
               volume: 1,
               muted: false,
-              forwardBufferSeconds: DEFAULT_FORWARD_BUFFER_SECONDS
+              forwardBufferSeconds: DEFAULT_FORWARD_BUFFER_SECONDS,
+              danmakuEnabled: true,
+              danmakuOpacity: 0.85,
+              danmakuFontScale: 1,
+              danmakuSpeed: 1,
+              danmakuDisplayArea: 0.5
             })
           }
           data-testid="settings-playback-reset"

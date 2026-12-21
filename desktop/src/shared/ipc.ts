@@ -8,6 +8,8 @@ import type {
   CMSCategory,
   CMSPage,
   CMSVideoDetail,
+  DanmakuQuery,
+  DanmakuResult,
   CloudDriveProviderKind,
   MediaFormat,
   PlaybackHistoryEntry,
@@ -46,6 +48,8 @@ export const IPC_CHANNELS = {
   cmsDetail: 'macbox:cms:detail',
   cmsResolvePlayback: 'macbox:cms:resolve-playback',
   cmsPoster: 'macbox:cms:poster',
+  danmakuLoad: 'macbox:danmaku:load',
+  danmakuCancel: 'macbox:danmaku:cancel',
   cacheStats: 'macbox:cache:stats',
   clearCache: 'macbox:cache:clear',
   cloudAuthStatus: 'macbox:cloud:auth-status',
@@ -252,6 +256,8 @@ export interface MacBoxBridge {
   cmsDetail(query: CMSDetailQuery): Promise<CMSVideoDetail>
   cmsResolvePlayback(query: ResolvePlaybackQuery): Promise<ResolvedPlaybackView>
   cmsPoster(query: CMSPosterQuery): Promise<CMSPosterView>
+  danmakuLoad(query: DanmakuQuery): Promise<DanmakuResult>
+  danmakuCancel(): Promise<void>
   cacheStats(): Promise<CacheStatsView>
   clearCache(): Promise<CacheStatsView>
   cloudAuthStatus(): Promise<CloudAuthStatusView>
