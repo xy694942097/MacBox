@@ -68,6 +68,7 @@ desktop/
   scripts/verify-real-playback.mjs  第一阶段/第三阶段真实 CMS 核心播放与控制验证脚本
   scripts/verify-phase3.mjs    第三阶段配置持久化、偏好与失败恢复冒烟脚本
   scripts/verify-cloud-login-ui.mjs 夸克登录 sheet UI 冒烟脚本（运行时 IPC fixture，仅验证界面状态，不发起真实登录）
+  scripts/verify-cloud-4k-playback.mjs 单个明确授权阿里 4K 文件的生产确认、自然播放与精确清理验收（需隔离的已登录 profile）
   docs/playback-engine.md      播放引擎选择与 libmpv/mpv 路线调研、验证记录
   docs/bounded-cache.md        有界本地缓存（Item 85）：范围、上限、TTL、LRU、来源隔离与清理
   docs/phase1-verification.md  第一阶段验证证据
@@ -132,6 +133,7 @@ npm run verify:real   # 构建后运行一次真实 CMS 核心播放与控制验
 npm run verify:cache  # 构建后运行一次真实公共 CMS 有界缓存 miss/hit 冒烟
 npm run verify:phase3 # 构建后运行一次配置持久化/偏好/失败恢复冒烟并输出 artifacts/
 npm run verify:cloud-login # 构建后运行夸克/阿里云盘登录面板 + CMS 切换 fixture 冒烟，不发起真实登录
+MACBOX_CLOUD_TEST_PROFILE=/path/to/isolated-profile npm run verify:cloud-4k # 仅授权的阿里 4K 文件；真实生产确认、自然播放且强制精确清理
 npm run verify:item118  # 构建设置中心后运行本地 UI 冒烟
 npm run verify:item120  # 构建后运行本地真实 Electron 单仓多源搜索与切仓限制冒烟
 npm run verify:danmaku  # 真实 CMS 播放 + Bilibili 公开弹幕的出现/暂停/seek/切集验证

@@ -24,6 +24,7 @@
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "verify:phase3": "npm run build && node scripts/verify-phase3.mjs",
     "verify:cloud-login": "npm run build && node scripts/verify-cloud-login-ui.mjs",
+    "verify:cloud-4k": "npm run build && node scripts/verify-cloud-4k-playback.mjs",
     "verify:item118": "npm run build && node scripts/verify-item118-settings.mjs",
     "verify:item120": "npm run build && node scripts/verify-item120-scoped-search.mjs",
     "verify:danmaku": "npm run build && node scripts/verify-danmaku.mjs",
