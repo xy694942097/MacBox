@@ -314,11 +314,11 @@ async function main() {
     await running.app.close()
     running = null
 
-    const persisted = JSON.parse(await fs.readFile(path.join(stateDir, 'state.json'), 'utf8'))
+    const persisted = JSON.parse(await fs.readFile(path.join(stateDir, 'desktop-state.json'), 'utf8'))
     assert(
       persisted.preferences.configAliases[config.id] === '老刘贝' &&
         persisted.preferences.configAliases[secondConfig.id] === '老刘贝',
-      `config aliases not persisted to state.json: ${JSON.stringify(persisted.preferences.configAliases)}`
+      `config aliases not persisted to desktop-state.json: ${JSON.stringify(persisted.preferences.configAliases)}`
     )
     assert(!('siteAliases' in persisted.preferences), 'legacy siteAliases should not persist in normalized state')
 

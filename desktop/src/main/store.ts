@@ -204,6 +204,7 @@ export class StateStore {
   private state: PersistedState = emptyPersistedState()
   private readonly stateDir: string
   private readonly stateFile: string
+  private readonly legacyStateFile: string
   private stateWarning: string | undefined
   private persistQueue: Promise<void> = Promise.resolve()
   private persistSequence = 0
@@ -214,7 +215,10 @@ export class StateStore {
     this.stateDir = process.env.MACBOX_STATE_DIR
       ? path.resolve(process.env.MACBOX_STATE_DIR)
       : app.getPath('userData')
-    this.stateFile = path.join(this.stateDir, 'state.json')
+    // Electron owns a separate protocol file so an older Swift build cannot
+    // reinterpret and replace it with its incompatible state.json schema.
+    this.stateFile = path.join(this.stateDir, 'desktop-state.json')
+    this.legacyStateFile = path.join(this.stateDir, 'state.json')
   }
 
   getStatePath(): string {
@@ -228,16 +232,22 @@ export class StateStore {
 
   async init(): Promise<void> {
     let loaded = false
-    let existed = false
-    let rawContent = ''
+    let rawContent: string | undefined
+    let sourceFile = this.stateFile
     try {
       rawContent = await fs.readFile(this.stateFile, 'utf8')
-      existed = true
     } catch {
-      existed = false
+      // Migrate the previous Electron schema once. The legacy file is never
+      // rewritten, and an invalid desktop-state.json never falls back to older data.
+      try {
+        rawContent = await fs.readFile(this.legacyStateFile, 'utf8')
+        sourceFile = this.legacyStateFile
+      } catch {
+        rawContent = undefined
+      }
     }
 
-    if (existed) {
+    if (rawContent !== undefined) {
       try {
         const parsed = JSON.parse(rawContent) as Partial<PersistedState>
         if (parsed && parsed.version === 1 && Array.isArray(parsed.configs)) {
@@ -263,15 +273,19 @@ export class StateStore {
     }
 
     if (!loaded) {
-      if (existed) {
-        // Preserve the unreadable state for recovery/debugging, then fall back
-        // to defaults so a damaged file never blocks launch.
-        const backup = `${this.stateFile}.corrupt-${Date.now()}`
+      if (rawContent !== undefined) {
+        // Preserve the unreadable source before creating a fresh independent
+        // state file. A Swift-shaped legacy file is left untouched as well.
+        const backup = `${sourceFile}.corrupt-${Date.now()}`
         try {
-          await fs.copyFile(this.stateFile, backup)
-          this.stateWarning = `状态文件损坏，已恢复预置仓并保留备份（${path.basename(backup)}）`
+          await fs.copyFile(sourceFile, backup)
+          this.stateWarning = sourceFile === this.legacyStateFile
+            ? `旧版状态无法迁移，已保留备份（${path.basename(backup)}）`
+            : `状态文件损坏，已恢复预置仓并保留备份（${path.basename(backup)}）`
         } catch {
-          this.stateWarning = '状态文件损坏，已恢复预置仓'
+          this.stateWarning = sourceFile === this.legacyStateFile
+            ? '旧版状态无法迁移，原文件保持不变'
+            : '状态文件损坏，已恢复预置仓'
         }
         console.error('[macbox] persisted state was unreadable; reset to defaults')
       }
@@ -280,6 +294,7 @@ export class StateStore {
     }
 
     this.reconcileSelection()
+    // Writes always target desktop-state.json, including the first migration.
     await this.persistIfNeededOnInit()
   }
 

@@ -418,7 +418,7 @@ async function main() {
     first = null
 
     // State file must exist and contain no tokens/cookies from fixtures.
-    const stateFile = path.join(stateDir, 'state.json')
+    const stateFile = path.join(stateDir, 'desktop-state.json')
     const persisted = JSON.parse(await fs.readFile(stateFile, 'utf8'))
     assert(persisted.preferences.appearanceMode === 'light', 'state file should persist appearance')
     assert(!JSON.stringify(persisted).includes('Cookie'), 'state file should not contain cookies')
@@ -552,17 +552,17 @@ async function main() {
 
     // Corrupt state recovery: invalid JSON must back up, warn and launch with defaults disabled.
     const corruptDir = await fs.mkdtemp(path.join(os.tmpdir(), 'macbox-phase3-corrupt-'))
-    await fs.writeFile(path.join(corruptDir, 'state.json'), '{ not valid json', 'utf8')
+    await fs.writeFile(path.join(corruptDir, 'desktop-state.json'), '{ not valid json', 'utf8')
     corrupt = await launchApp(corruptDir, { MACBOX_DISABLE_AUTO_DEFAULTS: '1' })
     const warnText = await corrupt.page.locator('[data-testid="state-warning"]').innerText({ timeout: 10_000 })
     assert(warnText.includes('状态文件损坏'), 'corrupt state warning missing')
     const corruptFiles = await fs.readdir(corruptDir)
-    assert(corruptFiles.some((name) => name.startsWith('state.json.corrupt-')), 'corrupt state backup missing')
-    const resetState = JSON.parse(await fs.readFile(path.join(corruptDir, 'state.json'), 'utf8'))
+    assert(corruptFiles.some((name) => name.startsWith('desktop-state.json.corrupt-')), 'corrupt state backup missing')
+    const resetState = JSON.parse(await fs.readFile(path.join(corruptDir, 'desktop-state.json'), 'utf8'))
     assert(resetState.version === 1 && Array.isArray(resetState.configs), 'state should be rewritten after recovery')
     evidence.steps.corruptRecovery = {
       warning: warnText,
-      backupFiles: corruptFiles.filter((name) => name.startsWith('state.json.corrupt-')),
+      backupFiles: corruptFiles.filter((name) => name.startsWith('desktop-state.json.corrupt-')),
       configsAfterReset: resetState.configs.length
     }
 

@@ -26,7 +26,7 @@
 - `cmsResolvePlayback` 返回的临时/签名播放地址（该 IPC 始终直连解析，不读写缓存）
 - 玩偶哥哥 / Wogg 搜索、详情与云盘解析结果
 - 云盘 token、cookie、认证响应或任何带凭据的请求/响应
-- 状态文件、配置内容（仍由 `state.json` 独立管理）
+- 状态文件、配置内容（仍由 `desktop-state.json` 独立管理）
 
 关于详情：公共 CMS 详情响应中的 `playSources[].episodes[].rawURL` 属于公共 API 返回的选集引用，随详情元数据一起缓存；只要其中一个地址是 `wogg://` 等非 HTTP(S) scheme、含 URL 用户信息，或查询参数带 `token`/`sign`/`cookie`/`passcode` 等敏感键，整条详情不会写入缓存。海报 IPC 只允许请求当前来源 CMS 元数据中出现过的 HTTP(S) URL，主进程不会替 renderer 抓取任意地址。
 

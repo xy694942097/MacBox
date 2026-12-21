@@ -54,7 +54,7 @@ desktop/
       ipc.ts                   白名单 IPC handler、参数校验、站点解析、CMS/Wogg/播放解析、夸克登录 IPC
       cloudAuth.ts             云盘登录会话协调与 renderer 视图脱敏（不返回 token/cookie）
       secureCredentialStore.ts 系统安全存储（safeStorage 加密文件 0600，拒绝明文回退）
-      store.ts                 state.json 持久化、预置仓自动加载、远程/本地/多仓配置、偏好与损坏备份恢复
+      store.ts                 desktop-state.json 持久化、旧状态迁移、预置仓自动加载、远程/本地/多仓配置、偏好与损坏备份恢复
     preload/index.ts           contextBridge 暴露窄接口 window.macbox（不暴露 ipcRenderer/Node）
     renderer/src/
       App.tsx                  站点/浏览/搜索/详情/播放状态编排
@@ -83,7 +83,7 @@ desktop/
 - 窗口拒绝新窗口与外部导航（仅显式 http/https 链接交给系统浏览器）；web 权限仅放行播放器舞台 `fullscreen`，其他权限（媒体设备、通知、地理定位等）继续拒绝。
 - CSP：`default-src 'self'`，禁止 `object-src`/`frame-src`；图片/媒体/连接只放行 http/https（用于海报与视频流）。开发模式仅为 Vite 热更新脚本放宽 `unsafe-inline`，生产构建保持 `script-src 'self'`。
 - 公开分享 provider 仍只调用匿名只读接口（token/detail/file list/video preview）；登录能力仅使用夸克官方 Web 登录协议，不绕过登录/试看/付费/访问限制，不使用第三方 token 代理。
-- 云盘凭据只由主进程通过 Electron `safeStorage` 加密后写入状态目录下 `credentials/*.bin`（目录 0700、文件 0600）；`safeStorage` 不可用时拒绝读写、绝不回退明文；renderer/日志/Orca 消息不会收到 token/cookie，界面只拿到瞬时二维码展示数据（`loginURL`）与脱敏状态；`state.json` 不保存凭据；异常、IPC 日志与界面消息经脱敏/截断，界面不展示原始 `wogg://` 或签名播放地址。
+- 云盘凭据只由主进程通过 Electron `safeStorage` 加密后写入状态目录下 `credentials/*.bin`（目录 0700、文件 0600）；`safeStorage` 不可用时拒绝读写、绝不回退明文；renderer/日志/Orca 消息不会收到 token/cookie，界面只拿到瞬时二维码展示数据（`loginURL`）与脱敏状态；`desktop-state.json` 不保存凭据；异常、IPC 日志与界面消息经脱敏/截断，界面不展示原始 `wogg://` 或签名播放地址。
 - 不包含保存到本人网盘、转存、写入、上传或删除云盘文件的实现或可执行 IPC；公开分享完整播放仍需用户在官方客户端保存到本人网盘并单独确认。
 
 ## 迁移核心能力
@@ -92,8 +92,9 @@ desktop/
 - **站点分类**：与 Swift 版一致的保守分类，明确标注 `csp_`、JAR/DEX、Python、XML、type=2/3/4、缺少/无效 api；`wogg` API 识别为 `woggCloud`。
 - **多仓**：`urls`/`repos`/`storeHouse`/`configs`/map/数组/包裹形态、相对地址解析；递归加载支持失败隔离、重复跳过、循环检测和最大深度；桌面端“添加远程配置”会自动展开多仓子配置。
 - **CMS（type=1）**：分类、最新/分类列表、搜索、详情（`ac=detail` 失败/空列表/HTML 时回退 `ac=videolist`）、多线路多选集解析、HTML 实体与 HTML 字段清洗；支持 `pageindex`/`recordcount`/`data`/`result`、`JSONP` 等真实站点变体。
-- **预置仓**：首次启动自动加载 `defaultSources.json`（淘片采集、虎牙采集、360采集、玩偶哥哥四个源），无需手工导入 JSON；状态持久化到 `MACBOX_STATE_DIR` 或 `~/Library/Application Support/MacBox/state.json`。
-- **配置管理**：支持添加远程 TVBox/多仓地址、导入本地 JSON/本地多仓、启用/停用配置、逐配置/全部刷新、两段确认删除（多仓根同时清理子树）；配置保存到本机状态文件并跨重启自动加载；刷新失败保留缓存站点/子仓库缓存并显示错误，恢复后可刷新清除；损坏状态文件先备份再恢复并提示。
+- **预置仓**：首次启动自动加载 `defaultSources.json`（淘片采集、虎牙采集、360采集、玩偶哥哥四个源），无需手工导入 JSON；状态持久化到 `MACBOX_STATE_DIR` 或 `~/Library/Application Support/MacBox/desktop-state.json`。
+- **配置管理**：支持添加远程 TVBox/多仓地址、导入本地 JSON/本地多仓、启用/停用配置、逐配置/全部刷新、两段确认删除（多仓根同时清理子树）；刷新失败保留缓存站点/子仓库缓存并显示错误，恢复后可刷新清除。
+- **本地持久化协议**：仓和源配置、仓别名、搜索范围、搜索历史、播放记录、续播进度及全部偏好写入 `desktop-state.json`；首次启动自动迁移旧 Electron `state.json` 且不改写旧文件，替换 App 后继续复用。字段、原子写入、损坏备份与版本规则见 [`docs/local-persistence.md`](docs/local-persistence.md)。
 - **仓内搜索（Item 109/120）**：一个远程或本地配置 URL 是一个**仓**，其 TVBox `sites[]` 条目是**源**。搜索默认聚合当前仓全部支持搜索的可用源，也可勾选一个或多个源；不会跨仓搜索。切换仓会清空旧仓的源选择并回退到新仓全部源；失效选择同样回退到当前仓全部源。主进程独立校验当前仓，结果保留仓别名和源名称，单源失败不影响其他源。配置别名始终是整仓别名。
 - **站点库与侧栏**：多仓按子仓分组并标注所属多仓、分组折叠、名称/key/域名筛选、可用/全部/不支持/已隐藏过滤与计数、自动/手动/可用排序、手动上下移动、隐藏/恢复站点与仓库；排序、隐藏、折叠、过滤、侧栏折叠与外观偏好均持久化。
 - **默认选择与 0 兼容警告**：恢复上次可用站点，否则选首个兼容站点；隐藏/删除后顺延；没有兼容站点时明确警告且不自动选择不支持站点。

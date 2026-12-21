@@ -96,7 +96,7 @@ async function readStateWhen(stateDir, predicate, timeout = 10_000) {
   let state
   while (Date.now() < deadline) {
     try {
-      state = JSON.parse(await fs.readFile(path.join(stateDir, 'state.json'), 'utf8'))
+      state = JSON.parse(await fs.readFile(path.join(stateDir, 'desktop-state.json'), 'utf8'))
       if (predicate(state)) return state
     } catch {
       // Atomic replacement may briefly coincide with this read.
