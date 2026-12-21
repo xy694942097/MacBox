@@ -15,7 +15,8 @@ import {
   IpcResult,
   MacBoxBridge,
   ResolvePlaybackQuery,
-  ResolvedPlaybackView
+  ResolvedPlaybackView,
+  ScopedSearchQuery
 } from '../shared/ipc'
 import type {
   CMSCategory,
@@ -23,6 +24,7 @@ import type {
   CMSVideoDetail,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
+  ScopedSearchResult,
   SourceLibraryPreferencesPatch
 } from '../core'
 
@@ -61,6 +63,9 @@ const bridge: MacBoxBridge = {
   cmsCategories: (siteId: string) => invoke<CMSCategory[]>('macbox:cms:categories', siteId),
   cmsVideos: (query: CMSVideosQuery) => invoke<CMSPage>('macbox:cms:videos', query),
   cmsSearch: (query: CMSSearchQuery) => invoke<CMSPage>('macbox:cms:search', query),
+  cmsSearchScoped: (query: ScopedSearchQuery) =>
+    invoke<ScopedSearchResult>('macbox:cms:search-scoped', query),
+  cancelScopedSearch: () => invoke<void>('macbox:cms:search-scoped-cancel'),
   cmsDetail: (query: CMSDetailQuery) => invoke<CMSVideoDetail>('macbox:cms:detail', query),
   cmsResolvePlayback: (query: ResolvePlaybackQuery) =>
     invoke<ResolvedPlaybackView>('macbox:cms:resolve-playback', query),

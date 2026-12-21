@@ -82,7 +82,7 @@ function SiteAliasRow({ site, alias, disabled, onCommit }: SiteAliasRowProps): J
         maxLength={SITE_ALIAS_MAX_LENGTH}
         placeholder="默认使用原名"
         disabled={disabled || saving}
-        aria-label={`站点别名：${site.name}`}
+        aria-label={`仓别名：${site.name}`}
         title="留空则显示原名；原始 key 与地址不变"
         data-testid={`site-alias-input-${site.key || site.id}`}
         onChange={(event) => setDraft(event.target.value)}
@@ -128,11 +128,11 @@ function SiteAliasEditor({
         className="alias-toggle"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        title={`${configName} 的站点别名`}
+        title={`${configName} 的仓别名`}
         data-testid={`alias-toggle-${configId}`}
       >
         <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
-        <span>站点别名</span>
+        <span>仓别名</span>
         <span className="alias-count">
           {aliasedCount > 0 ? `${aliasedCount}/${sites.length}` : sites.length}
         </span>
@@ -307,7 +307,7 @@ export function ConfigModal({
   const handleDelete = (config: ConfigView) => {
     if (pendingDeleteId !== config.id) {
       setPendingDeleteId(config.id)
-      setMessage(`再次点击“确认删除”将删除“${config.name}”${childrenByParent.has(config.id) ? '及其子仓库' : ''}。`)
+      setMessage(`再次点击“确认删除”将删除“${config.name}”${childrenByParent.has(config.id) ? '及其子配置' : ''}。`)
       return
     }
     setPendingDeleteId(null)
@@ -352,13 +352,13 @@ export function ConfigModal({
             </div>
           </div>
           <div className="config-child-meta">
-            站点 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
-            {child.kind === 'repository' ? ` · 子仓库 ${stats.childCount}` : ''}
+            仓 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
+            {child.kind === 'repository' ? ` · 子配置 ${stats.childCount}` : ''}
             {' · '}更新：{new Date(child.fetchedAt).toLocaleString()}
             {sourceLabel(child) ? (
               <>
                 <br />
-                <span title={sourceLabel(child)}>来源：{sourceLabel(child)}</span>
+                <span title={sourceLabel(child)}>类型：{sourceLabel(child)}</span>
               </>
             ) : null}
           </div>
@@ -429,7 +429,7 @@ export function ConfigModal({
         )}
         {bootstrap.configs.length > 0 && totalSupported === 0 && (
           <div className="banner warn" style={{ marginBottom: 12 }} data-testid="config-zero-compatible-warning">
-            当前配置中没有兼容站点，请查看下方原因或启用其他配置。
+            当前配置中没有兼容仓，请查看下方原因或启用其他配置。
           </div>
         )}
 
@@ -488,8 +488,8 @@ export function ConfigModal({
                 </div>
               </div>
               <div className="config-item-meta">
-                站点 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
-                {hasChildren ? ` · 子仓库 ${stats.childCount}` : ''}
+                仓 {stats.siteCount} 个 · 可用 {stats.supportedCount} · 不支持 {stats.unsupportedCount}
+                {hasChildren ? ` · 子配置 ${stats.childCount}` : ''}
                 {stats.failedCount > 0 ? ` · 失败项 ${stats.failedCount}` : ''}
                 {!config.enabled ? ' · 已停用' : ''}
                 <br />
@@ -498,7 +498,7 @@ export function ConfigModal({
                 {sourceLabel(config) ? (
                   <>
                     <br />
-                    <span title={sourceLabel(config)}>来源：{sourceLabel(config)}</span>
+                    <span title={sourceLabel(config)}>类型：{sourceLabel(config)}</span>
                   </>
                 ) : null}
               </div>

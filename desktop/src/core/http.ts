@@ -14,6 +14,8 @@ export interface HttpRequestInit {
   timeoutMs?: number
   accept?: string
   userAgent?: string
+  /** Allows a newer scoped search to cancel in-flight repository requests. */
+  signal?: AbortSignal
 }
 
 export interface HttpResponse {
@@ -95,6 +97,9 @@ export function createFetchHttpClient(options: FetchHttpClientOptions = {}): Htt
       const controller = new AbortController()
       const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS
       const timer = setTimeout(() => controller.abort(), timeoutMs)
+      const abort = (): void => controller.abort()
+      if (request.signal?.aborted) controller.abort()
+      else request.signal?.addEventListener('abort', abort, { once: true })
       try {
         const requestHeaders: Record<string, string> = {}
         const hasHeader = (name: string): boolean =>
@@ -137,6 +142,7 @@ export function createFetchHttpClient(options: FetchHttpClientOptions = {}): Htt
         throw new HttpNetworkError(describeFetchError(error))
       } finally {
         clearTimeout(timer)
+        request.signal?.removeEventListener('abort', abort)
       }
     }
   }

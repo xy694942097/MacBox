@@ -20,3 +20,4 @@ export * from './defaultSources'
 
 export * from './sourceLibrary'
 export * from './playbackHistory'
+export * from './scopedSearch'

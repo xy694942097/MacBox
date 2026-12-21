@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import type { CMSCategory, CMSPage, CMSVideoSummary } from '../../../core/cmsModels'
+import type { ScopedSearchVideo } from '../../../core/scopedSearch'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
 import { Icon } from './Icon'
@@ -9,11 +10,12 @@ interface BrowseViewProps {
   categories: CMSCategory[]
   selectedCategoryId: string
   onSelectCategory: (categoryId: string) => void
-  page: CMSPage | null
+  page: CMSPage<CMSVideoSummary | ScopedSearchVideo> | null
   keyword: string
   loading: boolean
   error?: string
-  onOpenDetail: (summary: CMSVideoSummary) => void
+  searchWarning?: string
+  onOpenDetail: (summary: CMSVideoSummary, repositoryId?: string) => void
   onPageChange: (page: number) => void
 }
 
@@ -38,26 +40,27 @@ export function BrowseView({
   keyword,
   loading,
   error,
+  searchWarning,
   onOpenDetail,
   onPageChange
 }: BrowseViewProps): JSX.Element {
-  if (site.compatibility.kind === 'unsupported') {
+  const isSearch = keyword !== ''
+  if (!isSearch && site.compatibility.kind === 'unsupported') {
     const reason = site.compatibility.reason
     return (
       <div className="banner error" data-testid="unsupported-banner">
         <strong>不支持：{reason.code}</strong>
         <div style={{ marginTop: 6 }}>{reason.message}</div>
         <div style={{ marginTop: 6, fontSize: 12 }}>
-          当前站点：{site.name}（{site.api || '无 api'}）
+          当前仓：{site.name}（{site.api || '无 api'}）
         </div>
       </div>
     )
   }
 
   const isWogg = site.compatibility.kind === 'woggCloud'
-  const isSearch = keyword !== ''
 
-  if (isWogg && !isSearch) {
+  if (site.compatibility.kind === 'woggCloud' && !isSearch) {
     return (
       <div className="banner warn" data-testid="wogg-banner">
         <strong>玩偶哥哥</strong>
@@ -126,6 +129,12 @@ export function BrowseView({
         </div>
       )}
 
+      {searchWarning && !error && (
+        <div className="banner warn compact" data-testid="search-partial-warning">
+          {searchWarning}
+        </div>
+      )}
+
       {!loading && !error && page && page.items.length === 0 && (
         <div className="empty-state">暂无内容。</div>
       )}
@@ -133,17 +142,21 @@ export function BrowseView({
       {page && page.items.length > 0 && (
         <>
           <div className="video-grid">
-            {page.items.map((summary) => (
+            {page.items.map((summary) => {
+              const scoped = 'repositoryId' in summary ? summary : undefined
+              const repositoryId = scoped?.repositoryId ?? site.id
+              return (
               <button
-                key={`${summary.id}-${summary.name}`}
+                key={scoped?.searchKey ?? JSON.stringify([repositoryId, summary.id, summary.name])}
                 type="button"
                 className="video-card"
-                onClick={() => onOpenDetail(summary)}
+                onClick={() => onOpenDetail(summary, repositoryId)}
                 data-testid="video-card"
+                data-repository-id={repositoryId}
                 title={summary.name}
               >
                 <div className="poster-frame">
-                  <Poster siteId={site.id} summary={summary} />
+                  <Poster siteId={repositoryId} summary={summary} />
                   <span className="poster-play" aria-hidden="true">
                     <Icon name="play" size={16} />
                   </span>
@@ -153,12 +166,20 @@ export function BrowseView({
                   <div className="video-card-sub">
                     {[summary.typeName, summary.year, summary.remarks].filter(Boolean).join(' · ') || summary.id}
                   </div>
+                  {scoped && (
+                    <div className="video-card-origin">
+                      <span>{scoped.sourceName}</span>
+                      <span aria-hidden="true">/</span>
+                      <span>{scoped.repositoryName}</span>
+                    </div>
+                  )}
                 </div>
               </button>
-            ))}
+              )
+            })}
           </div>
 
-          {!isWogg && (
+          {(!isWogg || isSearch) && (
           <div className="pagination">
             <button
               type="button"

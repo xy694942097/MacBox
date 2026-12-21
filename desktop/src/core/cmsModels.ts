@@ -45,8 +45,8 @@ export interface CMSVideoDetail {
   playSources: CMSPlaySource[]
 }
 
-export interface CMSPage {
-  items: CMSVideoSummary[]
+export interface CMSPage<T extends CMSVideoSummary = CMSVideoSummary> {
+  items: T[]
   page: number
   pageCount: number
   total?: number

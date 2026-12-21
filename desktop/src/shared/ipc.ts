@@ -14,6 +14,7 @@ import type {
   PlaybackPreferences,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
+  ScopedSearchResult,
   SearchHistoryEntry,
   SiteCompatibility,
   SourceLibraryPreferences,
@@ -40,6 +41,8 @@ export const IPC_CHANNELS = {
   cmsCategories: 'macbox:cms:categories',
   cmsVideos: 'macbox:cms:videos',
   cmsSearch: 'macbox:cms:search',
+  cmsSearchScoped: 'macbox:cms:search-scoped',
+  cancelScopedSearch: 'macbox:cms:search-scoped-cancel',
   cmsDetail: 'macbox:cms:detail',
   cmsResolvePlayback: 'macbox:cms:resolve-playback',
   cmsPoster: 'macbox:cms:poster',
@@ -66,6 +69,8 @@ export interface SiteView {
 export interface ConfigView {
   id: string
   name: string
+  /** Whole-configuration alias; populated by main when source aliases are available. */
+  alias?: string
   author?: string
   kind: 'preset' | 'remote' | 'local' | 'repository'
   /** Original source kind; retained for repository containers so UI can show remote/local. */
@@ -115,6 +120,12 @@ export interface CMSVideosQuery {
 
 export interface CMSSearchQuery {
   siteId: string
+  keyword: string
+  page: number
+}
+
+export interface ScopedSearchQuery {
+  sourceIds: string[]
   keyword: string
   page: number
 }
@@ -196,6 +207,8 @@ export interface MacBoxBridge {
   cmsCategories(siteId: string): Promise<CMSCategory[]>
   cmsVideos(query: CMSVideosQuery): Promise<CMSPage>
   cmsSearch(query: CMSSearchQuery): Promise<CMSPage>
+  cmsSearchScoped(query: ScopedSearchQuery): Promise<ScopedSearchResult>
+  cancelScopedSearch(): Promise<void>
   cmsDetail(query: CMSDetailQuery): Promise<CMSVideoDetail>
   cmsResolvePlayback(query: ResolvePlaybackQuery): Promise<ResolvedPlaybackView>
   cmsPoster(query: CMSPosterQuery): Promise<CMSPosterView>

@@ -21,6 +21,8 @@ import {
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
   SearchHistoryEntry,
+  SearchRepositoryInput,
+  SearchSourceInput,
   SiteSelectionResolver,
   SourceLibraryPreferences,
   SourceLibraryPreferencesPatch,
@@ -388,6 +390,23 @@ export class StateStore {
     return this.state.preferences ?? normalizeSourceLibraryPreferences(undefined)
   }
 
+  scopedSearchInputs(): { sources: SearchSourceInput[]; repositories: SearchRepositoryInput[] } {
+    return {
+      sources: this.state.configs.map((config) => ({
+        id: config.id,
+        name: config.name,
+        ...(config.parentId ? { parentId: config.parentId } : {})
+      })),
+      repositories: this.allSites().map(({ config, index, site }) => ({
+        id: siteEntryId(config.id, index, site),
+        configId: config.id,
+        name: site.name,
+        searchable: site.searchable,
+        isSupported: isSupportedSite(site)
+      }))
+    }
+  }
+
   private libraryConfigMeta(): LibraryConfigMeta[] {
     return this.state.configs.map((config) => {
       const meta: LibraryConfigMeta = {
@@ -530,7 +549,7 @@ export class StateStore {
       return
     }
     const found = this.findSite(siteId)
-    if (!found) throw new Error('所选站点不存在或已失效')
+    if (!found) throw new Error('所选仓不存在或已失效')
     this.state.selectedSiteId = siteId
     await this.persist()
   }
@@ -744,7 +763,7 @@ export class StateStore {
     }
     const stored: StoredConfig = {
       id,
-      name: node.name || source.fileName || source.url || '加载失败的仓库',
+      name: node.name || source.fileName || source.url || '加载失败的配置',
       kind,
       role: 'config',
       enabled: true,
@@ -997,7 +1016,7 @@ export class StateStore {
         label: config.url
       }
     }
-    throw new Error('该配置缺少远程地址或本地来源，无法刷新')
+    throw new Error('该配置缺少远程地址或本地文件，无法刷新')
   }
 
   private async refreshStoredConfig(config: StoredConfig, allowRootReplace: boolean): Promise<void> {
@@ -1042,7 +1061,7 @@ export class StateStore {
         config.fetchedAt = now
         delete config.lastError
       } else {
-        config.lastError = '该地址当前返回多仓目录，请使用“刷新全部配置”以展开子仓库；已保留缓存配置'
+        config.lastError = '该地址当前返回多配置目录，请使用“刷新全部配置”以展开子配置；已保留缓存配置'
       }
     } catch (error) {
       // Keep cached sites/raw content on refresh failure; record actionable error.

@@ -538,9 +538,10 @@ export class WoggClient implements WoggService {
     this.uc = new UCClient(cloud)
   }
 
-  private async fetchHTML(url: string): Promise<string> {
+  private async fetchHTML(url: string, signal?: AbortSignal): Promise<string> {
     const request = {
       url,
+      signal,
       method: 'GET' as const,
       timeoutMs: 30_000,
       headers: {
@@ -578,11 +579,11 @@ export class WoggClient implements WoggService {
     return html
   }
 
-  async search(keyword: string): Promise<CMSPage> {
+  async search(keyword: string, signal?: AbortSignal): Promise<CMSPage> {
     const trimmed = keyword.trim()
     if (trimmed === '') throw new CMSError('invalidKeyword')
     const url = `${this.baseURL}/vodsearch/-------------.html?wd=${encodeURIComponent(trimmed)}`
-    const html = await this.fetchHTML(url)
+    const html = await this.fetchHTML(url, signal)
     const items = WoggHTMLParser.parseSearch(html, this.baseURL)
     if (items.length === 0) {
       const hasSearchMarker =

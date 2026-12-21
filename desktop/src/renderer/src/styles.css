@@ -1028,7 +1028,7 @@ button:disabled {
   align-items: center;
   gap: 8px;
   flex: 1;
-  max-width: 520px;
+  max-width: 680px;
   margin-left: auto;
 }
 
@@ -1085,6 +1085,85 @@ button:disabled {
   padding: 0 16px;
   border-radius: 10px;
   font-size: 13px;
+}
+
+.search-scope-button {
+  height: 34px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.search-scope {
+  right: 0;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(460px, calc(100vh - 90px));
+  overflow-y: auto;
+}
+
+.search-scope-summary {
+  padding: 10px 12px 8px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.search-scope-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.search-scope-row:hover {
+  background: var(--surface-hover);
+}
+
+.search-scope-row input {
+  accent-color: var(--accent);
+}
+
+.search-scope-row input:disabled {
+  opacity: 0.65;
+}
+
+.search-scope-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-scope-count {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.search-scope-all {
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+  font-size: 11px;
+}
+
+.search-scope-all:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.search-scope-all:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
 }
 
 .history-anchor {
@@ -1403,6 +1482,11 @@ button:disabled {
   background: var(--warning-soft);
 }
 
+.banner.compact {
+  padding: 8px 12px;
+  font-size: 11.5px;
+}
+
 .banner strong {
   color: var(--text-primary);
 }
@@ -1628,6 +1712,28 @@ button:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.video-card-origin {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.video-card-origin span:first-child,
+.video-card-origin span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-card-origin span[aria-hidden='true'] {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
 }
 
 .pagination {

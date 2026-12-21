@@ -23,7 +23,9 @@ export interface SourceLibraryPreferences {
   appearanceMode: AppAppearanceMode
   accentTheme: AppAccentTheme
   siteFilterMode: SiteFilterMode
-  /** Editable display aliases keyed by site ID. Empty/blank falls back to the original site name. */
+  /** Search scope stores whole-configuration source IDs; empty follows the current source. */
+  searchSourceIds: string[]
+  /** Editable display aliases keyed by repository (site) ID. */
   siteAliases: Record<string, string>
 }
 
@@ -40,6 +42,7 @@ export function defaultSourceLibraryPreferences(): SourceLibraryPreferences {
     appearanceMode: 'system',
     accentTheme: 'blue',
     siteFilterMode: 'available',
+    searchSourceIds: [],
     siteAliases: {}
   }
 }
@@ -112,6 +115,7 @@ export function normalizeSourceLibraryPreferences(raw: unknown): SourceLibraryPr
     appearanceMode: pickEnum(record.appearanceMode, APPEARANCE_MODES, defaults.appearanceMode),
     accentTheme: pickEnum(record.accentTheme, ACCENT_THEMES, defaults.accentTheme),
     siteFilterMode: pickEnum(record.siteFilterMode, FILTER_MODES, defaults.siteFilterMode),
+    searchSourceIds: stringArray(record.searchSourceIds, 100),
     siteAliases: aliasRecord(record.siteAliases)
   }
 }
@@ -143,6 +147,8 @@ export function applySourceLibraryPreferencesPatch(
       patch.siteFilterMode !== undefined
         ? pickEnum(patch.siteFilterMode, FILTER_MODES, current.siteFilterMode)
         : current.siteFilterMode,
+    searchSourceIds:
+      patch.searchSourceIds !== undefined ? stringArray(patch.searchSourceIds, 100) : current.searchSourceIds,
     siteAliases: patch.siteAliases !== undefined ? aliasRecord(patch.siteAliases) : current.siteAliases
   }
   return merged

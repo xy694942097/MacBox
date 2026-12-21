@@ -1,0 +1,256 @@
+/**
+ * Item 109 scoped search domain.
+ *
+ * Terminology: a source is one user-configured URL/local configuration; a
+ * repository is a searchable video site below that source. Selector state is
+ * persisted as source IDs only, never as per-repository selections.
+ */
+
+import type { CMSPage, CMSVideoSummary } from './cmsModels'
+
+export const SCOPED_SEARCH_CONCURRENCY = 4
+export const SCOPED_SEARCH_REPOSITORY_TIMEOUT_MS = 12_000
+export const SCOPED_SEARCH_MAX_ITEMS = 200
+
+export interface SearchSourceInput {
+  id: string
+  name: string
+  /** Whole-configuration alias supplied by ConfigView when available. */
+  alias?: string
+  parentId?: string
+}
+
+export interface SearchRepositoryInput {
+  id: string
+  configId: string
+  name: string
+  searchable: boolean
+  isSupported: boolean
+}
+
+export interface SearchSourceOption extends SearchSourceInput {
+  repositoryCount: number
+}
+
+export interface ScopedSearchTarget {
+  sourceId: string
+  sourceName: string
+  repositoryId: string
+  repositoryName: string
+}
+
+export interface ScopedSearchVideo extends CMSVideoSummary {
+  searchKey: string
+  sourceId: string
+  sourceName: string
+  repositoryId: string
+  repositoryName: string
+}
+
+export interface ScopedSearchFailure {
+  sourceId: string
+  repositoryId: string
+  repositoryName: string
+  message: string
+}
+
+export interface ScopedSearchResult extends CMSPage<ScopedSearchVideo> {
+  failures: ScopedSearchFailure[]
+  searchedRepositoryCount: number
+}
+
+export function sourceDisplayName(source: Pick<SearchSourceInput, 'name' | 'alias'>): string {
+  return source.alias?.trim() || source.name
+}
+
+export function sourceIdForRepository(
+  configId: string,
+  sources: SearchSourceInput[]
+): string | undefined {
+  const byId = new Map(sources.map((source) => [source.id, source]))
+  const visited = new Set<string>()
+  let current = byId.get(configId)
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id)
+    if (!current.parentId || !byId.has(current.parentId)) return current.id
+    current = byId.get(current.parentId)
+  }
+  return undefined
+}
+
+export function buildSearchSources(
+  sources: SearchSourceInput[],
+  repositories: SearchRepositoryInput[]
+): SearchSourceOption[] {
+  return sources
+    .filter((source) => !source.parentId)
+    .map((source) => ({
+      ...source,
+      repositoryCount: repositories.filter(
+        (repository) =>
+          repository.searchable &&
+          repository.isSupported &&
+          sourceIdForRepository(repository.configId, sources) === source.id
+      ).length
+    }))
+    .filter((source) => source.repositoryCount > 0)
+}
+
+export function effectiveSearchSourceIds(
+  persistedIds: string[],
+  currentRepositoryConfigId: string | undefined,
+  sources: SearchSourceInput[],
+  repositories: SearchRepositoryInput[]
+): string[] {
+  const available = buildSearchSources(sources, repositories)
+  const availableIds = new Set(available.map((source) => source.id))
+  const selected = [...new Set(persistedIds)].filter((id) => availableIds.has(id))
+  if (selected.length > 0) return selected
+  const current = currentRepositoryConfigId
+    ? sourceIdForRepository(currentRepositoryConfigId, sources)
+    : undefined
+  return current && availableIds.has(current) ? [current] : []
+}
+
+export function buildScopedSearchTargets(
+  sourceIds: string[],
+  sources: SearchSourceInput[],
+  repositories: SearchRepositoryInput[]
+): ScopedSearchTarget[] {
+  const requested = new Set(sourceIds)
+  const sourceMap = new Map(sources.map((source) => [source.id, source]))
+  const result: ScopedSearchTarget[] = []
+  for (const repository of repositories) {
+    if (!repository.searchable || !repository.isSupported) continue
+    const sourceId = sourceIdForRepository(repository.configId, sources)
+    if (!sourceId || !requested.has(sourceId)) continue
+    const source = sourceMap.get(sourceId)
+    if (!source) continue
+    result.push({
+      sourceId,
+      sourceName: sourceDisplayName(source),
+      repositoryId: repository.id,
+      repositoryName: repository.name
+    })
+  }
+  return result
+}
+
+function abortError(): Error {
+  const error = new Error('搜索已取消')
+  error.name = 'AbortError'
+  return error
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw abortError()
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : String(error)
+}
+
+/**
+ * Runs one request per eligible repository with bounded concurrency. A failed
+ * repository contributes a compact failure, while parent cancellation aborts
+ * the whole batch and is deliberately not converted into a partial failure.
+ */
+export async function aggregateScopedSearch(options: {
+  targets: ScopedSearchTarget[]
+  keyword: string
+  page: number
+  signal: AbortSignal
+  search: (target: ScopedSearchTarget, signal: AbortSignal) => Promise<CMSPage>
+  concurrency?: number
+  repositoryTimeoutMs?: number
+}): Promise<ScopedSearchResult> {
+  const {
+    targets,
+    page,
+    signal,
+    search,
+    concurrency = SCOPED_SEARCH_CONCURRENCY,
+    repositoryTimeoutMs = SCOPED_SEARCH_REPOSITORY_TIMEOUT_MS
+  } = options
+  const pages: Array<CMSPage | undefined> = Array.from({ length: targets.length })
+  const failures: ScopedSearchFailure[] = []
+  let cursor = 0
+
+  const worker = async () => {
+    while (true) {
+      throwIfAborted(signal)
+      const index = cursor
+      cursor += 1
+      if (index >= targets.length) return
+      const target = targets[index]
+      const controller = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let abort = (): void => undefined
+      const cancellation = new Promise<never>((_resolve, reject) => {
+        abort = () => {
+          controller.abort()
+          reject(abortError())
+        }
+        timer = setTimeout(() => {
+          controller.abort()
+          reject(new Error('搜索超时'))
+        }, repositoryTimeoutMs)
+      })
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+      try {
+        const value = await Promise.race([search(target, controller.signal), cancellation])
+        throwIfAborted(signal)
+        if (controller.signal.aborted) throw new Error('搜索超时')
+        pages[index] = value
+      } catch (error) {
+        throwIfAborted(signal)
+        failures.push({
+          sourceId: target.sourceId,
+          repositoryId: target.repositoryId,
+          repositoryName: target.repositoryName,
+          message: controller.signal.aborted ? '搜索超时' : errorMessage(error)
+        })
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(Math.max(1, concurrency), Math.max(1, targets.length)) }, () => worker())
+  )
+  throwIfAborted(signal)
+
+  const items: ScopedSearchVideo[] = []
+  const seen = new Set<string>()
+  let pageCount = 1
+  let total = 0
+  let sawTotal = false
+  for (const [index, result] of pages.entries()) {
+    if (!result) continue
+    const target = targets[index]
+    pageCount = Math.max(pageCount, result.pageCount)
+    if (result.total !== undefined) {
+      total += result.total
+      sawTotal = true
+    }
+    for (const summary of result.items) {
+      const searchKey = JSON.stringify([target.sourceId, target.repositoryId, summary.id])
+      if (seen.has(searchKey)) continue
+      seen.add(searchKey)
+      items.push({ ...summary, searchKey, ...target })
+      if (items.length >= SCOPED_SEARCH_MAX_ITEMS) break
+    }
+    if (items.length >= SCOPED_SEARCH_MAX_ITEMS) break
+  }
+  return {
+    items,
+    page,
+    pageCount,
+    ...(sawTotal ? { total } : {}),
+    failures: failures.sort((lhs, rhs) => lhs.repositoryName.localeCompare(rhs.repositoryName, 'zh-CN')),
+    searchedRepositoryCount: targets.length
+  }
+}

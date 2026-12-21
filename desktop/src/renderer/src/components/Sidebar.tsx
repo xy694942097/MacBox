@@ -305,7 +305,7 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-section-title">
-        <span>站点</span>
+        <span>仓</span>
         <button type="button" onClick={onOpenConfig} data-testid="open-config" title="配置管理">
           <Icon name="settings" size={12} />
           <span>配置管理</span>
@@ -318,9 +318,9 @@ export function Sidebar({
           <input
             value={queryInput}
             onChange={(event) => setQueryInput(event.target.value)}
-            placeholder="筛选站点"
+            placeholder="筛选仓"
             title="按别名、原名、key、域名或地址筛选"
-            aria-label="筛选站点（支持别名、原名、key 或域名）"
+            aria-label="筛选仓（支持别名、原名、key 或域名）"
             data-testid="site-filter-input"
           />
           {queryInput !== '' && (
@@ -364,8 +364,8 @@ export function Sidebar({
           ))}
         </div>
         {effectiveFilter !== prefs.siteFilterMode && (
-          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint" title="当前配置没有协议兼容站点，已自动显示全部站点">
-            无兼容站点，已显示全部
+          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint" title="当前配置没有协议兼容仓，已自动显示全部仓">
+            无兼容仓，已显示全部
           </div>
         )}
       </div>
@@ -373,7 +373,7 @@ export function Sidebar({
       <div className="site-list" data-testid="site-list">
         {effectiveFilter === 'hidden' ? (
           hiddenCount === 0 ? (
-            <div className="empty-state small">没有已隐藏的站点。</div>
+            <div className="empty-state small">没有已隐藏的仓。</div>
           ) : (
             <div className="hidden-restore" data-testid="hidden-restore-list">
               <div className="hidden-restore-head">
@@ -386,7 +386,7 @@ export function Sidebar({
                 <div className="hidden-row" key={`repo-${item.repoId}`} data-testid={`hidden-repo-${item.repoId}`}>
                   <div className="hidden-row-copy">
                     <span className="hidden-row-name">{item.name}</span>
-                    <span className="hidden-row-meta">仓库 · {item.siteCount} 个站点</span>
+                    <span className="hidden-row-meta">配置 · {item.siteCount} 个仓</span>
                   </div>
                   <button
                     type="button"
@@ -416,8 +416,8 @@ export function Sidebar({
                       type="button"
                       className="btn small ghost"
                       onClick={() => restoreSite(site.id)}
-                      title="恢复站点"
-                      aria-label={`恢复站点 ${displayName}`}
+                      title="恢复仓"
+                      aria-label={`恢复仓 ${displayName}`}
                       data-testid={`site-restore-${site.key || site.name}`}
                     >
                       恢复
@@ -430,16 +430,16 @@ export function Sidebar({
         ) : bootstrap.configs.length === 0 ? (
           <div className="empty-state small">暂无配置。打开“配置管理”添加或导入。</div>
         ) : bootstrap.sites.length === 0 ? (
-          <div className="empty-state small">暂无启用站点。请在配置管理中启用配置。</div>
+          <div className="empty-state small">暂无启用仓。请在配置管理中启用配置。</div>
         ) : groups.length === 0 ? (
           <div className="empty-state small">
             {queryInput.trim() !== ''
-              ? `没有匹配「${queryInput.trim()}」的站点`
+              ? `没有匹配「${queryInput.trim()}」的仓`
               : effectiveFilter === 'available'
-                ? '没有未隐藏的可用站点'
+                ? '没有未隐藏的可用仓'
                 : effectiveFilter === 'unsupported'
-                  ? '没有不支持的站点'
-                  : '当前没有可显示的站点'}
+                  ? '没有不支持的仓'
+                  : '当前没有可显示的仓'}
           </div>
         ) : (
           groups.map((group) => {
@@ -478,8 +478,8 @@ export function Sidebar({
                       type="button"
                       className="repo-action"
                       onClick={() => restoreRepo(group.hiddenByRepoId!)}
-                      title="恢复仓库"
-                      aria-label={`恢复仓库 ${group.hiddenRepoName ?? group.configName}`}
+                      title="恢复配置"
+                      aria-label={`恢复配置 ${group.hiddenRepoName ?? group.configName}`}
                       data-testid={`repo-restore-${token}`}
                     >
                       <Icon name="eye" size={13} />
@@ -489,8 +489,8 @@ export function Sidebar({
                       type="button"
                       className="repo-action"
                       onClick={() => hideRepo(group.configId)}
-                      title="隐藏此仓库的全部站点"
-                      aria-label={`隐藏仓库 ${group.configName}`}
+                      title="隐藏此配置的全部仓"
+                      aria-label={`隐藏配置 ${group.configName}`}
                       data-testid={`repo-hide-${token}`}
                     >
                       <Icon name="eye-off" size={13} />
@@ -504,11 +504,11 @@ export function Sidebar({
                 )}
                 {group.isHiddenRepo ? (
                   <div className="repo-hidden-note">
-                    已隐藏仓库{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
+                    已隐藏配置{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
                   </div>
                 ) : group.isCollapsed ? (
                   <div className="repo-collapsed-note" data-testid={`repo-collapsed-${token}`}>
-                    已折叠 · {group.entries.length} 个站点
+                    已折叠 · {group.entries.length} 个仓
                   </div>
                 ) : (
                   <div className="site-rows">
@@ -546,8 +546,8 @@ export function Sidebar({
                               type="button"
                               className="site-action"
                               onClick={() => hideSite(site.id)}
-                              title="隐藏站点"
-                              aria-label={`隐藏站点 ${displayName}`}
+                              title="隐藏仓"
+                              aria-label={`隐藏仓 ${displayName}`}
                               data-testid={`site-hide-${site.key || site.name}`}
                             >
                               <Icon name="eye-off" size={13} />
@@ -560,7 +560,7 @@ export function Sidebar({
                                   disabled={index === 0}
                                   onClick={() => moveSite(group.configId, site.id, 'up', visibleIds)}
                                   title="上移"
-                                  aria-label={`上移站点 ${displayName}`}
+                                  aria-label={`上移仓 ${displayName}`}
                                   data-testid={`site-move-up-${site.key || site.name}`}
                                 >
                                   <Icon name="arrow-up" size={13} />
@@ -571,7 +571,7 @@ export function Sidebar({
                                   disabled={index === group.entries.length - 1}
                                   onClick={() => moveSite(group.configId, site.id, 'down', visibleIds)}
                                   title="下移"
-                                  aria-label={`下移站点 ${displayName}`}
+                                  aria-label={`下移仓 ${displayName}`}
                                   data-testid={`site-move-down-${site.key || site.name}`}
                                 >
                                   <Icon name="arrow-down" size={13} />

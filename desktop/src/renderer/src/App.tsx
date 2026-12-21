@@ -7,6 +7,14 @@ import type {
   PlaybackProgressInput
 } from '../../core/playbackHistory'
 import type { CMSCategory, CMSVideoDetail, CMSPage, CMSVideoSummary } from '../../core/cmsModels'
+import {
+  buildSearchSources,
+  effectiveSearchSourceIds,
+  sourceDisplayName,
+  sourceIdForRepository,
+  type ScopedSearchResult,
+  type ScopedSearchVideo
+} from '../../core/scopedSearch'
 import { Sidebar } from './components/Sidebar'
 import { BrowseView } from './components/BrowseView'
 import { DetailView } from './components/DetailView'
@@ -46,6 +54,7 @@ export default function App(): JSX.Element {
   const [view, setView] = useState<ViewName>('browse')
   const [selectedSummary, setSelectedSummary] = useState<CMSVideoSummary | null>(null)
   const [detail, setDetail] = useState<CMSVideoDetail | null>(null)
+  const [detailSiteId, setDetailSiteId] = useState<string | undefined>()
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | undefined>()
   const [playerState, setPlayerState] = useState<{ sourceIndex: number; episodeIndex: number } | null>(null)
@@ -55,9 +64,11 @@ export default function App(): JSX.Element {
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
   const [page, setPage] = useState(1)
-  const [listPage, setListPage] = useState<CMSPage | null>(null)
+  const [listPage, setListPage] = useState<CMSPage<CMSVideoSummary | ScopedSearchVideo> | null>(null)
   const [listLoading, setListLoading] = useState(false)
   const [listError, setListError] = useState<string | undefined>()
+  const [searchWarning, setSearchWarning] = useState<string | undefined>()
+  const [searchScopeOpen, setSearchScopeOpen] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [searchHistoryOpen, setSearchHistoryOpen] = useState(false)
@@ -73,6 +84,51 @@ export default function App(): JSX.Element {
     if (!bootstrap) return undefined
     return bootstrap.sites.find((site) => site.id === bootstrap.selectedSiteId)
   }, [bootstrap])
+
+  const searchSources = useMemo(() => {
+    if (!bootstrap) return []
+    return buildSearchSources(
+      bootstrap.configs,
+      bootstrap.sites.map((site) => ({
+        id: site.id,
+        configId: site.configId,
+        name: site.name,
+        searchable: site.searchable,
+        isSupported: site.compatibility.kind !== 'unsupported'
+      }))
+    )
+  }, [bootstrap?.configs, bootstrap?.sites])
+  const persistedSearchSourceIds = bootstrap?.preferences.searchSourceIds ?? []
+  const effectiveSourceIds = useMemo(
+    () =>
+      bootstrap
+        ? effectiveSearchSourceIds(
+            persistedSearchSourceIds,
+            selectedSite?.configId,
+            bootstrap.configs,
+            bootstrap.sites.map((site) => ({
+              id: site.id,
+              configId: site.configId,
+              name: site.name,
+              searchable: site.searchable,
+              isSupported: site.compatibility.kind !== 'unsupported'
+            }))
+          )
+        : [],
+    [bootstrap?.configs, bootstrap?.sites, persistedSearchSourceIds, selectedSite?.configId]
+  )
+  const effectiveSourceKey = effectiveSourceIds.join('|')
+  const currentSourceId = bootstrap && selectedSite
+    ? sourceIdForRepository(selectedSite.configId, bootstrap.configs)
+    : undefined
+  const currentSource = searchSources.find((source) => source.id === currentSourceId)
+  const customSearchScope = persistedSearchSourceIds.some((id) =>
+    searchSources.some((source) => source.id === id)
+  )
+  const scopedRepositoryCount = searchSources
+    .filter((source) => effectiveSourceIds.includes(source.id))
+    .reduce((total, source) => total + source.repositoryCount, 0)
+  const detailSite = bootstrap?.sites.find((site) => site.id === detailSiteId)
 
   // Expose platform for native window chrome spacing.
   useEffect(() => {
@@ -121,6 +177,7 @@ export default function App(): JSX.Element {
     setView('browse')
     setSelectedSummary(null)
     setDetail(null)
+    setDetailSiteId(undefined)
     setDetailError(undefined)
     setPlayerState(null)
     setCategories([])
@@ -130,6 +187,8 @@ export default function App(): JSX.Element {
     setPage(1)
     setListPage(null)
     setListError(undefined)
+    setSearchWarning(undefined)
+    setSearchScopeOpen(false)
     setActionError(undefined)
   }, [bootstrap?.selectedSiteId])
 
@@ -183,29 +242,43 @@ export default function App(): JSX.Element {
     }
   }, [siteId, siteKind, siteBaseURL, reloadKey])
 
-  // Load browse list or search results. Wogg only supports search, not category browsing.
+  // Browse the current repository, or aggregate every eligible repository in the selected sources.
   useEffect(() => {
+    const isSearch = searchKeyword !== ''
     const isAppleCMS = siteKind === 'appleCMSJSON'
-    const isWoggSearch = siteKind === 'woggCloud' && searchKeyword !== ''
-    if (!siteId || (!isAppleCMS && !isWoggSearch)) {
+    if (!siteId || (!isSearch && !isAppleCMS) || (isSearch && effectiveSourceIds.length === 0)) {
       setListPage(null)
       setListLoading(false)
-      setListError(undefined)
+      setListError(isSearch && siteId ? '所选源中没有支持搜索的仓。' : undefined)
+      setSearchWarning(undefined)
       return
     }
     let cancelled = false
     const seq = ++listSeqRef.current
     setListLoading(true)
     setListError(undefined)
+    setSearchWarning(undefined)
     const run = async () => {
       try {
-        const result = isWoggSearch
-          ? await api.cmsSearch({ siteId, keyword: searchKeyword, page: 1 })
-          : searchKeyword !== ''
-            ? await api.cmsSearch({ siteId, keyword: searchKeyword, page })
-            : await api.cmsVideos({ siteId, categoryId: selectedCategoryId || undefined, page })
-        if (cancelled || seq !== listSeqRef.current) return
-        setListPage(result)
+        if (isSearch) {
+          const result: ScopedSearchResult = await api.cmsSearchScoped({
+            sourceIds: effectiveSourceIds,
+            keyword: searchKeyword,
+            page
+          })
+          if (cancelled || seq !== listSeqRef.current) return
+          setListPage(result)
+          const failureCount = result.failures.length
+          if (failureCount === result.searchedRepositoryCount && failureCount > 0) {
+            setListError(`全部 ${failureCount} 个仓搜索失败，请稍后重试或调整搜索范围。`)
+          } else if (failureCount > 0) {
+            setSearchWarning(`${failureCount} / ${result.searchedRepositoryCount} 个仓搜索失败，已显示其他仓的结果。`)
+          }
+        } else {
+          const result = await api.cmsVideos({ siteId, categoryId: selectedCategoryId || undefined, page })
+          if (cancelled || seq !== listSeqRef.current) return
+          setListPage(result)
+        }
       } catch (error) {
         if (cancelled || seq !== listSeqRef.current) return
         setListError(toErrorMessage(error))
@@ -217,8 +290,9 @@ export default function App(): JSX.Element {
     void run()
     return () => {
       cancelled = true
+      if (isSearch) void api.cancelScopedSearch().catch(() => undefined)
     }
-  }, [siteId, siteKind, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey])
+  }, [siteId, siteKind, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey, effectiveSourceKey])
 
   useEffect(() => {
     setSelectedCategoryId('')
@@ -285,17 +359,18 @@ export default function App(): JSX.Element {
     void recordSearch(keyword)
   }
 
-  const openDetail = async (summary: CMSVideoSummary) => {
-    if (!selectedSite) return
+  const openDetail = async (summary: CMSVideoSummary, repositoryId = selectedSite?.id) => {
+    if (!repositoryId || !bootstrap?.sites.some((site) => site.id === repositoryId)) return
     const seq = ++detailSeqRef.current
     setSelectedSummary(summary)
     setDetail(null)
+    setDetailSiteId(repositoryId)
     setDetailError(undefined)
     setDetailLoading(true)
     setPlayerState(null)
     setView('detail')
     try {
-      const result = await api.cmsDetail({ siteId: selectedSite.id, videoId: summary.id })
+      const result = await api.cmsDetail({ siteId: repositoryId, videoId: summary.id })
       if (seq !== detailSeqRef.current) return
       setDetail(result)
     } catch (error) {
@@ -311,7 +386,7 @@ export default function App(): JSX.Element {
     setActionError(undefined)
     const site = bootstrap?.sites.find((item) => item.id === entry.siteId)
     if (!site) {
-      setActionError(`无法续播：来源“${entry.siteName}”已删除或停用。`)
+      setActionError(`无法续播：仓“${entry.siteName}”已删除或停用。`)
       return
     }
     setPendingResume(entry)
@@ -321,7 +396,7 @@ export default function App(): JSX.Element {
       setBootstrap(next)
     } catch (error) {
       setPendingResume(null)
-      setActionError(`无法切换续播来源：${toErrorMessage(error)}`)
+      setActionError(`无法切换续播仓：${toErrorMessage(error)}`)
     }
   }
 
@@ -332,6 +407,7 @@ export default function App(): JSX.Element {
     let cancelled = false
     setSelectedSummary({ id: entry.videoId, name: entry.videoTitle })
     setDetail(null)
+    setDetailSiteId(entry.siteId)
     setDetailError(undefined)
     setDetailLoading(true)
     setPlayerState(null)
@@ -394,10 +470,8 @@ export default function App(): JSX.Element {
   ).length
   const zeroCompatible = bootstrap.sites.length > 0 && totalSupported === 0
   const noEnabledSites = bootstrap.sites.length === 0
-  const canSearch =
-    selectedSite?.compatibility.kind === 'appleCMSJSON' ||
-    selectedSite?.compatibility.kind === 'woggCloud'
-  const searchPlaceholder = canSearch ? '搜索影片' : '当前站点不支持搜索'
+  const canSearch = effectiveSourceIds.length > 0
+  const searchPlaceholder = canSearch ? `搜索 ${scopedRepositoryCount} 个仓` : '所选源中没有支持搜索的仓'
   const selectedDisplayName = selectedSite
     ? bootstrap.preferences.siteAliases[selectedSite.id]?.trim() || selectedSite.name
     : 'MacBox'
@@ -429,6 +503,7 @@ export default function App(): JSX.Element {
               if (!event.currentTarget.contains(event.relatedTarget)) {
                 setSearchHistoryOpen(false)
                 setSearchHistoryIndex(-1)
+                setSearchScopeOpen(false)
               }
             }}
           >
@@ -479,6 +554,74 @@ export default function App(): JSX.Element {
             <button type="submit" className="btn primary search-submit" disabled={!canSearch} data-testid="search-button">
               搜索
             </button>
+            <button
+              type="button"
+              className="btn small ghost search-scope-button"
+              onClick={() => {
+                setSearchScopeOpen((open) => !open)
+                setSearchHistoryOpen(false)
+              }}
+              aria-expanded={searchScopeOpen}
+              data-testid="search-scope"
+              title={customSearchScope ? `已选择 ${effectiveSourceIds.length} 个源` : currentSource ? `当前源：${sourceDisplayName(currentSource)}` : '当前源'}
+            >
+              范围：{customSearchScope ? `${effectiveSourceIds.length} 个源` : '当前源'}
+            </button>
+            {searchScopeOpen && (
+              <div className="history-popover search-scope" data-testid="search-scope-popover">
+                <div className="history-popover-head">
+                  <span>搜索范围（按源选择）</span>
+                  <button
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      void handleUpdatePreferences({ searchSourceIds: [] }).catch(() => undefined)
+                    }}
+                    data-testid="search-scope-current"
+                  >
+                    当前源
+                  </button>
+                </div>
+                <div className="search-scope-summary">
+                  {customSearchScope
+                    ? `已选 ${effectiveSourceIds.length} 个源 · ${scopedRepositoryCount} 个可搜索仓`
+                    : `跟随当前仓所属源${currentSource ? `：${sourceDisplayName(currentSource)}` : ''}`}
+                </div>
+                {searchSources.map((source) => {
+                  const checked = effectiveSourceIds.includes(source.id)
+                  return (
+                    <label className="search-scope-row" key={source.id} data-testid="search-scope-option">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={checked && effectiveSourceIds.length === 1}
+                        onChange={() => {
+                          const next = checked
+                            ? effectiveSourceIds.filter((id) => id !== source.id)
+                            : [...effectiveSourceIds, source.id]
+                          if (next.length === 0) return
+                          void handleUpdatePreferences({ searchSourceIds: next }).catch(() => undefined)
+                        }}
+                      />
+                      <span className="search-scope-name">{sourceDisplayName(source)}</span>
+                      <span className="search-scope-count">{source.repositoryCount} 仓</span>
+                    </label>
+                  )
+                })}
+                <button
+                  type="button"
+                  className="search-scope-all"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    void handleUpdatePreferences({ searchSourceIds: searchSources.map((source) => source.id) }).catch(() => undefined)
+                  }}
+                  disabled={searchSources.length === 0}
+                  data-testid="search-scope-all"
+                >
+                  全部源（仅在选择后搜索）
+                </button>
+              </div>
+            )}
             {searchHistoryOpen && bootstrap.searchHistory.length > 0 && (
               <div className="history-popover search-history" id="search-history-list" data-testid="search-history">
                 <div className="history-popover-head">
@@ -553,10 +696,13 @@ export default function App(): JSX.Element {
                   <div className="history-empty">还没有播放记录</div>
                 ) : (
                   bootstrap.playbackHistory.map((entry) => {
-                    const site = bootstrap.sites.find((item) => item.id === entry.siteId)
-                    const sourceName = site
-                      ? bootstrap.preferences.siteAliases[site.id]?.trim() || site.name
-                      : entry.siteName
+                    const repository = bootstrap.sites.find((item) => item.id === entry.siteId)
+                    const rootSourceId = repository
+                      ? sourceIdForRepository(repository.configId, bootstrap.configs)
+                      : undefined
+                    const rootSource = bootstrap.configs.find((config) => config.id === rootSourceId)
+                    const sourceName = rootSource ? sourceDisplayName(rootSource) : '已删除或停用的源'
+                    const repositoryName = repository?.name || entry.siteName
                     const progress = entry.durationSeconds > 0
                       ? Math.min(100, (entry.positionSeconds / entry.durationSeconds) * 100)
                       : 0
@@ -570,7 +716,7 @@ export default function App(): JSX.Element {
                         >
                           <span className="playback-history-title">{entry.videoTitle}</span>
                           <span className="playback-history-meta">
-                            {sourceName} · {entry.sourceName} · {entry.episodeTitle}
+                            {sourceName} / {repositoryName} · {entry.sourceName} · {entry.episodeTitle}
                           </span>
                           <span className="playback-history-time">
                             {entry.completed
@@ -617,20 +763,20 @@ export default function App(): JSX.Element {
               data-testid="zero-compatible-warning"
               title="可切换到“全部”查看不支持原因，或在配置管理中刷新 / 启用其他配置。"
             >
-              当前没有兼容站点，已暂停自动选择。
+              当前没有兼容仓，已暂停自动选择。
             </div>
           )}
           {actionError && <div className="banner error">{actionError}</div>}
 
           {noEnabledSites && (
             <div className="empty-state" data-testid="no-sites-state">
-              暂无启用站点。请在配置管理中添加或启用配置。
+              暂无启用仓。请在配置管理中添加或启用配置。
             </div>
           )}
 
           {!selectedSite && !noEnabledSites && (
             <div className="empty-state" data-testid="no-selection-state">
-              {zeroCompatible ? '当前没有可选的兼容站点。' : '未选择站点，请从左侧选择。'}
+              {zeroCompatible ? '当前没有可选的兼容仓。' : '未选择仓，请从左侧选择。'}
             </div>
           )}
 
@@ -650,14 +796,15 @@ export default function App(): JSX.Element {
               keyword={searchKeyword}
               loading={listLoading}
               error={listError}
-              onOpenDetail={(summary) => void openDetail(summary)}
+              searchWarning={searchWarning}
+              onOpenDetail={(summary, repositoryId) => void openDetail(summary, repositoryId)}
               onPageChange={(nextPage) => setPage(nextPage)}
             />
           )}
 
-          {selectedSite && view === 'detail' && selectedSummary && (
+          {detailSite && view === 'detail' && selectedSummary && (
             <DetailView
-              site={selectedSite}
+              site={detailSite}
               summary={selectedSummary}
               detail={detail}
               loading={detailLoading}
@@ -670,9 +817,9 @@ export default function App(): JSX.Element {
             />
           )}
 
-          {selectedSite && view === 'player' && detail && playerState && (
+          {detailSite && view === 'player' && detail && playerState && (
             <PlayerView
-              site={selectedSite}
+              site={detailSite}
               detail={detail}
               sourceIndex={playerState.sourceIndex}
               episodeIndex={playerState.episodeIndex}

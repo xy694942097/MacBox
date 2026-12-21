@@ -56,7 +56,7 @@ export class CMSClient {
     return parseCMSList(data, baseURL)
   }
 
-  async search(baseURL: string, keyword: string, page: number): Promise<CMSPage> {
+  async search(baseURL: string, keyword: string, page: number, signal?: AbortSignal): Promise<CMSPage> {
     const trimmed = keyword.trim()
     if (trimmed === '') throw new CMSError('invalidKeyword')
     let url: string
@@ -68,7 +68,7 @@ export class CMSClient {
       }
       throw new CMSError('invalidURL', error instanceof Error ? error.message : String(error))
     }
-    const data = await this.fetch(url)
+    const data = await this.fetch(url, signal)
     return parseCMSList(data, baseURL)
   }
 
@@ -125,8 +125,8 @@ export class CMSClient {
     return parseCMSDetail(data, baseURL)
   }
 
-  private async fetch(url: string): Promise<Uint8Array> {
-    const request = buildHttpRequest(url, DEFAULT_TIMEOUT_MS)
+  private async fetch(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const request = { ...buildHttpRequest(url, DEFAULT_TIMEOUT_MS), signal }
     let response
     try {
       response = await this.httpClient.send(request)
