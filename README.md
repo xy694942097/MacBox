@@ -3,6 +3,8 @@
 MacBox 是一个原生 macOS（SwiftUI + AppKit `AVPlayerView` / AVFoundation）的 TVBox 风格影视播放器原型。它可以消费 TVBox `sites` 配置、通过 HTTP 苹果 CMS JSON 接口浏览/搜索/查看详情与选集并实际播放 MP4/M3U8；对无法在当前原型执行的 `csp_` 爬虫、JAR/DEX、Python、XML、`drpy2` JS 规则站明确标注“不支持”和原因，不会伪装加载或播放。
 
 > 当前 SwiftUI/AVFoundation 原型作为真实源与安装验收版本；跨平台路线见 `docs/architecture/cross-platform-release.md`（保留架构研究结论）。
+>
+> Item 76 新增 Electron + React + TypeScript 桌面版，位于 [`desktop/`](desktop/README.md)：共享 TypeScript Core 已迁移 TVBox/多仓/CMS type=1 解析与浏览、搜索、详情、选集，并接入 Wogg 公开 HTML 搜索/详情/选集及夸克、阿里云盘、UC 公开分享目录与预览解析；第三阶段补齐远程/本地配置持久化与失败恢复、多仓分组/筛选/隐藏恢复/排序、默认选择与 0 兼容警告、播放控制、浅色/深色/跟随系统与主题色。仍使用 HTML5 + hls.js 播放 MP4/M3U8，libmpv 尚未接入。Wogg 当前可能受 Cloudflare 403 限制、夸克本机受 hosts 限制（均不绕过），云盘仅解析官方公开预览，不登录、不转存、不删除。SwiftUI 源码保持原样作为协议与交互参考。
 
 ## 功能
 

@@ -1,0 +1,267 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DEFAULT_SOURCES_JSON,
+  DEFAULT_SOURCES_RAW,
+  classifySite,
+  compatibilityBadgeText,
+  compatibilitySummaryText,
+  createFetchHttpClient,
+  decodeConfigTextFromBytes,
+  decodeConfigTextFromString,
+  isSupportedSite,
+  parseDefaultSources,
+  parseTVBoxConfigBytes,
+  parseTVBoxConfigText,
+  stripJsonComments,
+  unwrapBase64Payload
+} from '../src/core'
+
+describe('TVBoxConfigParser', () => {
+  it('parses common TVBox config with variants and conservative compatibility', () => {
+    const json = JSON.stringify({
+      name: '测试配置',
+      author: 'MacBox Tests',
+      parses: [{ name: 'parse', type: 1, url: 'https://example.com/jar' }],
+      sites: [
+        {
+          key: 'cms_a',
+          name: '标准 JSON 站',
+          type: 1,
+          api: 'https://cms.example.com/api.php/provide/vod/',
+          searchable: 1,
+          quickSearch: 1,
+          filterable: 1
+        },
+        {
+          key: 'cms_b',
+          name: '字符串类型 JSON 站',
+          type: '1',
+          api: 'http://cms2.example.com/api.php/provide/vod/?ac=list&at=json',
+          searchable: '0'
+        },
+        { key: 'csp_1', name: 'CSP 爬虫', type: 3, api: 'csp_Demo' },
+        { key: 'jar_site', name: 'JAR 站', type: 3, api: 'https://example.com/spider.jar' },
+        { key: 'py_site', name: 'Python 站', type: 3, api: 'https://example.com/spider.py' },
+        {
+          key: 'xml_site',
+          name: 'XML 站',
+          type: 0,
+          api: 'https://example.com/api.php/provide/vod/at/xml/'
+        },
+        { key: 'remote_site', name: '远程爬虫', type: 4, api: 'https://example.com/spider' },
+        { key: 'no_type', name: '未声明类型', api: 'https://example.com/api.php/provide/vod/' },
+        { key: 'no_api', name: '缺少 API', type: 1 },
+        { key: 'bad_api', name: '非 HTTP', type: 1, api: 'ftp://example.com/api.php' }
+      ]
+    })
+    const config = parseTVBoxConfigText(json)
+    expect(config.name).toBe('测试配置')
+    expect(config.author).toBe('MacBox Tests')
+    expect(config.parseCount).toBe(1)
+    expect(config.sites).toHaveLength(10)
+    expect(config.warnings).toEqual([])
+
+    const cmsA = config.sites[0]
+    expect(cmsA.name).toBe('标准 JSON 站')
+    expect(cmsA.type).toBe('1')
+    expect(cmsA.searchable).toBe(true)
+    expect(cmsA.quickSearch).toBe(true)
+    expect(cmsA.filterable).toBe(true)
+    expect(cmsA.compatibility).toEqual({
+      kind: 'appleCMSJSON',
+      baseURL: 'https://cms.example.com/api.php/provide/vod/'
+    })
+
+    const cmsB = config.sites[1]
+    expect(cmsB.type).toBe('1')
+    expect(cmsB.searchable).toBe(false)
+    expect(cmsB.compatibility).toEqual({
+      kind: 'appleCMSJSON',
+      baseURL: 'http://cms2.example.com/api.php/provide/vod/?ac=list&at=json'
+    })
+
+    const expectedKinds = [
+      'cspSpider',
+      'jarDexSpider',
+      'pythonSpider',
+      'xmlCMS',
+      'remoteSpider',
+      'unknownType',
+      'missingAPI',
+      'invalidAPI'
+    ]
+    config.sites.slice(2).forEach((site, index) => {
+      expect(site.compatibility.kind).toBe('unsupported')
+      if (site.compatibility.kind === 'unsupported') {
+        expect(site.compatibility.reason.kind).toBe(expectedKinds[index])
+        if (index === 0) expect(site.compatibility.reason.message).toContain('csp_')
+      }
+    })
+    expect(config.sites.filter(isSupportedSite)).toHaveLength(2)
+    expect(compatibilityBadgeText(cmsA.compatibility)).toBe('CMS JSON')
+    expect(compatibilityBadgeText(config.sites[2].compatibility)).toBe('不支持')
+    expect(compatibilitySummaryText(cmsA.compatibility)).toContain('cms.example.com')
+  })
+
+  it('classifies spiders and JAR fields even when type is misleading', () => {
+    const json = JSON.stringify({
+      sites: [
+        { key: 'csp_misleading', name: '伪装类型', type: 1, api: 'csp_Real' },
+        {
+          key: 'plain',
+          name: '带 Jar 的站点',
+          type: 1,
+          api: 'https://example.com/api.php/provide/vod/',
+          jar: 'https://example.com/a.jar'
+        },
+        { key: 'dex', name: 'DEX', type: 3, api: 'https://example.com/a.dex?x=1' },
+        { key: 'py_key', name: 'py 前缀', type: 3, api: 'http://example.com/x' },
+        { key: 'pytype', name: 'python 类型', type: 'python', api: 'http://example.com/x' },
+        { key: 'type2', name: 'type 2', type: 2, api: 'https://example.com/x' },
+        { key: 'weird', name: '未知类型', type: 9, api: 'https://example.com/x' },
+        { key: 'alias', name: 'JSON 别名', type: 'JSON', api: 'https://example.com/api.php/provide/vod/' },
+        { key: 'nonzero', name: '但 key 是 csp', type: 3, api: 'https://example.com/api.php/provide/vod/' }
+      ]
+    })
+    const config = parseTVBoxConfigText(json)
+    const kinds = config.sites.map((site) =>
+      site.compatibility.kind === 'unsupported' ? site.compatibility.reason.kind : 'supported'
+    )
+    expect(kinds).toEqual([
+      'cspSpider',
+      'jarDexSpider',
+      'jarDexSpider',
+      'pythonSpider',
+      'pythonSpider',
+      'remoteSpider',
+      'unknownType',
+      'supported',
+      'cspSpider'
+    ])
+  })
+
+  it('accepts UTF-8 BOM and skips non-object entries with warnings', () => {
+    const json =
+      '\uFEFF{"sites":[{"key":"a","name":"A","type":1,"api":"https://example.com/api"}, "oops", 42]}'
+    const config = parseTVBoxConfigText(json)
+    expect(config.sites).toHaveLength(1)
+    expect(config.warnings).toHaveLength(2)
+    expect(isSupportedSite(config.sites[0])).toBe(true)
+  })
+
+  it('parses UTF-8 and UTF-16 bytes and empty sites array', () => {
+    const json = '{"sites":[{"key":"a","name":"A","type":1,"api":"https://example.com/api"}]}'
+    expect(parseTVBoxConfigBytes(new TextEncoder().encode(json)).sites).toHaveLength(1)
+
+    const utf16 = new Uint8Array(2 + json.length * 2)
+    utf16[0] = 0xff
+    utf16[1] = 0xfe
+    for (let i = 0; i < json.length; i += 1) {
+      const code = json.charCodeAt(i)
+      utf16[2 + i * 2] = code & 0xff
+      utf16[3 + i * 2] = code >> 8
+    }
+    expect(parseTVBoxConfigBytes(utf16).sites).toHaveLength(1)
+
+    const empty = parseTVBoxConfigText('{"sites":[]}')
+    expect(empty.sites).toEqual([])
+    expect(empty.name).toBeUndefined()
+  })
+
+  it('reports error inputs clearly', () => {
+    expect(() => parseTVBoxConfigText('')).toThrowError('配置内容为空')
+    expect(() => parseTVBoxConfigText('   \n')).toThrowError('配置内容为空')
+    expect(() => parseTVBoxConfigText('{not json')).toThrowError(/不是有效的 JSON/)
+    expect(() => parseTVBoxConfigText('[]')).toThrowError('配置根节点必须是 JSON 对象')
+    expect(() => parseTVBoxConfigText('{"sites":{}}')).toThrowError('配置中的 sites 字段必须是数组')
+    expect(() => parseTVBoxConfigText('{"name":"x"}')).toThrowError(/缺少 sites 数组/)
+  })
+})
+
+describe('TVBoxConfigDecoder', () => {
+  it('decodes FongMi-style image + base64 wrapped config with comments', () => {
+    const jsonc = `{
+      // comment line inside config
+      "spider": "https://example.com/a.jpg;md5;abc",
+      "sites": [
+        {"key": "玩偶", "name": "玩偶哥哥4K", "type": 3, "api": "csp_WoGGGuard"},
+        //{"key": "removed", "name": "commented", "type": 1, "api": "https://x"}
+        {"key": "ok", "name": "CMS", "type": 1, "api": "https://example.com/api.php/provide/vod/"}
+      ]
+    }`
+    const payload = Buffer.from(jsonc, 'utf8').toString('base64')
+    const marker = 'alFoySJl**'
+    const prefix = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+    const bytes = new Uint8Array([...prefix, ...Buffer.from(marker + payload, 'utf8')])
+    const text = decodeConfigTextFromBytes(bytes)
+    expect(text).not.toContain('// comment')
+    const config = parseTVBoxConfigText(text)
+    expect(config.sites).toHaveLength(2)
+    expect(config.sites[0].compatibility).toEqual({
+      kind: 'woggCloud',
+      baseURL: 'https://www.wogg.net/'
+    })
+    expect(config.sites[1].compatibility).toEqual({
+      kind: 'appleCMSJSON',
+      baseURL: 'https://example.com/api.php/provide/vod/'
+    })
+  })
+
+  it('strips CRLF comments and keeps URLs, emoji variation selectors and comment markers', () => {
+    const jsonc =
+      '{\r\n  "sites": [\r\n' +
+      '    {"key":"xb","name":"\uFE0F短视频(XB)","type":3,"api":"csp_X","ext":"分类url:http://www.sharenice.net/{cateId},嗅探词:play/?#?item"},\r\n' +
+      '    //{"key":"commented","name":"removed","type":3,"api":"csp_X"},\r\n' +
+      '    /* block comment */\r\n' +
+      '    {"key":"cms","name":"CMS","type":1,"api":"https://example.com/api.php/provide/vod/"}\r\n' +
+      '  ]\r\n}'
+    const decoded = decodeConfigTextFromString(jsonc)
+    expect(decoded).toContain('http://www.sharenice.net/{cateId}')
+    expect(decoded).not.toContain('commented')
+    const config = parseTVBoxConfigText(decoded)
+    expect(config.sites).toHaveLength(2)
+    expect(config.sites[0].name).toBe('\uFE0F短视频(XB)')
+    expect(config.sites[0].ext).toBe(
+      '分类url:http://www.sharenice.net/{cateId},嗅探词:play/?#?item'
+    )
+    expect(isSupportedSite(config.sites[1])).toBe(true)
+  })
+
+  it('keeps comment markers inside string literals', () => {
+    const json = JSON.stringify({
+      sites: [{ key: 'a', name: 'A', type: 1, api: 'https://example.com/api.php/provide/vod/' }]
+    })
+    expect(stripJsonComments(json)).toBe(json)
+    expect(unwrapBase64Payload(json)).toBeUndefined()
+  })
+})
+
+describe('preset default sources', () => {
+  it('ships real CMS JSON sites plus Wogg without any credentials', () => {
+    expect(DEFAULT_SOURCES_JSON.sites).toHaveLength(4)
+    expect(DEFAULT_SOURCES_JSON.sites.map((site) => site.name)).toEqual([
+      '淘片采集',
+      '虎牙采集',
+      '360采集',
+      '玩偶哥哥'
+    ])
+    const config = parseDefaultSources()
+    expect(config.sites).toHaveLength(4)
+    expect(
+      config.sites
+        .filter((site) => site.compatibility.kind !== 'woggCloud')
+        .every((site) => site.compatibility.kind === 'appleCMSJSON')
+    ).toBe(true)
+    expect(config.sites.filter((site) => site.compatibility.kind === 'woggCloud')).toHaveLength(1)
+    expect(config.sites.every((site) => site.searchable && site.quickSearch)).toBe(true)
+    expect(DEFAULT_SOURCES_RAW).toContain('taopianapi.com')
+    expect(DEFAULT_SOURCES_RAW.toLowerCase()).not.toContain('cookie')
+    expect(DEFAULT_SOURCES_RAW.toLowerCase()).not.toContain('token')
+    expect(classifySite('wogg', '3', 'csp_WoGGGuard', undefined).kind).toBe('woggCloud')
+  })
+
+  it('exposes a fetch-based HttpClient contract', () => {
+    const client = createFetchHttpClient()
+    expect(typeof client.send).toBe('function')
+  })
+})

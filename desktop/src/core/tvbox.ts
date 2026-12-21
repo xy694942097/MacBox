@@ -1,0 +1,522 @@
+/**
+ * TVBox-style configuration models, tolerant JSON/JSONC/base64 decoder,
+ * parser and conservative site classifier.
+ * Ported from MacBoxCore/TVBoxConfigParser.swift, TVBoxModels.swift and the
+ * FongMi decoder/parser behavior documented in THIRD_PARTY_NOTICES.md.
+ */
+
+import {
+  JsonValue,
+  JsonObject,
+  asArray,
+  asObject,
+  boolValue,
+  decodeTextBytes,
+  decodeUtf8,
+  getBool,
+  getNonEmptyString,
+  looseString,
+  nonEmptyString
+} from './jsonValue'
+
+export type SiteUnsupportedKind =
+  | 'cspSpider'
+  | 'jarDexSpider'
+  | 'pythonSpider'
+  | 'xmlCMS'
+  | 'remoteSpider'
+  | 'specialParser'
+  | 'missingAPI'
+  | 'invalidAPI'
+  | 'unknownType'
+
+export interface SiteUnsupportedReason {
+  kind: SiteUnsupportedKind
+  code: string
+  message: string
+}
+
+export type SiteCompatibility =
+  | { kind: 'appleCMSJSON'; baseURL: string }
+  | { kind: 'woggCloud'; baseURL: string }
+  | { kind: 'unsupported'; reason: SiteUnsupportedReason }
+
+export interface TVBoxSite {
+  key: string
+  name: string
+  type?: string
+  api: string
+  searchable: boolean
+  quickSearch: boolean
+  filterable: boolean
+  jar?: string
+  ext?: string
+  compatibility: SiteCompatibility
+}
+
+export interface TVBoxConfig {
+  name?: string
+  author?: string
+  sites: TVBoxSite[]
+  parseCount: number
+  warnings: string[]
+}
+
+export type TVBoxConfigErrorCode =
+  | 'emptyContent'
+  | 'invalidEncoding'
+  | 'invalidJSON'
+  | 'invalidRoot'
+  | 'missingSites'
+  | 'invalidSites'
+
+export class TVBoxConfigError extends Error {
+  readonly code: TVBoxConfigErrorCode
+  readonly detail?: string
+
+  constructor(code: TVBoxConfigErrorCode, detail?: string) {
+    super(formatTVBoxConfigError(code, detail))
+    this.name = 'TVBoxConfigError'
+    this.code = code
+    this.detail = detail
+  }
+}
+
+export function formatTVBoxConfigError(code: TVBoxConfigErrorCode, detail?: string): string {
+  switch (code) {
+    case 'emptyContent':
+      return '配置内容为空'
+    case 'invalidEncoding':
+      return '配置文件不是有效的 UTF-8 文本'
+    case 'invalidJSON':
+      return `配置不是有效的 JSON：${detail ?? ''}`
+    case 'invalidRoot':
+      return '配置根节点必须是 JSON 对象'
+    case 'missingSites':
+      return '配置缺少 sites 数组，不是可识别的 TVBox 风格配置'
+    case 'invalidSites':
+      return '配置中的 sites 字段必须是数组'
+  }
+}
+
+export function isSupportedSite(site: TVBoxSite): boolean {
+  return site.compatibility.kind !== 'unsupported'
+}
+
+export function compatibilityBaseURL(compatibility: SiteCompatibility): string | undefined {
+  return compatibility.kind === 'unsupported' ? undefined : compatibility.baseURL
+}
+
+export function compatibilityUnsupportedReason(
+  compatibility: SiteCompatibility
+): SiteUnsupportedReason | undefined {
+  return compatibility.kind === 'unsupported' ? compatibility.reason : undefined
+}
+
+export function compatibilityBadgeText(compatibility: SiteCompatibility): string {
+  switch (compatibility.kind) {
+    case 'appleCMSJSON':
+      return 'CMS JSON'
+    case 'woggCloud':
+      return '云盘聚合'
+    case 'unsupported':
+      return '不支持'
+  }
+}
+
+function urlHost(urlString: string): string {
+  try {
+    return new URL(urlString).host
+  } catch {
+    return urlString
+  }
+}
+
+export function compatibilitySummaryText(compatibility: SiteCompatibility): string {
+  switch (compatibility.kind) {
+    case 'appleCMSJSON':
+      return `苹果 CMS JSON · ${urlHost(compatibility.baseURL)}`
+    case 'woggCloud':
+      return `玩偶哥哥网页 + 云盘 · ${urlHost(compatibility.baseURL)}`
+    case 'unsupported':
+      return `不支持 · ${compatibility.reason.code}`
+  }
+}
+
+export function siteIdentity(site: TVBoxSite): string {
+  return `${site.key}|${site.api}|${site.name}`
+}
+
+export function supportedSites(config: TVBoxConfig): TVBoxSite[] {
+  return config.sites.filter(isSupportedSite)
+}
+
+export function unsupportedSites(config: TVBoxConfig): TVBoxSite[] {
+  return config.sites.filter((site) => !isSupportedSite(site))
+}
+
+// MARK: - Decoder (FongMi-compatible text normalization)
+
+const BASE64_MARKER = /[A-Za-z0-9]{8}\*\*/
+
+function base64DecodeLenient(payload: string): Uint8Array | undefined {
+  const cleaned = payload.replace(/[^A-Za-z0-9+/=]/g, '')
+  if (cleaned === '') return undefined
+  // Pad if needed, then use atob which is available in Node 22+ and browsers.
+  const padded = cleaned + '='.repeat((4 - (cleaned.length % 4)) % 4)
+  try {
+    const binary = atob(padded)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i)
+    }
+    return bytes
+  } catch {
+    return undefined
+  }
+}
+
+export function unwrapBase64Payload(text: string): string | undefined {
+  const match = BASE64_MARKER.exec(text)
+  if (!match || match.index === undefined) return undefined
+  const payload = text.slice(match.index + match[0].length)
+  const bytes = base64DecodeLenient(payload)
+  if (!bytes) return undefined
+  const decoded = decodeUtf8(bytes)
+  if (!decoded.includes('"sites"')) return undefined
+  return decoded
+}
+
+/**
+ * Removes JSON `//` and `/* *\/` comments outside string literals while
+ * preserving CRLF, emoji and variation selectors. Scans UTF-16 code units,
+ * which are safe because comment markers are all BMP ASCII characters.
+ */
+export function stripJsonComments(text: string): string {
+  let out = ''
+  let i = 0
+  let inString = false
+  let escaped = false
+  while (i < text.length) {
+    const ch = text[i]
+    const code = text.charCodeAt(i)
+    if (inString) {
+      out += ch
+      if (escaped) {
+        escaped = false
+      } else if (code === 92) {
+        escaped = true
+      } else if (code === 34) {
+        inString = false
+      }
+      i += 1
+      continue
+    }
+    if (code === 34) {
+      inString = true
+      out += ch
+      i += 1
+      continue
+    }
+    if (code === 47 && text.charCodeAt(i + 1) === 47) {
+      i += 2
+      while (i < text.length && text.charCodeAt(i) !== 10 && text.charCodeAt(i) !== 13) {
+        i += 1
+      }
+      continue
+    }
+    if (code === 47 && text.charCodeAt(i + 1) === 42) {
+      i += 2
+      while (
+        i + 1 < text.length &&
+        !(text.charCodeAt(i) === 42 && text.charCodeAt(i + 1) === 47)
+      ) {
+        const current = text[i]
+        if (current === '\n' || current === '\r') out += current
+        i += 1
+      }
+      i = Math.min(i + 2, text.length)
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
+
+export function normalizeConfigText(text: string): string {
+  let value = text
+  if (value.startsWith('\uFEFF')) value = value.slice(1)
+  return stripJsonComments(value)
+}
+
+export function decodeConfigTextFromBytes(bytes: Uint8Array): string {
+  if (!bytes || bytes.length === 0) {
+    throw new TVBoxConfigError('emptyContent')
+  }
+  const lossy = decodeUtf8(bytes)
+  const unwrapped = unwrapBase64Payload(lossy)
+  if (unwrapped !== undefined) {
+    return normalizeConfigText(unwrapped)
+  }
+  const decoded = decodeTextBytes(bytes)
+  if (decoded === undefined) {
+    throw new TVBoxConfigError('invalidEncoding')
+  }
+  return normalizeConfigText(decoded)
+}
+
+export function decodeConfigTextFromString(text: string): string {
+  if (text === '') throw new TVBoxConfigError('emptyContent')
+  const unwrapped = unwrapBase64Payload(text)
+  if (unwrapped !== undefined) {
+    return normalizeConfigText(unwrapped)
+  }
+  return normalizeConfigText(text)
+}
+
+// MARK: - Site classifier
+
+function normalizedHttpURL(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === '') return undefined
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return undefined
+  }
+  const scheme = url.protocol.replace(/:$/, '').toLowerCase()
+  if (scheme !== 'http' && scheme !== 'https') return undefined
+  if (!url.hostname) return undefined
+  url.hash = ''
+  url.protocol = `${scheme}:`
+  return url.toString()
+}
+
+function pathBeforeQuery(value: string): string {
+  const index = value.search(/[?#]/)
+  return index === -1 ? value : value.slice(0, index)
+}
+
+function isJarOrDex(value: string): boolean {
+  if (value === '') return false
+  const path = pathBeforeQuery(value)
+  return path.endsWith('.jar') || path.endsWith('.dex')
+}
+
+function isPython(value: string): boolean {
+  if (value === '') return false
+  const path = pathBeforeQuery(value)
+  return path.endsWith('.py') || path.includes('python')
+}
+
+export function classifySite(
+  key: string,
+  type: string | undefined,
+  api: string,
+  jar: string | undefined
+): SiteCompatibility {
+  const lowerKey = key.toLowerCase()
+  const lowerAPI = api.toLowerCase()
+  const lowerType = (type ?? '').trim().toLowerCase()
+  const lowerJar = (jar ?? '').trim().toLowerCase()
+
+  if (lowerAPI.includes('wogg')) {
+    return { kind: 'woggCloud', baseURL: 'https://www.wogg.net/' }
+  }
+
+  if (lowerKey.startsWith('csp_') || lowerAPI.startsWith('csp_')) {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'cspSpider',
+        code: 'csp_ 爬虫',
+        message: '该站点使用 csp_ 爬虫协议，需要 TVBox 爬虫运行时和对应扩展，当前版本无法执行。'
+      }
+    }
+  }
+
+  if (isJarOrDex(lowerAPI) || isJarOrDex(lowerJar)) {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'jarDexSpider',
+        code: 'JAR/DEX 爬虫',
+        message: '该站点依赖 JAR/DEX 爬虫扩展，需要 Java/DEX 运行时，当前版本无法执行。'
+      }
+    }
+  }
+
+  if (
+    isPython(lowerAPI) ||
+    isPython(lowerJar) ||
+    lowerKey.startsWith('py_') ||
+    lowerType === 'python' ||
+    lowerType === 'py'
+  ) {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'pythonSpider',
+        code: 'Python 爬虫',
+        message: '该站点依赖 Python spider 脚本，当前版本不内置 Python 运行时，无法执行。'
+      }
+    }
+  }
+
+  if (lowerType === '0' || lowerType === 'xml') {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'xmlCMS',
+        code: 'XML 接口',
+        message: '该站点是 XML 苹果 CMS 接口（type=0），当前版本只实现 JSON 接口，尚未支持 XML 解析。'
+      }
+    }
+  }
+
+  if (lowerType === '3') {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'cspSpider',
+        code: '爬虫类型 (type=3)',
+        message: '该站点声明为 TVBox 爬虫类型（type=3），需要 csp_、JAR/DEX 或远程爬虫运行时，当前版本无法执行。'
+      }
+    }
+  }
+
+  if (lowerType === '2' || lowerType === '4' || lowerType === 'remote') {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'remoteSpider',
+        code: `远程爬虫 (type=${lowerType})`,
+        message: `该站点使用远程爬虫或特殊解析类型（type=${lowerType}），需要额外运行时，当前版本无法执行。`
+      }
+    }
+  }
+
+  if (!(lowerType === '1' || lowerType === 'json' || lowerType === 'cms')) {
+    if (lowerType === '') {
+      return {
+        kind: 'unsupported',
+        reason: {
+          kind: 'unknownType',
+          code: '缺少 type',
+          message: '该站点没有声明 type，无法确认是否为苹果 CMS JSON 接口；当前版本仅支持 type=1 的 HTTP(S) JSON 接口。'
+        }
+      }
+    }
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'unknownType',
+        code: `特殊类型 (type=${type ?? ''})`,
+        message: `该站点使用未知的接口类型（type=${type ?? ''}），当前版本无法执行。`
+      }
+    }
+  }
+
+  if (api === '') {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'missingAPI',
+        code: '缺少 api',
+        message: '该站点缺少 api 字段，无法请求数据。'
+      }
+    }
+  }
+
+  const url = normalizedHttpURL(api)
+  if (!url) {
+    return {
+      kind: 'unsupported',
+      reason: {
+        kind: 'invalidAPI',
+        code: '无效 api',
+        message: `该站点的 api 不是有效的 HTTP(S) 地址（${api}），当前版本只支持基于 HTTP(S) 的苹果 CMS JSON 接口。`
+      }
+    }
+  }
+
+  return { kind: 'appleCMSJSON', baseURL: url }
+}
+
+// MARK: - Parser
+
+function parseSite(object: JsonObject, _index: number): TVBoxSite {
+  const key = getNonEmptyString(object, 'key') ?? ''
+  const rawName = getNonEmptyString(object, 'name')
+  const api = getNonEmptyString(object, 'api') ?? ''
+  const rawType = looseString(object.type)?.trim()
+  const name = rawName ?? (key === '' ? '未命名站点' : key)
+  const jar = getNonEmptyString(object, 'jar')
+  const ext = getNonEmptyString(object, 'ext')
+  const compatibility = classifySite(key, rawType, api, jar)
+  const site: TVBoxSite = {
+    key,
+    name,
+    api,
+    searchable: getBool(object, 'searchable') ?? true,
+    quickSearch: getBool(object, 'quickSearch') ?? false,
+    filterable: getBool(object, 'filterable') ?? false,
+    compatibility
+  }
+  if (rawType !== undefined && rawType !== '') site.type = rawType
+  if (jar !== undefined) site.jar = jar
+  if (ext !== undefined) site.ext = ext
+  return site
+}
+
+function parseJsonValue(json: JsonValue): TVBoxConfig {
+  const root = asObject(json)
+  if (!root) throw new TVBoxConfigError('invalidRoot')
+  if (!('sites' in root)) throw new TVBoxConfigError('missingSites')
+  const siteValues = asArray(root.sites)
+  if (!siteValues) throw new TVBoxConfigError('invalidSites')
+
+  const sites: TVBoxSite[] = []
+  const warnings: string[] = []
+  siteValues.forEach((value, index) => {
+    const object = asObject(value)
+    if (!object) {
+      warnings.push(`已忽略第 ${index + 1} 个不是对象的站点条目`)
+      return
+    }
+    sites.push(parseSite(object, index))
+  })
+
+  const name = nonEmptyString(root.name)?.trim()
+  const author = nonEmptyString(root.author)?.trim()
+  const parseCount = asArray(root.parses)?.length ?? 0
+  const config: TVBoxConfig = { sites, parseCount, warnings }
+  if (name !== undefined) config.name = name
+  if (author !== undefined) config.author = author
+  return config
+}
+
+export function parseTVBoxConfigJSON(json: JsonValue): TVBoxConfig {
+  return parseJsonValue(json)
+}
+
+export function parseTVBoxConfigText(jsonString: string): TVBoxConfig {
+  const cleaned = normalizeConfigText(jsonString)
+  const trimmed = cleaned.trim()
+  if (trimmed === '') throw new TVBoxConfigError('emptyContent')
+  let value: JsonValue
+  try {
+    value = JSON.parse(trimmed) as JsonValue
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new TVBoxConfigError('invalidJSON', detail)
+  }
+  return parseJsonValue(value)
+}
+
+export function parseTVBoxConfigBytes(bytes: Uint8Array): TVBoxConfig {
+  const text = decodeConfigTextFromBytes(bytes)
+  return parseTVBoxConfigText(text)
+}

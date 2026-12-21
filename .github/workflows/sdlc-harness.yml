@@ -1,0 +1,122 @@
+name: SDLC Harness
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdlc-harness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      swift: ${{ steps.preflight.outputs.swift }}
+      electron: ${{ steps.preflight.outputs.electron }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect targets and tools
+        id: preflight
+        run: python3 scripts/sdlc/harness.py preflight --github-output "$GITHUB_OUTPUT"
+
+  macos:
+    needs: detect
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node for Electron
+        if: needs.detect.outputs.electron == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Electron dependencies
+        if: needs.detect.outputs.electron == 'true'
+        run: |
+          if [ -f desktop/package-lock.json ]; then
+            npm ci --prefix desktop
+          else
+            npm install --prefix desktop
+          fi
+
+      - name: Fast verify (macOS)
+        run: |
+          python3 scripts/sdlc/harness.py verify \
+            --target auto \
+            --platform macos \
+            --output-dir "$RUNNER_TEMP/macbox-sdlc"
+
+      - name: Record Electron skip notice on macOS
+        if: needs.detect.outputs.electron != 'true'
+        run: |
+          {
+            echo "### Electron target: SKIPPED on macOS"
+            echo ""
+            echo "\`desktop/package.json\` is not present in this checkout, so Electron checks/build were skipped."
+            echo "This is **not a pass** for Electron; macOS CI verified the Swift target only."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdlc-harness-macos
+          path: ${{ runner.temp }}/macbox-sdlc
+          if-no-files-found: warn
+
+  windows:
+    needs: detect
+    if: needs.detect.outputs.electron == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node for Electron
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Electron dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path desktop/package-lock.json) {
+            npm ci --prefix desktop
+          } else {
+            npm install --prefix desktop
+          }
+
+      - name: Fast verify (Windows Electron)
+        shell: pwsh
+        run: |
+          python scripts/sdlc/harness.py verify `
+            --target electron `
+            --platform windows `
+            --output-dir "$env:RUNNER_TEMP\macbox-sdlc"
+
+      - name: Upload reports and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdlc-harness-windows
+          path: ${{ runner.temp }}/macbox-sdlc
+          if-no-files-found: warn
+
+  windows-notice:
+    needs: detect
+    if: needs.detect.outputs.electron != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record Windows/Electron skip notice
+        run: |
+          {
+            echo "### Windows / Electron target: SKIPPED"
+            echo ""
+            echo "\`desktop/package.json\` is not present in this checkout, so the Windows Electron job did not run."
+            echo "This is **not a pass**; Windows checks will activate automatically when the Electron branch merges."
+          } >> "$GITHUB_STEP_SUMMARY"

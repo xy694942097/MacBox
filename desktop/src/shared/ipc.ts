@@ -1,0 +1,150 @@
+/**
+ * Typed, restricted IPC contract between main, preload and renderer.
+ * Only these high-level operations are exposed; renderer never gets raw
+ * ipcRenderer, Node, filesystem or shell access.
+ */
+
+import type {
+  CMSCategory,
+  CMSPage,
+  CMSVideoDetail,
+  CloudDriveProviderKind,
+  MediaFormat,
+  SiteCompatibility,
+  SourceLibraryPreferences,
+  SourceLibraryPreferencesPatch
+} from '../core'
+
+export const IPC_CHANNELS = {
+  bootstrap: 'macbox:app:bootstrap',
+  addRemoteConfig: 'macbox:config:add-remote',
+  importLocalConfig: 'macbox:config:import-local',
+  refreshConfigs: 'macbox:config:refresh',
+  refreshConfig: 'macbox:config:refresh-one',
+  setConfigEnabled: 'macbox:config:set-enabled',
+  removeConfig: 'macbox:config:remove',
+  updatePreferences: 'macbox:preferences:update',
+  selectSite: 'macbox:site:select',
+  cmsCategories: 'macbox:cms:categories',
+  cmsVideos: 'macbox:cms:videos',
+  cmsSearch: 'macbox:cms:search',
+  cmsDetail: 'macbox:cms:detail',
+  cmsResolvePlayback: 'macbox:cms:resolve-playback'
+} as const
+
+export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
+
+export interface SiteView {
+  id: string
+  configId: string
+  configName: string
+  key: string
+  name: string
+  type?: string
+  api: string
+  searchable: boolean
+  quickSearch: boolean
+  filterable: boolean
+  compatibility: SiteCompatibility
+}
+
+export interface ConfigView {
+  id: string
+  name: string
+  author?: string
+  kind: 'preset' | 'remote' | 'local' | 'repository'
+  /** Original source kind; retained for repository containers so UI can show remote/local. */
+  origin: 'preset' | 'remote' | 'local'
+  enabled: boolean
+  parentId?: string
+  url?: string
+  fileName?: string
+  fetchedAt: string
+  lastError?: string
+  warnings: string[]
+  siteCount: number
+  supportedCount: number
+  unsupportedCount: number
+}
+
+export interface PlaybackCapabilities {
+  html5: {
+    available: true
+    hlsJs: true
+    formats: string[]
+  }
+  libmpv: {
+    available: boolean
+    planned: boolean
+    reason: string
+  }
+}
+
+export interface AppBootstrap {
+  configs: ConfigView[]
+  sites: SiteView[]
+  selectedSiteId?: string
+  preferences: SourceLibraryPreferences
+  stateWarning?: string
+  playback: PlaybackCapabilities
+}
+
+export interface CMSVideosQuery {
+  siteId: string
+  categoryId?: string
+  page: number
+}
+
+export interface CMSSearchQuery {
+  siteId: string
+  keyword: string
+  page: number
+}
+
+export interface CMSDetailQuery {
+  siteId: string
+  videoId: string
+}
+
+export interface ResolvePlaybackQuery {
+  siteId: string
+  /** Raw episode URL from detail, e.g. wogg://quark/... */
+  rawUrl: string
+}
+
+export interface ResolvedPlaybackView {
+  provider: CloudDriveProviderKind
+  /** Temporary official playback URL. Kept in renderer memory, never logged. */
+  url: string
+  format: MediaFormat
+  qualityLabel: string
+  resolution?: string
+  width?: number
+  height?: number
+  duration?: number
+  size?: number
+  codec?: string
+  right?: string
+  transcodingStatus?: string
+  officialPreviewNotice: string
+}
+
+export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: string }
+
+export interface MacBoxBridge {
+  bootstrap(): Promise<AppBootstrap>
+  addRemoteConfig(url: string): Promise<AppBootstrap>
+  importLocalConfig(): Promise<AppBootstrap>
+  refreshConfigs(): Promise<AppBootstrap>
+  refreshConfig(configId: string): Promise<AppBootstrap>
+  setConfigEnabled(configId: string, enabled: boolean): Promise<AppBootstrap>
+  removeConfig(configId: string): Promise<AppBootstrap>
+  updatePreferences(patch: SourceLibraryPreferencesPatch): Promise<AppBootstrap>
+  selectSite(siteId: string | null): Promise<AppBootstrap>
+  cmsCategories(siteId: string): Promise<CMSCategory[]>
+  cmsVideos(query: CMSVideosQuery): Promise<CMSPage>
+  cmsSearch(query: CMSSearchQuery): Promise<CMSPage>
+  cmsDetail(query: CMSDetailQuery): Promise<CMSVideoDetail>
+  cmsResolvePlayback(query: ResolvePlaybackQuery): Promise<ResolvedPlaybackView>
+  readonly platform: string
+}

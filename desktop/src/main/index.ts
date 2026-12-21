@@ -1,0 +1,102 @@
+import { app, BrowserWindow, nativeTheme, session, shell } from 'electron'
+import * as path from 'node:path'
+import { StateStore } from './store'
+import { registerIpcHandlers } from './ipc'
+
+// Keep Electron's userData at ~/Library/Application Support/MacBox on macOS
+// (matching the Swift prototype's state location).
+app.setName('MacBox')
+
+// Media playback can autoplay after an explicit episode click / automation.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
+
+let mainWindow: BrowserWindow | null = null
+
+function isAllowedExternalURL(raw: string): boolean {
+  try {
+    const url = new URL(raw)
+    return url.protocol === 'https:' || url.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 680,
+    show: false,
+    backgroundColor: '#0f1115',
+    title: 'MacBox',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      spellcheck: false
+    }
+  })
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    // External links never open inside the app; only explicit https/http links
+    // go to the system browser, and the app does not expose shell execution.
+    if (isAllowedExternalURL(url)) {
+      void shell.openExternal(url)
+    }
+    return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const current = mainWindow?.webContents.getURL() ?? ''
+    if (url !== current) {
+      event.preventDefault()
+    }
+  })
+
+  const devURL = process.env.ELECTRON_RENDERER_URL
+  if (devURL) {
+    void mainWindow.loadURL(devURL)
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+app.whenReady().then(async () => {
+  // Only element-fullscreen for the local player stage is allowed; every
+  // other web permission (media devices, notifications, geolocation, etc.)
+  // stays denied.
+  const allowedPlaybackPermissions = new Set(['fullscreen'])
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(allowedPlaybackPermissions.has(permission))
+  })
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) =>
+    allowedPlaybackPermissions.has(permission)
+  )
+
+  const store = new StateStore()
+  await store.init()
+  nativeTheme.themeSource = store.getPreferences().appearanceMode
+  registerIpcHandlers(store, () => mainWindow)
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

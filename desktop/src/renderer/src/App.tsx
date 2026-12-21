@@ -1,0 +1,413 @@
+import {  useEffect, useMemo, useRef, useState , type JSX } from 'react'
+import type { AppBootstrap, SiteView } from '../../shared/ipc'
+import type { SourceLibraryPreferencesPatch } from '../../core/sourceLibrary'
+import type { CMSCategory, CMSVideoDetail, CMSPage, CMSVideoSummary } from '../../core/cmsModels'
+import { Sidebar } from './components/Sidebar'
+import { BrowseView } from './components/BrowseView'
+import { DetailView } from './components/DetailView'
+import { PlayerView } from './components/PlayerView'
+import { ConfigModal } from './components/ConfigModal'
+import { toErrorMessage } from './utils'
+
+type ViewName = 'browse' | 'detail' | 'player'
+
+const api = window.macbox
+
+function applyAppearance(preferences: AppBootstrap['preferences']): () => void {
+  const media = window.matchMedia('(prefers-color-scheme: light)')
+  const apply = () => {
+    const resolved =
+      preferences.appearanceMode === 'system'
+        ? media.matches
+          ? 'light'
+          : 'dark'
+        : preferences.appearanceMode
+    document.documentElement.dataset.theme = resolved
+    document.documentElement.dataset.accent = preferences.accentTheme
+    document.documentElement.style.colorScheme = resolved
+  }
+  apply()
+  if (preferences.appearanceMode !== 'system') return () => undefined
+  media.addEventListener('change', apply)
+  return () => media.removeEventListener('change', apply)
+}
+
+export default function App(): JSX.Element {
+  const [bootstrap, setBootstrap] = useState<AppBootstrap | null>(null)
+  const [bootError, setBootError] = useState<string | undefined>()
+  const [actionError, setActionError] = useState<string | undefined>()
+
+  const [view, setView] = useState<ViewName>('browse')
+  const [selectedSummary, setSelectedSummary] = useState<CMSVideoSummary | null>(null)
+  const [detail, setDetail] = useState<CMSVideoDetail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState<string | undefined>()
+  const [playerState, setPlayerState] = useState<{ sourceIndex: number; episodeIndex: number } | null>(null)
+
+  const [categories, setCategories] = useState<CMSCategory[]>([])
+  const [selectedCategoryId, setSelectedCategoryId] = useState('')
+  const [searchInput, setSearchInput] = useState('')
+  const [searchKeyword, setSearchKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const [listPage, setListPage] = useState<CMSPage | null>(null)
+  const [listLoading, setListLoading] = useState(false)
+  const [listError, setListError] = useState<string | undefined>()
+  const [configOpen, setConfigOpen] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  const listSeqRef = useRef(0)
+  const detailSeqRef = useRef(0)
+
+  const selectedSite: SiteView | undefined = useMemo(() => {
+    if (!bootstrap) return undefined
+    return bootstrap.sites.find((site) => site.id === bootstrap.selectedSiteId)
+  }, [bootstrap])
+
+  // Boot: load persisted state / preset real sources from main.
+  useEffect(() => {
+    let cancelled = false
+    api
+      .bootstrap()
+      .then((next) => {
+        if (!cancelled) setBootstrap(next)
+      })
+      .catch((error) => {
+        if (!cancelled) setBootError(toErrorMessage(error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Apply and persist-aware appearance (system/light/dark + curated accent).
+  useEffect(() => {
+    if (!bootstrap) return
+    return applyAppearance(bootstrap.preferences)
+  }, [bootstrap?.preferences.appearanceMode, bootstrap?.preferences.accentTheme])
+
+  // Reset browsing state whenever the active site changes.
+  useEffect(() => {
+    setView('browse')
+    setSelectedSummary(null)
+    setDetail(null)
+    setDetailError(undefined)
+    setPlayerState(null)
+    setCategories([])
+    setSelectedCategoryId('')
+    setSearchInput('')
+    setSearchKeyword('')
+    setPage(1)
+    setListPage(null)
+    setListError(undefined)
+    setActionError(undefined)
+  }, [bootstrap?.selectedSiteId])
+
+  // Debounced search (550 ms); Enter submits immediately.
+  useEffect(() => {
+    const trimmed = searchInput.trim()
+    if (trimmed === searchKeyword) return
+    const timer = setTimeout(() => {
+      setSearchKeyword(trimmed)
+      setPage(1)
+      setView('browse')
+    }, 550)
+    return () => clearTimeout(timer)
+  }, [searchInput, searchKeyword])
+
+  const siteId = selectedSite?.id
+  const siteKind = selectedSite?.compatibility.kind
+  const siteBaseURL =
+    selectedSite?.compatibility.kind === 'appleCMSJSON' ? selectedSite.compatibility.baseURL : ''
+
+  // Load categories for the current Apple CMS site.
+  useEffect(() => {
+    if (!siteId || siteKind !== 'appleCMSJSON') {
+      setCategories([])
+      return
+    }
+    let cancelled = false
+    api
+      .cmsCategories(siteId)
+      .then((items) => {
+        if (!cancelled) setCategories(items)
+      })
+      .catch(() => {
+        if (!cancelled) setCategories([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [siteId, siteKind, siteBaseURL, reloadKey])
+
+  // Load browse list or search results. Wogg only supports search, not category browsing.
+  useEffect(() => {
+    const isAppleCMS = siteKind === 'appleCMSJSON'
+    const isWoggSearch = siteKind === 'woggCloud' && searchKeyword !== ''
+    if (!siteId || (!isAppleCMS && !isWoggSearch)) {
+      setListPage(null)
+      setListLoading(false)
+      setListError(undefined)
+      return
+    }
+    let cancelled = false
+    const seq = ++listSeqRef.current
+    setListLoading(true)
+    setListError(undefined)
+    const run = async () => {
+      try {
+        const result = isWoggSearch
+          ? await api.cmsSearch({ siteId, keyword: searchKeyword, page: 1 })
+          : searchKeyword !== ''
+            ? await api.cmsSearch({ siteId, keyword: searchKeyword, page })
+            : await api.cmsVideos({ siteId, categoryId: selectedCategoryId || undefined, page })
+        if (cancelled || seq !== listSeqRef.current) return
+        setListPage(result)
+      } catch (error) {
+        if (cancelled || seq !== listSeqRef.current) return
+        setListError(toErrorMessage(error))
+        setListPage(null)
+      } finally {
+        if (!cancelled && seq === listSeqRef.current) setListLoading(false)
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [siteId, siteKind, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey])
+
+  useEffect(() => {
+    setSelectedCategoryId('')
+    setPage(1)
+  }, [searchKeyword])
+
+  const handleSelectSite = async (nextSiteId: string) => {
+    setActionError(undefined)
+    try {
+      const next = await api.selectSite(nextSiteId)
+      setBootstrap(next)
+    } catch (error) {
+      setActionError(toErrorMessage(error))
+    }
+  }
+
+  const handleUpdatePreferences = async (patch: SourceLibraryPreferencesPatch) => {
+    try {
+      const next = await api.updatePreferences(patch)
+      setBootstrap(next)
+    } catch (error) {
+      setActionError(toErrorMessage(error))
+    }
+  }
+
+  const handleSearchSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
+    setSearchKeyword(searchInput.trim())
+    setPage(1)
+    setView('browse')
+  }
+
+  const openDetail = async (summary: CMSVideoSummary) => {
+    if (!selectedSite) return
+    const seq = ++detailSeqRef.current
+    setSelectedSummary(summary)
+    setDetail(null)
+    setDetailError(undefined)
+    setDetailLoading(true)
+    setPlayerState(null)
+    setView('detail')
+    try {
+      const result = await api.cmsDetail({ siteId: selectedSite.id, videoId: summary.id })
+      if (seq !== detailSeqRef.current) return
+      setDetail(result)
+    } catch (error) {
+      if (seq !== detailSeqRef.current) return
+      setDetailError(toErrorMessage(error))
+    } finally {
+      if (seq === detailSeqRef.current) setDetailLoading(false)
+    }
+  }
+
+  const applyBootstrap = (next: AppBootstrap) => {
+    setBootstrap(next)
+    setReloadKey((value) => value + 1)
+  }
+
+  if (!bootstrap) {
+    return (
+      <div className="app-shell" data-testid="app-shell">
+        <div className="empty-state" style={{ margin: 'auto' }}>
+          {bootError ? (
+            <div className="banner error">启动失败：{bootError}</div>
+          ) : (
+            <span className="loading-inline">
+              <span className="spinner" /> 正在加载 MacBox…
+            </span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const totalSupported = bootstrap.sites.filter(
+    (site) => site.compatibility.kind !== 'unsupported'
+  ).length
+  const zeroCompatible = bootstrap.sites.length > 0 && totalSupported === 0
+  const noEnabledSites = bootstrap.sites.length === 0
+  const canSearch =
+    selectedSite?.compatibility.kind === 'appleCMSJSON' ||
+    selectedSite?.compatibility.kind === 'woggCloud'
+  const searchPlaceholder =
+    selectedSite?.compatibility.kind === 'woggCloud'
+      ? '搜索玩偶哥哥影片，例如：古乐风华录'
+      : canSearch
+        ? '搜索影片，例如：流浪地球'
+        : '当前站点不支持搜索'
+
+  return (
+    <div className="app-shell" data-testid="app-shell">
+      <Sidebar
+        bootstrap={bootstrap}
+        selectedSiteId={bootstrap.selectedSiteId}
+        onSelectSite={(id) => void handleSelectSite(id)}
+        onOpenConfig={() => setConfigOpen(true)}
+        onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+      />
+
+      <main className="main">
+        <header className="topbar">
+          <div className="topbar-title">{selectedSite?.name ?? 'MacBox'}</div>
+          <form className="search-form" onSubmit={handleSearchSubmit}>
+            <input
+              className="search-input"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder={searchPlaceholder}
+              disabled={!canSearch}
+              data-testid="search-input"
+              aria-label="搜索影片"
+            />
+            <button type="submit" className="btn primary" disabled={!canSearch} data-testid="search-button">
+              搜索
+            </button>
+          </form>
+        </header>
+
+        <div className="content">
+          {bootstrap.stateWarning && (
+            <div className="banner warn" data-testid="state-warning">
+              {bootstrap.stateWarning}
+            </div>
+          )}
+          {zeroCompatible && (
+            <div className="banner warn" data-testid="zero-compatible-warning">
+              当前已加载配置中没有协议兼容站点（0 个兼容）。默认选择已暂停，可切换到“全部”查看不支持原因，或打开“配置”刷新 / 导入包含兼容站点的配置。
+            </div>
+          )}
+          {actionError && <div className="banner error">{actionError}</div>}
+
+          {noEnabledSites && (
+            <div className="empty-state" data-testid="no-sites-state">
+              当前没有启用的站点。请点击左侧“配置”启用配置、添加远程配置或导入本地 TVBox JSON；
+              如果已有配置但加载失败，可在配置管理中查看原因并重试。
+            </div>
+          )}
+
+          {!selectedSite && !noEnabledSites && (
+            <div className="empty-state" data-testid="no-selection-state">
+              {zeroCompatible
+                ? '当前没有可自动选择的兼容站点。请从左侧“全部 / 不支持”查看站点并在配置管理中修复。'
+                : '未选择站点。请从左侧选择站点，或打开“配置”添加远程 / 本地配置。'}
+            </div>
+          )}
+
+          {selectedSite && view === 'browse' && (
+            <BrowseView
+              site={selectedSite}
+              categories={categories}
+              selectedCategoryId={selectedCategoryId}
+              onSelectCategory={(categoryId) => {
+                setSelectedCategoryId(categoryId)
+                setSearchInput('')
+                setSearchKeyword('')
+                setPage(1)
+                setView('browse')
+              }}
+              page={listPage}
+              keyword={searchKeyword}
+              loading={listLoading}
+              error={listError}
+              onOpenDetail={(summary) => void openDetail(summary)}
+              onPageChange={(nextPage) => setPage(nextPage)}
+            />
+          )}
+
+          {selectedSite && view === 'detail' && selectedSummary && (
+            <DetailView
+              site={selectedSite}
+              summary={selectedSummary}
+              detail={detail}
+              loading={detailLoading}
+              error={detailError}
+              onBack={() => setView('browse')}
+              onPlayEpisode={(sourceIndex, episodeIndex) => {
+                setPlayerState({ sourceIndex, episodeIndex })
+                setView('player')
+              }}
+            />
+          )}
+
+          {selectedSite && view === 'player' && detail && playerState && (
+            <PlayerView
+              site={selectedSite}
+              detail={detail}
+              sourceIndex={playerState.sourceIndex}
+              episodeIndex={playerState.episodeIndex}
+              onBack={() => setView('detail')}
+              onNavigate={(sourceIndex, episodeIndex) =>
+                setPlayerState({ sourceIndex, episodeIndex })
+              }
+            />
+          )}
+        </div>
+      </main>
+
+      {configOpen && (
+        <ConfigModal
+          bootstrap={bootstrap}
+          onClose={() => setConfigOpen(false)}
+          onImportLocal={async () => {
+            const next = await api.importLocalConfig()
+            applyBootstrap(next)
+            return next
+          }}
+          onRefresh={async () => {
+            const next = await api.refreshConfigs()
+            applyBootstrap(next)
+            return next
+          }}
+          onRefreshOne={async (configId) => {
+            const next = await api.refreshConfig(configId)
+            applyBootstrap(next)
+            return next
+          }}
+          onSetEnabled={async (configId, enabled) => {
+            const next = await api.setConfigEnabled(configId, enabled)
+            applyBootstrap(next)
+            return next
+          }}
+          onAddRemote={async (url) => {
+            const next = await api.addRemoteConfig(url)
+            applyBootstrap(next)
+            return next
+          }}
+          onRemove={async (configId) => {
+            const next = await api.removeConfig(configId)
+            applyBootstrap(next)
+            return next
+          }}
+        />
+      )}
+    </div>
+  )
+}

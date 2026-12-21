@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "swift": {
+    "project": "MacBox.xcodeproj",
+    "scheme": "MacBox",
+    "configuration": "Debug",
+    "derived_data": "build/DerivedData",
+    "core_package": "Packages/MacBoxCore",
+    "default_sources": "MacBox/DefaultSources.json",
+    "ui_script": "scripts/run_ui_tests.sh",
+    "real_matrix_script": "scripts/real_source_matrix.py",
+    "cloud_write": {
+      "filter": "QuarkTrailerSaveTests",
+      "env": {
+        "MACBOX_RUN_LIVE_QUARK_TRAILER_TESTS": "1",
+        "MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE": "1"
+      }
+    }
+  },
+  "electron": {
+    "marker": "desktop/package.json",
+    "project_dir": "desktop",
+    "default_package_manager": "npm",
+    "scripts": {
+      "typecheck": ["typecheck"],
+      "lint": ["lint"],
+      "test": ["test"],
+      "build": ["build"],
+      "smoke": ["smoke", "verify:smoke", "test:smoke"],
+      "ui": ["test:ui", "test:e2e", "ui:test"],
+      "real_matrix": ["verify:real", "test:real"],
+      "cloud_write": ["test:cloud-write"]
+    },
+    "package_scripts": {
+      "macos": "package:mac",
+      "windows": "package:win"
+    }
+  },
+  "heavy": {
+    "ui": "--with-ui",
+    "real_matrix": "--with-real-matrix",
+    "full_xcresult": "--with-full-xcresult",
+    "cloud_write": "--with-cloud-write",
+    "package": "build --package"
+  },
+  "cloud_write_confirm_env": "MACBOX_SDLC_CLOUD_WRITE_CONFIRM",
+  "release": {
+    "mode": "dry-run",
+    "execute_disabled": true
+  },
+  "quality": {
+    "doc": "docs/development/agent-quality.md",
+    "max_clear_issues": 3,
+    "max_gray_examples": 3
+  }
+}
