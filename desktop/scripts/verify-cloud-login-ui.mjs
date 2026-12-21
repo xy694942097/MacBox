@@ -56,8 +56,8 @@ async function installFixtureHandlers(app) {
         configured: true
       },
       writeOperationsEnabled: false,
-      transferConfirmationRequired: false,
-      automaticTemporaryOriginal: true
+      transferConfirmationRequired: true,
+      automaticTemporaryOriginal: false
     })
 
     replace('macbox:cloud:auth-status', () => ok(cloudStatus()))

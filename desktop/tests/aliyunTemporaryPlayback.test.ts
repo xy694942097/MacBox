@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { AliyunTransferConfirmationRequiredError } from '../src/core/aliyunClient'
 import {
   AliyunClient,
   CloudDriveShareFile,
@@ -126,7 +127,7 @@ describe('Aliyun temporary original playback', () => {
       ownDriveID: 'own-drive',
       temporaryTransfer: confirmation
     })
-    expect(info.right).toBe('automatic-temporary-own-file')
+    expect(info.right).toBe('confirmed-temporary-own-file')
     expect(info.temporaryCopy).toEqual({
       driveID: 'own-drive', fileID: 'new-temp-file', parentID: 'root', fileName: '01.mp4', size: 123456
     })
@@ -141,26 +142,28 @@ describe('Aliyun temporary original playback', () => {
     })
   })
 
-  it('automatically uses exact temporary original without a public preview when share original is unavailable', async () => {
+  it('requires confirmation and makes zero copy requests when share original is unavailable', async () => {
     const http = new MockHttp()
     http.shareOriginalFails = true
     const client = new AliyunClient(http)
-    const info = await client.playbackInfo(source, 'share-id', '', {
-      accessToken: 'access-secret',
-      ownDriveID: 'own-drive'
-    })
-    expect(info.right).toBe('automatic-temporary-own-file')
-    expect(info.url).toContain('original.mp4')
-    expect(info.temporaryCopy?.fileID).toBe('new-temp-file')
+    let required: unknown
+    try {
+      await client.playbackInfo(source, 'share-id', '', {
+        accessToken: 'access-secret',
+        ownDriveID: 'own-drive'
+      })
+    } catch (error) {
+      required = error
+    }
+    expect(required).toBeInstanceOf(AliyunTransferConfirmationRequiredError)
+    expect((required as AliyunTransferConfirmationRequiredError).shareID).toBe('share-id')
+    expect((required as AliyunTransferConfirmationRequiredError).file).toEqual(source)
     expect(http.requests.some((request) =>
       new URL(request.url).pathname === '/adrive/v2/file/get_video_preview_play_info_by_share'
     )).toBe(false)
     expect(http.requests.filter((request) =>
       new URL(request.url).pathname === '/adrive/v2/batch'
-    )).toHaveLength(1)
-    await expect(info.cleanupTemporaryCopy?.()).resolves.toEqual({
-      fileID: 'new-temp-file', state: 'trashed'
-    })
+    )).toHaveLength(0)
   })
 
   it('refreshes the ephemeral Open session once on a 400 response', async () => {

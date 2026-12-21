@@ -26,8 +26,10 @@ import {
   redactSensitiveText,
   truncateMessage
 } from '../core'
+import { AliyunTransferChallenges } from './aliyunTransferChallenges'
 import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
 import { CloudAuthManager } from './cloudAuth'
+import { AliyunTransferConfirmationRequiredError } from '../core/aliyunClient'
 import { CMSCache, normalizePosterURL } from './cmsCache'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
 import { HuyaClient, huyaCategories } from '../core/huya'
@@ -108,6 +110,7 @@ export function registerIpcHandlers(
   )
   const cloudAuth = new CloudAuthManager({ httpClient, credentialStore })
   const temporaryPlayback = new TemporaryPlaybackSessions()
+  const aliyunTransferChallenges = new AliyunTransferChallenges()
 
   const handle = <T>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) => {
     ipcMain.handle(channel, async (event, ...args): Promise<IpcResult<T>> => {
@@ -506,7 +509,7 @@ export function registerIpcHandlers(
     )
   })
 
-  handle(IPC_CHANNELS.cmsResolvePlayback, async (_event, query) => {
+  handle(IPC_CHANNELS.cmsResolvePlayback, async (event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
     const siteId = requireString(record.siteId, '源 ID', 1024)
@@ -516,14 +519,26 @@ export function registerIpcHandlers(
         provider: 'huya', url: await huya.resolvePlayback(rawUrl), format: { kind: 'm3u8' },
         qualityLabel: '直播', officialPreviewNotice: ''
       }
-      return view
+      return { type: 'playback' as const, playback: view }
     }
     resolveWoggSiteId(siteId)
     if (!rawUrl.toLowerCase().startsWith('wogg://')) {
       throw new Error('仅支持解析玩偶哥哥云盘选集地址')
     }
     const options = await cloudAuth.getAliyunPlaybackOptions()
-    const info = await wogg.resolveEpisodePlayback(rawUrl, options)
+    try {
+      const info = await wogg.resolveEpisodePlayback(rawUrl, options)
+      return { type: 'playback' as const, playback: presentPlayback(info) }
+    } catch (error) {
+      if (!(error instanceof AliyunTransferConfirmationRequiredError)) throw error
+      return {
+        type: 'confirmationRequired' as const,
+        challenge: aliyunTransferChallenges.create(event.sender.id, siteId, rawUrl, error.shareID, error.file)
+      }
+    }
+  })
+
+  function presentPlayback(info: import('../core').CloudDrivePlaybackInfo): ResolvedPlaybackView {
     const temporaryView = temporaryPlayback.register(info)
     const format = mediaFormatForCloudPlayback(info)
     const display = cloudProviderLabel(info.provider)
@@ -549,6 +564,41 @@ export function registerIpcHandlers(
     if (info.transcodingStatus !== undefined) view.transcodingStatus = info.transcodingStatus
     if (temporaryView !== undefined) view.temporaryPlayback = temporaryView
     return view
+  }
+
+  handle(IPC_CHANNELS.cloudConfirmAliyunTransfer, async (event, query) => {
+    if (!query || typeof query !== 'object') throw new Error('确认参数无效')
+    const record = query as Record<string, unknown>
+    const challengeID = requireString(record.challengeID, '确认 ID', 128)
+    const siteId = requireString(record.siteId, '源 ID', 1024)
+    const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
+    resolveWoggSiteId(siteId)
+    let playback: ResolvedPlaybackView | undefined
+    await aliyunTransferChallenges.confirm(event.sender.id, { challengeID, siteId, rawUrl }, async (transfer) => {
+      // Only main owns the exact IDs and credentials. No renderer-provided file
+      // ID, drive ID, path or boolean can authorize or retarget this write.
+      if (!transfer.file.driveID) throw new Error('文件身份信息不完整，未创建副本')
+      const options = await cloudAuth.getAliyunPlaybackOptions()
+      if (!options?.ownDriveID || !options.accessToken) throw new Error('阿里云盘登录已失效，未创建副本，请重新登录')
+      const info = await wogg.resolveEpisodePlayback(rawUrl, {
+        ...options,
+        temporaryTransfer: {
+          confirmed: true,
+          shareID: transfer.shareID,
+          fileID: transfer.file.fileID,
+          driveID: transfer.file.driveID,
+          fileName: transfer.file.fileName,
+          size: transfer.file.size ?? 0
+        }
+      })
+      playback = presentPlayback(info)
+    })
+    if (!playback) throw new Error('未获得播放地址')
+    return playback
+  })
+
+  handle(IPC_CHANNELS.cloudCancelAliyunTransfer, async (event, challengeID) => {
+    aliyunTransferChallenges.cancel(event.sender.id, requireString(challengeID, '确认 ID', 128))
   })
 
   handle(IPC_CHANNELS.cloudCleanupTemporaryPlayback, async (_event, sessionID) => {

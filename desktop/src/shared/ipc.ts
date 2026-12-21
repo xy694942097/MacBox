@@ -61,6 +61,8 @@ export const IPC_CHANNELS = {
   cloudAliyunQrPoll: 'macbox:cloud:aliyun-qr-poll',
   cloudAliyunQrCancel: 'macbox:cloud:aliyun-qr-cancel',
   cloudAliyunLogout: 'macbox:cloud:aliyun-logout',
+  cloudConfirmAliyunTransfer: 'macbox:cloud:confirm-aliyun-transfer',
+  cloudCancelAliyunTransfer: 'macbox:cloud:cancel-aliyun-transfer',
   cloudCleanupTemporaryPlayback: 'macbox:cloud:cleanup-temporary-playback'
 } as const
 
@@ -214,6 +216,25 @@ export interface ResolvedPlaybackView {
   temporaryPlayback?: TemporaryPlaybackView
 }
 
+/** Display-only challenge: no source IDs, credentials or signed URLs. */
+export interface AliyunTransferChallengeView {
+  challengeID: string
+  fileName: string
+  size: number
+  expiresAt: string
+}
+
+export type CMSResolvePlaybackResult =
+  | { type: 'playback'; playback: ResolvedPlaybackView }
+  | { type: 'confirmationRequired'; challenge: AliyunTransferChallengeView }
+
+export interface ConfirmAliyunTransferQuery {
+  challengeID: string
+  /** Repeated only to prove the challenge still belongs to this selection. */
+  siteId: string
+  rawUrl: string
+}
+
 export type CloudLoginProvider = 'quark' | 'aliyun'
 
 export interface CloudProviderAuthView {
@@ -229,10 +250,10 @@ export interface CloudProviderAuthView {
 export interface CloudAuthStatusView {
   quark: CloudProviderAuthView
   aliyun: CloudProviderAuthView
-  /** No arbitrary file writes; original playback may create one scoped copy. */
+  /** No arbitrary file writes; one confirmed scoped copy may be created. */
   writeOperationsEnabled: false
-  transferConfirmationRequired: false
-  automaticTemporaryOriginal: true
+  transferConfirmationRequired: true
+  automaticTemporaryOriginal: false
 }
 
 export interface CloudQrLoginStartView {
@@ -276,7 +297,7 @@ export interface MacBoxBridge {
   cmsSearchScoped(query: ScopedSearchQuery): Promise<ScopedSearchResult>
   cancelScopedSearch(): Promise<void>
   cmsDetail(query: CMSDetailQuery): Promise<CMSVideoDetail>
-  cmsResolvePlayback(query: ResolvePlaybackQuery): Promise<ResolvedPlaybackView>
+  cmsResolvePlayback(query: ResolvePlaybackQuery): Promise<CMSResolvePlaybackResult>
   cmsPoster(query: CMSPosterQuery): Promise<CMSPosterView>
   danmakuLoad(query: DanmakuQuery): Promise<DanmakuResult>
   danmakuCancel(): Promise<void>
@@ -291,6 +312,8 @@ export interface MacBoxBridge {
   cloudAliyunQrPoll(): Promise<CloudQrLoginPollView>
   cloudAliyunQrCancel(): Promise<CloudAuthStatusView>
   cloudAliyunLogout(): Promise<CloudAuthStatusView>
+  cloudConfirmAliyunTransfer(query: ConfirmAliyunTransferQuery): Promise<ResolvedPlaybackView>
+  cloudCancelAliyunTransfer(challengeID: string): Promise<void>
   cloudCleanupTemporaryPlayback(sessionID: string): Promise<TemporaryPlaybackCleanupView>
   readonly platform: string
 }

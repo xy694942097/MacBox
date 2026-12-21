@@ -108,8 +108,8 @@ export class CloudAuthManager {
       quark,
       aliyun,
       writeOperationsEnabled: false,
-      transferConfirmationRequired: false,
-      automaticTemporaryOriginal: true
+      transferConfirmationRequired: true,
+      automaticTemporaryOriginal: false
     }
   }
 

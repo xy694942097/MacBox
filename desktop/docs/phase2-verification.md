@@ -132,3 +132,11 @@
 - 真实播放和清理同时通过后执行 `npm run package:mac`。正常退出旧版，以 `ditto` 暂存新包，在暂存位置 ad-hoc 签名并严格校验后才替换 `/Applications/MacBox.app`；未操作用户状态或登录数据目录。
 - 旧版完整保存在 `/Applications/MacBox.app.backup-item105-20261222`。安装后的 `/Applications/MacBox.app` 已通过 `codesign --verify --deep --strict` 并成功启动，进程 PID 为 `56361`；`CFBundleShortVersionString` 保持 `0.3.0-phase3`。
 - 安装包与暂存包的 `Contents/Resources/app.asar` SHA-256 均为 `38c0892ab8e332e0a2121e8bea83056defd1fb6cb8752d0313d5f633f1dcd17a`。
+
+## 10. Item 105 逐文件显式确认安全修正（2026-12-22）
+
+- 删除了分享原画不可用时自动构造 `temporaryTransfer.confirmed = true` 的回退。普通 `cmsResolvePlayback` 只读；需要临时副本时仅返回 opaque、限时、一次性的确认 ID，以及用于展示的确切文件名和大小，不下发分享 ID、文件 ID、drive ID、凭据或签名地址。
+- 主进程私有绑定窗口、站点、原始选集、分享和完整文件身份。确认前原子消费 challenge；取消、过期、窗口/站点/选集不一致、重复或并发确认均不会调用复制。renderer 没有提交任意文件 ID、路径或确认布尔值的通道。
+- 生产播放器增加中文确认弹窗：明确根目录只创建一个临时副本、取消零复制、AList Open 内存会话外发授权，以及结束/切集/退出通常只普通删除本轮新副本，不清空回收站。保留新副本 ID/名称/大小/根目录核对、随机清理会话和 `trashed/notFound` 回读。
+- 状态如实为 `transferConfirmationRequired: true`、`automaticTemporaryOriginal: false`。聚焦测试覆盖未确认零 `/adrive/v2/batch`、精确一次复制和清理、challenge 身份不匹配/取消/过期/重复/并发零额外操作；完整单测 **184 项通过、4 项按默认配置跳过**，typecheck、build、云盘登录 UI fixture 冒烟及 `git diff --check` 通过。
+- 上述第 9 节是旧流程的历史证据，不代表本次逐文件确认 UI 已完成 4K 实测；本轮授权 4K 文件的实际播放指标和清理结果需单独记录。

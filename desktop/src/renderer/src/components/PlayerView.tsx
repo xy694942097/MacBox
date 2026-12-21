@@ -18,7 +18,7 @@ import {
 import { huyaEpisodeRoom } from '../../../core/huya'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { DanmakuResult } from '../../../core/danmaku'
-import type { ResolvedPlaybackView, SiteView } from '../../../shared/ipc'
+import type { AliyunTransferChallengeView, ResolvedPlaybackView, SiteView } from '../../../shared/ipc'
 import { DanmakuCanvasRenderer } from '../playback/DanmakuCanvasRenderer'
 import { Html5PlaybackEngine } from '../playback/Html5PlaybackEngine'
 import {
@@ -106,6 +106,10 @@ export function PlayerView({
   const [localError, setLocalError] = useState<string | undefined>()
   const [retryToken, setRetryToken] = useState(0)
   const [resolvedInfo, setResolvedInfo] = useState<ResolvedPlaybackView | null>(null)
+  const [transferChallenge, setTransferChallenge] = useState<AliyunTransferChallengeView | null>(null)
+  const [confirmingTransfer, setConfirmingTransfer] = useState(false)
+  const transferChallengeRef = useRef<AliyunTransferChallengeView | null>(null)
+  const playbackGenerationRef = useRef(0)
   const [resolving, setResolving] = useState(false)
   const [cleaningTemporary, setCleaningTemporary] = useState(false)
   const [cleanupMessage, setCleanupMessage] = useState<string>()
@@ -226,6 +230,32 @@ export function PlayerView({
   const preferencesRef = useRef(playbackPreferences)
   resumePositionRef.current = resumePosition
   preferencesRef.current = playbackPreferences
+
+  const loadResolvedPlayback = useCallback(async (info: ResolvedPlaybackView, title: string) => {
+    const preferences = preferencesRef.current
+    await engine.load({
+      url: info.url,
+      format: info.format,
+      title,
+      startPosition: resumePositionRef.current,
+      playbackRate: preferences.playbackRate,
+      volume: preferences.volume,
+      muted: preferences.muted,
+      forwardBufferSeconds: preferences.forwardBufferSeconds
+    })
+    await engine.play()
+  }, [engine])
+
+  const cancelTransfer = useCallback(async () => {
+    const challenge = transferChallengeRef.current
+    playbackGenerationRef.current += 1
+    transferChallengeRef.current = null
+    setTransferChallenge(null)
+    setConfirmingTransfer(false)
+    setResolving(false)
+    setLocalError('已取消，本次未创建临时副本')
+    if (challenge) await window.macbox.cloudCancelAliyunTransfer(challenge.challengeID).catch(() => undefined)
+  }, [])
 
   const lastProgressSaveRef = useRef(0)
   const previousPlaybackStateRef = useRef<PlaybackSnapshot['state']>('idle')
@@ -430,6 +460,10 @@ export function PlayerView({
   useEffect(() => {
     if (!episode) return
     let cancelled = false
+    const generation = ++playbackGenerationRef.current
+    transferChallengeRef.current = null
+    setTransferChallenge(null)
+    setConfirmingTransfer(false)
     setLocalError(undefined)
     setResolvedInfo(null)
     setResolving(false)
@@ -437,49 +471,101 @@ export function PlayerView({
     const needsResolution = isWoggEpisode(episode.rawURL) || site.compatibility.kind === 'huyaLive'
     const run = async () => {
       try {
-        let url: string
-        let format: MediaFormat
         if (needsResolution) {
           setResolving(true)
           const result = await window.macbox.cmsResolvePlayback({
             siteId: site.id,
             rawUrl: episode.rawURL
           })
-          if (cancelled) return
-          setResolvedInfo(result)
-          url = result.url
-          format = result.format
+          if (cancelled || generation !== playbackGenerationRef.current) {
+            // A late confirmed response is never left orphaned.
+            if (result.type === 'playback' && result.playback.temporaryPlayback) {
+              void window.macbox.cloudCleanupTemporaryPlayback(result.playback.temporaryPlayback.sessionID).catch(() => undefined)
+            }
+            return
+          }
+          if (result.type === 'confirmationRequired') {
+            transferChallengeRef.current = result.challenge
+            setTransferChallenge(result.challenge)
+            return
+          }
+          setResolvedInfo(result.playback)
+          await loadResolvedPlayback(result.playback, episode.title)
         } else {
           const resolved = resolveMediaURL(episode.rawURL)
-          url = resolved.ok ? resolved.url : episode.rawURL
-          format = resolved.ok
+          const url = resolved.ok ? resolved.url : episode.rawURL
+          const format: MediaFormat = resolved.ok
             ? resolved.format
             : ({ kind: 'unsupported', reason: resolved.reason } as const)
+          const preferences = preferencesRef.current
+          await engine.load({
+            url,
+            format,
+            title: episode.title,
+            startPosition: resumePositionRef.current,
+            playbackRate: preferences.playbackRate,
+            volume: preferences.volume,
+            muted: preferences.muted,
+            forwardBufferSeconds: preferences.forwardBufferSeconds
+          })
+          if (cancelled) return
+          await engine.play()
         }
-        const preferences = preferencesRef.current
-        await engine.load({
-          url,
-          format,
-          title: episode.title,
-          startPosition: resumePositionRef.current,
-          playbackRate: preferences.playbackRate,
-          volume: preferences.volume,
-          muted: preferences.muted,
-          forwardBufferSeconds: preferences.forwardBufferSeconds
-        })
-        if (cancelled) return
-        await engine.play()
       } catch (error) {
-        if (!cancelled) setLocalError(toErrorMessage(error))
+        if (!cancelled && generation === playbackGenerationRef.current) setLocalError(toErrorMessage(error))
       } finally {
-        if (!cancelled) setResolving(false)
+        if (!cancelled && generation === playbackGenerationRef.current) setResolving(false)
       }
     }
     void run()
     return () => {
       cancelled = true
+      playbackGenerationRef.current += 1
+      const pending = transferChallengeRef.current
+      transferChallengeRef.current = null
+      if (pending) void window.macbox.cloudCancelAliyunTransfer(pending.challengeID).catch(() => undefined)
     }
-  }, [engine, site.id, site.compatibility.kind, source?.id, episode?.id, episode?.rawURL, retryToken])
+  }, [engine, site.id, site.compatibility.kind, source?.id, episode?.id, episode?.rawURL, retryToken, loadResolvedPlayback])
+
+  const confirmTransfer = async () => {
+    const challenge = transferChallengeRef.current
+    if (!challenge || confirmingTransfer || !episode) return
+    const generation = playbackGenerationRef.current
+    const rawURL = episode.rawURL
+    const title = episode.title
+    setConfirmingTransfer(true)
+    setLocalError(undefined)
+    try {
+      const playback = await window.macbox.cloudConfirmAliyunTransfer({
+        challengeID: challenge.challengeID,
+        siteId: site.id,
+        rawUrl: rawURL
+      })
+      if (generation !== playbackGenerationRef.current || transferChallengeRef.current?.challengeID !== challenge.challengeID) {
+        if (playback.temporaryPlayback) {
+          await window.macbox.cloudCleanupTemporaryPlayback(playback.temporaryPlayback.sessionID)
+            .then(() => cleanedSessionsRef.current.add(playback.temporaryPlayback!.sessionID))
+            .catch(() => undefined)
+        }
+        return
+      }
+      transferChallengeRef.current = null
+      setTransferChallenge(null)
+      setResolvedInfo(playback)
+      await loadResolvedPlayback(playback, title)
+    } catch (error) {
+      if (generation === playbackGenerationRef.current) {
+        transferChallengeRef.current = null
+        setTransferChallenge(null)
+        setLocalError(toErrorMessage(error))
+      }
+    } finally {
+      if (generation === playbackGenerationRef.current) {
+        setConfirmingTransfer(false)
+        setResolving(false)
+      }
+    }
+  }
 
   const cleanupTemporaryPlayback = useCallback(async (): Promise<boolean> => {
     const temporary = resolvedInfo?.temporaryPlayback
@@ -520,12 +606,14 @@ export function PlayerView({
   }, [snapshot.state, resolvedInfo?.temporaryPlayback, cleaningTemporary, cleanupTemporaryPlayback])
 
   const handleBack = async () => {
-    if (cleaningTemporary) return
+    if (cleaningTemporary || confirmingTransfer) return
+    if (transferChallengeRef.current) await cancelTransfer()
     if (await cleanupTemporaryPlayback()) onBack()
   }
 
   const navigateAfterCleanup = async (nextSourceIndex: number, nextEpisodeIndex: number) => {
-    if (cleaningTemporary) return
+    if (cleaningTemporary || confirmingTransfer) return
+    if (transferChallengeRef.current) await cancelTransfer()
     if (await cleanupTemporaryPlayback()) onNavigate(nextSourceIndex, nextEpisodeIndex)
   }
 
@@ -631,6 +719,11 @@ export function PlayerView({
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (transferChallenge) {
+        if (event.key !== 'Tab') event.preventDefault()
+        if (event.key === 'Escape' && !confirmingTransfer) void cancelTransfer()
+        return
+      }
       const target = event.target as HTMLElement | null
       const activeInControls = Boolean(
         controlsRef.current && target && controlsRef.current.contains(target)
@@ -743,7 +836,7 @@ export function PlayerView({
     resolvedInfo?.format ?? (isHuya ? { kind: 'm3u8' } : isWogg ? { kind: 'httpOther' } : classifyMediaURL(episode.rawURL))
   const errorText = snapshot.error ?? localError
   const statusText =
-    errorText ?? (resolving ? '正在准备播放…' : STATE_LABELS[snapshot.state])
+    errorText ?? (transferChallenge ? '等待你确认是否创建临时副本' : resolving ? '正在准备播放…' : STATE_LABELS[snapshot.state])
   const engineCaps = engine.capabilities()
   const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
   const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0
@@ -773,6 +866,45 @@ export function PlayerView({
           )}
         </div>
       </div>
+
+      {transferChallenge && (
+        <div className="modal-backdrop transfer-confirmation-backdrop" data-testid="transfer-confirmation">
+          <div className="modal transfer-confirmation" role="dialog" aria-modal="true" aria-labelledby="transfer-confirmation-title">
+            <h2 id="transfer-confirmation-title">确认创建一次性临时副本？</h2>
+            <p className="transfer-confirmation-lead">官方分享原画当前不可用。只有你确认后，才会为下面这个确切文件创建副本并播放原画：</p>
+            <div className="transfer-file">
+              <strong data-testid="transfer-file-name">{transferChallenge.fileName}</strong>
+              <span data-testid="transfer-file-size">{formatFileSize(transferChallenge.size)} · {transferChallenge.size.toLocaleString('zh-CN')} 字节</span>
+            </div>
+            <ul className="transfer-confirmation-facts">
+              <li>将在你的阿里云盘<strong>根目录只创建这 1 个临时副本</strong>；取消不会创建任何文件。</li>
+              <li>将通过已授权的 AList 服务交换仅本次内存使用的 Open OAuth 会话，不会向你展示或保存 Open 令牌。</li>
+              <li>播放结束、切集或退出时，通常只普通删除本次新副本；不会清空回收站，也不会删除其他文件。</li>
+            </ul>
+            <div className="modal-actions transfer-confirmation-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => void cancelTransfer()}
+                disabled={confirmingTransfer}
+                data-testid="cancel-aliyun-transfer"
+                autoFocus
+              >
+                取消，不创建副本
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => void confirmTransfer()}
+                disabled={confirmingTransfer}
+                data-testid="confirm-aliyun-transfer"
+              >
+                {confirmingTransfer ? '正在创建并准备播放…' : '确认创建并播放'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isHuya && errorText && (
         <div className="banner warn">

@@ -3,8 +3,8 @@
  * integrations, ported from CloudDriveProvider.swift.
  *
  * Public-share reads are unauthenticated by default. When signed-in Aliyun
- * share-original playback is unavailable, the user's current default policy
- * permits one exact-file temporary copy with session-scoped ordinary deletion.
+ * share-original playback is unavailable, main must obtain a fresh, exact-file
+ * confirmation before one temporary copy with session-scoped ordinary deletion.
  * No credential or blanket file-operation capability is exposed to renderer.
  */
 
