@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 const testPaths = vi.hoisted(() => ({ homeDir: '/unused-home', userDataDir: '/unused-user-data' }))
-vi.mock('electron', () => ({ app: { getPath: () => testPaths.userDataDir } }))
+vi.mock('electron', () => ({
+  app: { getPath: () => testPaths.userDataDir, getName: () => 'MacBox' }
+}))
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
   const mocked = { ...actual, homedir: () => testPaths.homeDir }
@@ -131,7 +133,7 @@ describe('desktop local persistence protocol', () => {
     await writeFile(path.join(existingCredentials, 'quark.bin'), 'current-quark-ciphertext')
     delete process.env.MACBOX_STATE_DIR
     testPaths.homeDir = homeDir
-    testPaths.userDataDir = previousDir
+    testPaths.userDataDir = path.dirname(previousDir)
 
     const migrated = new StateStore()
     await migrated.init()
@@ -149,7 +151,7 @@ describe('desktop local persistence protocol', () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'macbox-invalid-new-state-'))
     migrationDirs.push(root)
     const homeDir = path.join(root, 'home')
-    const previousDir = path.join(root, 'previous')
+    const previousDir = path.join(root, 'MacBox')
     process.env.MACBOX_STATE_DIR = previousDir
     const previous = new StateStore()
     await previous.init()
@@ -160,7 +162,7 @@ describe('desktop local persistence protocol', () => {
     await writeFile(newStateFile, '{broken', 'utf8')
     delete process.env.MACBOX_STATE_DIR
     testPaths.homeDir = homeDir
-    testPaths.userDataDir = previousDir
+    testPaths.userDataDir = path.dirname(previousDir)
 
     const current = new StateStore()
     await current.init()

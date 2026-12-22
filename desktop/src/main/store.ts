@@ -233,7 +233,9 @@ export class StateStore {
     this.stateDir = stateDirOverride
       ? path.resolve(stateDirOverride)
       : path.join(os.homedir(), '.macbox')
-    this.previousStateDir = stateDirOverride ? undefined : path.resolve(app.getPath('userData'))
+    this.previousStateDir = stateDirOverride
+      ? undefined
+      : path.join(app.getPath('appData'), app.getName())
     // Electron owns a separate protocol file so an older Swift build cannot
     // reinterpret and replace it with its incompatible state.json schema.
     this.stateFile = path.join(this.stateDir, 'desktop-state.json')

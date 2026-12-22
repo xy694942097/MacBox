@@ -1,13 +1,21 @@
 import { app, BrowserWindow, nativeTheme, session, shell } from 'electron'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { StateStore } from './store'
 import { registerIpcHandlers } from './ipc'
 import { CMSCache } from './cmsCache'
 import { configureConfigNetwork, createConfigHttpClient } from './configNetwork'
 
-// Keep Electron's userData at ~/Library/Application Support/MacBox on macOS
-// (matching the Swift prototype's state location).
+// Keep business data and Electron's runtime/cache files in the same portable
+// data root. StateStore still discovers the conventional old userData path via
+// appData + app name for the one-time, non-destructive migration.
 app.setName('MacBox')
+app.setPath(
+  'userData',
+  process.env.MACBOX_STATE_DIR
+    ? path.resolve(process.env.MACBOX_STATE_DIR)
+    : path.join(os.homedir(), '.macbox')
+)
 
 // Media playback can autoplay after an explicit episode click / automation.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')

@@ -10,6 +10,7 @@
 - 自动化测试：`<MACBOX_STATE_DIR>/desktop-state.json`
 - 旧版 macOS 位置：`~/Library/Application Support/MacBox/desktop-state.json`，仅作为首次迁移来源
 - 此文件由 Electron 桌面版独占。旧 Swift 版使用的 `state.json` 不是同一协议，不能互相读写。
+- Electron 的 Chromium 运行数据与缓存也使用同一数据根目录；设置 `MACBOX_STATE_DIR` 时会一并隔离，避免自动化测试读写真实用户目录。
 
 ## Schema
 
@@ -38,7 +39,7 @@
 ## 首次迁移与目录迁移
 
 1. 优先读取 `~/.macbox/desktop-state.json`。
-2. 新文件不存在时，读取旧目录 `app.getPath('userData')/desktop-state.json`（macOS 通常为 `~/Library/Application Support/MacBox/desktop-state.json`）。
+2. 新文件不存在时，读取旧目录 `app.getPath('appData')/MacBox/desktop-state.json`（macOS 通常为 `~/Library/Application Support/MacBox/desktop-state.json`）。
 3. 上述文件都不存在时，依次尝试新、旧目录中的旧 Electron `state.json`；符合 `version: 1 + configs[]` 的全部字段迁移到内存，然后写入 `~/.macbox/desktop-state.json`。
 4. 一旦选中的状态文件存在但无法解析或版本不支持，保留损坏备份并恢复默认状态，不回退到更旧的数据。
 5. 所有迁移来源始终只读保留，不删除、不改写。若旧 `state.json` 是 Swift schema 或其他不可识别内容，保留原文件并创建独立桌面状态，同时显示警告。
