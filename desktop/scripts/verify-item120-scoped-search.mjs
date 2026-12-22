@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
  * Item 120 real-Electron smoke: one configuration URL is one warehouse and
- * TVBox sites[] entries are sources. Verifies sidebar follow-one/follow-all,
- * custom one/multiple/empty scopes, select-all, restore-follow, restart
- * restoration, warehouse switching and main-process rejection of
- * cross-warehouse targets. Local fixtures only; screenshots use dark theme.
+ * TVBox sites[] entries are sources. Verifies the source switcher immediately
+ * left of the search field, follow-one/follow-all, custom one/multiple/empty
+ * scopes, select-all, restore-follow, restart restoration, warehouse switching
+ * and main-process rejection of cross-warehouse targets. Local fixtures only;
+ * screenshots use dark theme.
  */
 import { _electron as electron } from 'playwright-core'
 import { spawn } from 'node:child_process'
@@ -216,14 +217,30 @@ async function main() {
     assert(mainId && secondId && otherId && selectedName, 'could not identify fixture source IDs and selected name')
     const initialScope = await page.getByTestId('search-scope').textContent()
     assert(initialScope?.includes(selectedName), `default scope does not follow the selected source: ${initialScope}`)
+    const pickerBeforeInput = await page.evaluate(() => {
+      const picker = document.querySelector('[data-testid="search-source-picker"]')
+      const input = document.querySelector('[data-testid="search-input"]')
+      return Boolean(picker && input && picker.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING)
+    })
+    assert(pickerBeforeInput, 'source switcher is not positioned before the search input')
+    assert((await page.getByTestId('search-source-picker').textContent())?.includes(selectedName), 'search-left source switcher shows the wrong source')
     await search(page)
     await waitForSourceCards(page, [mainId])
     let cards = await scopedCards(page)
     assert(cards.length === 1 && cards[0].repositoryId === mainId, 'single-source follow returned the wrong results')
     evidence.steps.followSingleSource = { selectedName, cards }
 
-    await page.getByTestId('site-all-sources').click()
-    await page.waitForFunction(() => document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('全部源'))
+    await page.getByTestId('search-source-picker').click()
+    await page.getByTestId('search-source-menu').waitFor({ state: 'visible' })
+    const switcherText = await page.getByTestId('search-source-menu').textContent()
+    assert(switcherText?.includes('全部源') && switcherText.includes('本地测试第二源'), 'search-left switcher is missing all or single-source choices')
+    assert(!switcherText?.includes(mainId) && !switcherText?.includes(secondId), 'internal source IDs leaked into search-left switcher')
+    await page.screenshot({ path: path.join(artifactsDir, 'item120-search-source-switcher.png') })
+    await page.getByTestId('search-source-all').click()
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid="search-source-picker"]')?.textContent?.includes('全部源') &&
+      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('全部源')
+    )
     await waitForSourceCards(page, [mainId, secondId])
     cards = await scopedCards(page)
     assert(cards.length === 2, `all-source selection should return two sources, got ${cards.length}`)
@@ -309,8 +326,13 @@ async function main() {
     )
     evidence.steps.selectNoneAndAll = { emptyDisabled: true, selectedAllCount: 4 }
 
-    await page.click('[data-testid="site-mock_cms_second"]')
-    assert((await page.getByTestId('search-scope').textContent())?.includes('4 个源'), 'sidebar switch overwrote custom scope')
+    await page.getByTestId('search-source-picker').click()
+    await page.locator(`[data-testid="search-source-option"][data-source-id="${secondId}"]`).click()
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid="search-source-picker"]')?.textContent?.includes('本地测试第二源') &&
+      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('4 个源')
+    )
+    assert((await page.getByTestId('search-scope').textContent())?.includes('4 个源'), 'search-left source switch overwrote custom scope')
     await page.getByTestId('search-scope').click()
     await page.getByTestId('search-scope-follow').click()
     await page.getByTestId('search-scope').click()
@@ -386,7 +408,7 @@ async function main() {
       evidence.debug = await running.page.evaluate(async () => ({
         bootstrap: await window.macbox.bootstrap(),
         scope: document.querySelector('[data-testid="search-scope"]')?.textContent,
-        allSelected: document.querySelector('[data-testid="site-all-sources"]')?.className
+        sourcePicker: document.querySelector('[data-testid="search-source-picker"]')?.textContent
       })).catch((debugError) => ({ error: String(debugError) }))
       await running.page.screenshot({ path: path.join(artifactsDir, 'item120-source-picker-failure.png') }).catch(() => undefined)
     }

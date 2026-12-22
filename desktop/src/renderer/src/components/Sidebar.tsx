@@ -23,7 +23,6 @@ interface SidebarProps {
   bootstrap: AppBootstrap
   selectedSiteId?: string
   onSelectSite: (siteId: string) => void
-  onSelectAllSources: () => void
   /** Every settings entry point opens the same settings center at one category. */
   onOpenSettings: (category: SettingsCategory) => void
   onUpdatePreferences: (patch: SourceLibraryPreferencesPatch) => void
@@ -55,7 +54,6 @@ export function Sidebar({
   bootstrap,
   selectedSiteId,
   onSelectSite,
-  onSelectAllSources,
   onOpenSettings,
   onUpdatePreferences,
   onSetSpiderEnabled
@@ -337,24 +335,6 @@ export function Sidebar({
       </div>
 
       <div className="site-list" data-testid="site-list">
-        {effectiveFilter !== 'hidden' && queryInput.trim() === '' && (
-          <button
-            type="button"
-            className={`all-sources-item${allSourcesSelected ? ' active' : ''}`}
-            onClick={onSelectAllSources}
-            data-testid="site-all-sources"
-            title="搜索当前仓的全部可用源"
-          >
-            <span className="all-sources-icon" aria-hidden="true">
-              <Icon name="search" size={15} />
-            </span>
-            <span className="all-sources-copy">
-              <strong>全部源</strong>
-              <span>聚合搜索当前仓</span>
-            </span>
-            <span className="all-sources-check" aria-hidden="true">{allSourcesSelected ? '✓' : ''}</span>
-          </button>
-        )}
         {effectiveFilter === 'hidden' ? (
           hiddenCount === 0 ? (
             <div className="empty-state small">没有已隐藏的源或仓。</div>
