@@ -50,6 +50,8 @@ Electron + React + TypeScript 桌面版：在原有 SwiftUI 原型基础上迁�
 
 参考了 [Simple Live 的虎牙适配器](https://github.com/xiaoyaocz/dart_simple_live/blob/master/simple_live_core/lib/src/huya_site.dart)（[GPL-3.0](https://github.com/xiaoyaocz/dart_simple_live/blob/master/LICENSE)）的分类和房间模型，独立实现，未移植其播放授权逻辑或引入依赖。
 
+CDN 403 的实测数据、最终树冒烟失败的排查过程，以及足球源（企鹅体育、88看球）可用性测试记录在 [`docs/research/huya-live-cdn-and-football-sources.md`](../docs/research/huya-live-cdn-and-football-sources.md)。
+
 ## 技术选型
 
 - Electron `45.8.2`（`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`）

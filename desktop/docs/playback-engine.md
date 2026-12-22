@@ -37,9 +37,10 @@ interface PlaybackEngine {
 
 - **MP4/M4V/MOV**：直接 `<video src>`。
 - **M3U8**：优先 `hls.js`（MSE，Chromium 内置），不支持时回退原生 HLS（Safari/WebKit 风格环境）。
+- **HTTP-FLV**：`mpegts.js` 转封装到 MSE（2026-12-22 加入，见文末「后续更新」）。
 - 已接入：播放/暂停、进度 seek、快退/快进 10s、上一集/下一集、音量/静音、倍速、重试、全屏、状态覆盖层、错误原因。
 - HLS 致命错误映射：网络错误、解码错误（一次 `recoverMediaError` 尝试）、密钥错误；媒体错误码 4 明确提示“可能是 MKV/ASS 或 Chromium 不支持的编码/容器，后续需 libmpv 引擎支持”。
-- **明确限制**：MKV / FLV / AVI / RMVB / TS / WebM 等容器在 `MediaURLResolver` 阶段即判定为不支持并禁用选集按钮；ASS/SSA 等字幕渲染、iframe/HTML 播放页也不支持。
+- **明确限制**：MKV / AVI / RMVB / TS / WebM 等容器在 `MediaURLResolver` 阶段即判定为不支持并禁用选集按钮；FLV 自 2026-12-22 起已支持（HTTP-FLV，见文末）；ASS/SSA 等字幕渲染、iframe/HTML 播放页也不支持。
 
 ## 3. libmpv / mpv 路线调研
 
@@ -75,3 +76,10 @@ npm 现状补充：`node-mpv`（1.5.0）与 `mpv`（2.0.3）均为外部进程 J
 
 - HTML5 + hls.js 真实播放验证通过（out 构建与打包应用）。
 - Homebrew `mpv` 安装两次均因本环境下载缓存重命名错误失败；外部 mpv 未安装、未运行。libmpv 原生嵌入路线暂缓到后续阶段。
+
+## 后续更新（2026-12-22）
+
+- `Html5PlaybackEngine` 新增 HTTP-FLV：`mpegts.js 1.8.2`（Apache-2.0）把 FLV 转封装后送入 MSE；`src/core/media.ts` 把 `.flv` 分类为可播放格式，能力声明为 `formats: ['mp4', 'm3u8', 'flv']`。
+- 新增直播流模式（`PlaybackLoadRequest.isLive`）：直播时 seek、快进快退、倍速为 no-op；播放器隐藏进度条并提供换线与刷新；临时播放地址只在 renderer 内存中保存。
+- 未变：MKV/AVI/RMVB/TS/WebM、ASS/SSA 字幕、iframe/HTML 播放页仍不支持；libmpv 未接入。
+- 依据提交 `c16552f`；实测证据与已知限制见 [`README.md` 的「虎牙直播」](../README.md) 和 [`docs/research/huya-live-cdn-and-football-sources.md`](../../docs/research/huya-live-cdn-and-football-sources.md)。
