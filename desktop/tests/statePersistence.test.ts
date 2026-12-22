@@ -1,19 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/unused' } }))
+const testPaths = vi.hoisted(() => ({ homeDir: '/unused-home', userDataDir: '/unused-user-data' }))
+vi.mock('electron', () => ({ app: { getPath: () => testPaths.userDataDir } }))
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  const mocked = { ...actual, homedir: () => testPaths.homeDir }
+  return { ...mocked, default: mocked }
+})
 
 import { StateStore } from '../src/main/store'
 
 describe('desktop local persistence protocol', () => {
   let stateDir: string
+  let migrationDirs: string[] = []
   const previousStateDir = process.env.MACBOX_STATE_DIR
   const previousDefaults = process.env.MACBOX_DISABLE_AUTO_DEFAULTS
 
   beforeEach(async () => {
     stateDir = await mkdtemp(path.join(os.tmpdir(), 'macbox-persistence-'))
+    migrationDirs = []
     process.env.MACBOX_STATE_DIR = stateDir
     delete process.env.MACBOX_DISABLE_AUTO_DEFAULTS
   })
@@ -24,6 +32,7 @@ describe('desktop local persistence protocol', () => {
     if (previousDefaults === undefined) delete process.env.MACBOX_DISABLE_AUTO_DEFAULTS
     else process.env.MACBOX_DISABLE_AUTO_DEFAULTS = previousDefaults
     await rm(stateDir, { recursive: true, force: true })
+    await Promise.all(migrationDirs.map((directory) => rm(directory, { recursive: true, force: true })))
   })
 
   it('migrates warehouses, aliases, histories and preferences without rewriting legacy state', async () => {
@@ -101,15 +110,63 @@ describe('desktop local persistence protocol', () => {
     expect(restored.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.isSupported).toBe(false)
   })
 
-  it('does not reinterpret or overwrite an incompatible Swift state file', async () => {
+  it('migrates Application Support state and credentials to ~/.macbox without deleting or overwriting', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'macbox-home-migration-'))
+    migrationDirs.push(root)
+    const homeDir = path.join(root, 'home')
+    const previousDir = path.join(root, 'Library', 'Application Support', 'MacBox')
+    await mkdir(previousDir, { recursive: true })
+    process.env.MACBOX_STATE_DIR = previousDir
+    const previous = new StateStore()
+    await previous.init()
+    await previous.updatePreferences({ configAliases: { 'preset-default': '迁移仓' } })
+    await previous.recordSearch('迁移历史')
+    const previousState = await readFile(path.join(previousDir, 'desktop-state.json'), 'utf8')
+    await mkdir(path.join(previousDir, 'credentials'), { recursive: true })
+    await writeFile(path.join(previousDir, 'credentials', 'quark.bin'), 'old-quark-ciphertext')
+    await writeFile(path.join(previousDir, 'credentials', 'aliyun.bin'), 'old-aliyun-ciphertext')
+
+    const existingCredentials = path.join(homeDir, '.macbox', 'credentials')
+    await mkdir(existingCredentials, { recursive: true })
+    await writeFile(path.join(existingCredentials, 'quark.bin'), 'current-quark-ciphertext')
+    delete process.env.MACBOX_STATE_DIR
+    testPaths.homeDir = homeDir
+    testPaths.userDataDir = previousDir
+
+    const migrated = new StateStore()
+    await migrated.init()
+    expect(migrated.getStatePath()).toBe(path.join(homeDir, '.macbox', 'desktop-state.json'))
+    expect(migrated.bootstrapPayload().preferences.configAliases['preset-default']).toBe('迁移仓')
+    expect(migrated.bootstrapPayload().searchHistory.some((entry) => entry.keyword === '迁移历史')).toBe(true)
+    expect(await readFile(path.join(existingCredentials, 'quark.bin'), 'utf8')).toBe('current-quark-ciphertext')
+    expect(await readFile(path.join(existingCredentials, 'aliyun.bin'), 'utf8')).toBe('old-aliyun-ciphertext')
+    expect(await readFile(path.join(previousDir, 'credentials', 'quark.bin'), 'utf8')).toBe('old-quark-ciphertext')
+    expect(await readFile(path.join(previousDir, 'desktop-state.json'), 'utf8')).toBe(previousState)
+  })
+
+  it('does not fall back to Application Support when ~/.macbox state is malformed', async () => {
     process.env.MACBOX_DISABLE_AUTO_DEFAULTS = '1'
-    const legacy = JSON.stringify({ configurations: [], selection: null, didSeedDefaultSources: true })
-    await writeFile(path.join(stateDir, 'state.json'), legacy, 'utf8')
-    const store = new StateStore()
-    await store.init()
-    expect(store.bootstrapPayload().configs).toEqual([])
-    expect(store.bootstrapPayload().stateWarning).toContain('旧版状态无法迁移')
-    expect(await readFile(path.join(stateDir, 'state.json'), 'utf8')).toBe(legacy)
-    expect(JSON.parse(await readFile(path.join(stateDir, 'desktop-state.json'), 'utf8')).configs).toEqual([])
+    const root = await mkdtemp(path.join(os.tmpdir(), 'macbox-invalid-new-state-'))
+    migrationDirs.push(root)
+    const homeDir = path.join(root, 'home')
+    const previousDir = path.join(root, 'previous')
+    process.env.MACBOX_STATE_DIR = previousDir
+    const previous = new StateStore()
+    await previous.init()
+    await previous.recordSearch('不能回退到这条旧历史')
+
+    const newStateFile = path.join(homeDir, '.macbox', 'desktop-state.json')
+    await mkdir(path.dirname(newStateFile), { recursive: true })
+    await writeFile(newStateFile, '{broken', 'utf8')
+    delete process.env.MACBOX_STATE_DIR
+    testPaths.homeDir = homeDir
+    testPaths.userDataDir = previousDir
+
+    const current = new StateStore()
+    await current.init()
+    expect(current.bootstrapPayload().configs).toEqual([])
+    expect(current.bootstrapPayload().searchHistory).toEqual([])
+    expect(current.bootstrapPayload().stateWarning).toContain('状态文件损坏')
+    expect(JSON.parse(await readFile(newStateFile, 'utf8')).configs).toEqual([])
   })
 })

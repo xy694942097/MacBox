@@ -2,13 +2,13 @@
 
 ## 目标
 
-替换或重新安装 `/Applications/MacBox.app` 不得重置用户资料。应用包只保存程序，用户资料保存在系统 Application Support 目录，不写进 `.app`。
+替换或重新安装 `/Applications/MacBox.app` 不得重置用户资料。应用包只保存程序，用户资料默认保存在用户主目录的 `~/.macbox`，不写进 `.app`。
 
 ## 位置与所有权
 
-- macOS：`~/Library/Application Support/MacBox/desktop-state.json`
-- 其他平台：Electron `app.getPath('userData')/desktop-state.json`
+- 所有平台默认：`~/.macbox/desktop-state.json`
 - 自动化测试：`<MACBOX_STATE_DIR>/desktop-state.json`
+- 旧版 macOS 位置：`~/Library/Application Support/MacBox/desktop-state.json`，仅作为首次迁移来源
 - 此文件由 Electron 桌面版独占。旧 Swift 版使用的 `state.json` 不是同一协议，不能互相读写。
 
 ## Schema
@@ -35,17 +35,20 @@
 4. 协议新增字段先保持向后兼容；发生不兼容变更时必须提升 `version` 并提供迁移，不能悄悄丢弃旧字段。
 5. 当前文件无法解析或版本不支持时，先保留 `desktop-state.json.corrupt-<timestamp>` 备份，再恢复默认状态；不能因为存在旧 `state.json` 就回退并覆盖较新的桌面状态。
 
-## 首次迁移
+## 首次迁移与目录迁移
 
-1. 优先读取 `desktop-state.json`。
-2. 文件不存在时，尝试读取旧 Electron `state.json`；符合 `version: 1 + configs[]` 的全部字段迁移到内存，然后写入 `desktop-state.json`。
-3. 旧 `state.json` 始终只读保留，不删除、不改写。若它是 Swift schema 或其他不可识别内容，保留原文件并创建独立桌面状态，同时显示警告。
-4. 迁移后所有新写入只进入 `desktop-state.json`，旧版本程序若继续运行，可能与新版各存各的状态；因此升级后不要交替运行新旧版本。
+1. 优先读取 `~/.macbox/desktop-state.json`。
+2. 新文件不存在时，读取旧目录 `app.getPath('userData')/desktop-state.json`（macOS 通常为 `~/Library/Application Support/MacBox/desktop-state.json`）。
+3. 上述文件都不存在时，依次尝试新、旧目录中的旧 Electron `state.json`；符合 `version: 1 + configs[]` 的全部字段迁移到内存，然后写入 `~/.macbox/desktop-state.json`。
+4. 一旦选中的状态文件存在但无法解析或版本不支持，保留损坏备份并恢复默认状态，不回退到更旧的数据。
+5. 所有迁移来源始终只读保留，不删除、不改写。若旧 `state.json` 是 Swift schema 或其他不可识别内容，保留原文件并创建独立桌面状态，同时显示警告。
+6. 旧目录 `credentials/` 中的加密凭据会复制到 `~/.macbox/credentials/`；只补不存在的文件，不覆盖新目录已有登录，不跟随符号链接，也不删除旧凭据。
+7. `cache/` 不迁移，在新目录按需重建。迁移后所有新写入只进入 `~/.macbox`；不要交替运行仍使用旧目录的新旧版本。
 
 ## 不放在此文件中的数据
 
-- 云盘登录凭据：继续由 `credentials/` 下经 Electron `safeStorage` 加密的独立文件保存，绝不写入明文 JSON；系统安全存储可用时，重装应用不影响这些文件。
-- CMS/海报缓存：`cache/` 是可重建数据，不属于配置协议。
+- 云盘登录凭据：由同一数据目录下 `credentials/` 内经 Electron `safeStorage` 加密的独立文件保存，绝不写入明文 JSON；系统安全存储可用时，重装应用不影响这些文件。
+- CMS/海报缓存：同一数据目录下 `cache/` 是可重建数据，不属于配置协议，目录迁移时无需复制。
 - 临时播放签名地址、Cookie、token：不进入状态文件。
 
-普通替换 App 不会删除上述目录；使用卸载器、清理工具或手动删除 Application Support 则会删除本地资料，不属于应用重装可以保证恢复的范围。
+普通替换 App 不会删除上述目录；使用卸载器、清理工具或手动删除 `~/.macbox` 则会删除本地资料，不属于应用重装可以保证恢复的范围。备份用户资料时应保存整个 `~/.macbox`；仅凭加密凭据文件无法绕过系统安全存储或账号本身的鉴权。

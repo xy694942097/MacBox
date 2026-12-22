@@ -1,12 +1,14 @@
 /**
  * Electron main-process state store. Persists TVBox configs, parsed sites,
  * selected site and source-library/appearance preferences to
- * `MACBOX_STATE_DIR` or Electron's userData directory. Lives in main only so
+ * `MACBOX_STATE_DIR` or `~/.macbox`. Lives in main only so
  * the renderer never touches the filesystem.
  */
 
 import { app } from 'electron'
+import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AppBootstrap, ConfigView, PlaybackCapabilities, SiteView } from '../shared/ipc'
@@ -219,6 +221,7 @@ export class StateStore {
   private readonly stateDir: string
   private readonly stateFile: string
   private readonly legacyStateFile: string
+  private readonly previousStateDir: string | undefined
   private stateWarning: string | undefined
   private persistQueue: Promise<void> = Promise.resolve()
   private persistSequence = 0
@@ -226,9 +229,11 @@ export class StateStore {
 
   constructor(httpClientFactory: () => HttpClient = createFetchHttpClient) {
     this.httpClientFactory = httpClientFactory
-    this.stateDir = process.env.MACBOX_STATE_DIR
-      ? path.resolve(process.env.MACBOX_STATE_DIR)
-      : app.getPath('userData')
+    const stateDirOverride = process.env.MACBOX_STATE_DIR
+    this.stateDir = stateDirOverride
+      ? path.resolve(stateDirOverride)
+      : path.join(os.homedir(), '.macbox')
+    this.previousStateDir = stateDirOverride ? undefined : path.resolve(app.getPath('userData'))
     // Electron owns a separate protocol file so an older Swift build cannot
     // reinterpret and replace it with its incompatible state.json schema.
     this.stateFile = path.join(this.stateDir, 'desktop-state.json')
@@ -245,19 +250,33 @@ export class StateStore {
   }
 
   async init(): Promise<void> {
+    await this.migratePreviousCredentials()
+
     let loaded = false
     let rawContent: string | undefined
     let sourceFile = this.stateFile
-    try {
-      rawContent = await fs.readFile(this.stateFile, 'utf8')
-    } catch {
-      // Migrate the previous Electron schema once. The legacy file is never
-      // rewritten, and an invalid desktop-state.json never falls back to older data.
+    const previousStateFiles = this.previousStateDir && this.previousStateDir !== this.stateDir
+      ? [
+          path.join(this.previousStateDir, 'desktop-state.json'),
+          path.join(this.previousStateDir, 'state.json')
+        ]
+      : []
+    const [previousDesktopState, previousLegacyState] = previousStateFiles
+    const stateCandidates = [
+      this.stateFile,
+      ...(previousDesktopState ? [previousDesktopState] : []),
+      this.legacyStateFile,
+      ...(previousLegacyState ? [previousLegacyState] : [])
+    ]
+
+    for (const candidate of stateCandidates) {
       try {
-        rawContent = await fs.readFile(this.legacyStateFile, 'utf8')
-        sourceFile = this.legacyStateFile
+        rawContent = await fs.readFile(candidate, 'utf8')
+        sourceFile = candidate
+        break
       } catch {
-        rawContent = undefined
+        // Try the next migration source only when this file does not exist or
+        // cannot be read. Existing malformed JSON never falls back to old data.
       }
     }
 
@@ -293,11 +312,11 @@ export class StateStore {
         const backup = `${sourceFile}.corrupt-${Date.now()}`
         try {
           await fs.copyFile(sourceFile, backup)
-          this.stateWarning = sourceFile === this.legacyStateFile
+          this.stateWarning = path.basename(sourceFile) === 'state.json'
             ? `旧版状态无法迁移，已保留备份（${path.basename(backup)}）`
             : `状态文件损坏，已恢复预置仓并保留备份（${path.basename(backup)}）`
         } catch {
-          this.stateWarning = sourceFile === this.legacyStateFile
+          this.stateWarning = path.basename(sourceFile) === 'state.json'
             ? '旧版状态无法迁移，原文件保持不变'
             : '状态文件损坏，已恢复预置仓'
         }
@@ -310,6 +329,45 @@ export class StateStore {
     this.reconcileSelection()
     // Writes always target desktop-state.json, including the first migration.
     await this.persistIfNeededOnInit()
+  }
+
+  private async migratePreviousCredentials(): Promise<void> {
+    if (!this.previousStateDir || this.previousStateDir === this.stateDir) return
+    const sourceDir = path.join(this.previousStateDir, 'credentials')
+    const destinationDir = path.join(this.stateDir, 'credentials')
+
+    const copyMissingFiles = async (source: string, destination: string): Promise<void> => {
+      let entries
+      try {
+        entries = await fs.readdir(source, { withFileTypes: true })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.error('[macbox] failed to read previous credentials:', errorMessage(error))
+        }
+        return
+      }
+      await fs.mkdir(destination, { recursive: true, mode: 0o700 })
+      for (const entry of entries) {
+        const sourcePath = path.join(source, entry.name)
+        const destinationPath = path.join(destination, entry.name)
+        if (entry.isDirectory()) {
+          await copyMissingFiles(sourcePath, destinationPath)
+        } else if (entry.isFile()) {
+          try {
+            // Encrypted blobs are opaque here. Never replace an existing login
+            // with an older one, follow symlinks, or delete the source files.
+            await fs.copyFile(sourcePath, destinationPath, fsConstants.COPYFILE_EXCL)
+            await fs.chmod(destinationPath, 0o600)
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+              console.error('[macbox] failed to migrate a credential file:', errorMessage(error))
+            }
+          }
+        }
+      }
+    }
+
+    await copyMissingFiles(sourceDir, destinationDir)
   }
 
   private async persistIfNeededOnInit(): Promise<void> {
