@@ -425,28 +425,40 @@ export function Sidebar({
             return (
               <section className="repo-group" key={group.configId} data-testid={`repo-group-${token}`}>
                 <div className="repo-group-head">
-                  {!group.isHiddenRepo && (
+                  {group.isHiddenRepo ? (
+                    <div className="repo-group-title repo-group-title-static" title={groupTooltip}>
+                      <span className="repo-group-name">{group.configName || label}</span>
+                      <span className="repo-group-meta">
+                        {group.isMultiRepoChild && group.rootName ? `${group.rootName} · ` : ''}
+                        {duplicateHint ? `${duplicateHint} · ` : ''}
+                        {group.totalSupported} 可用
+                        {group.totalUnsupported > 0 ? ` / ${group.totalUnsupported} 不支持` : ''}
+                      </span>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      className="repo-collapse-toggle"
+                      className="repo-group-toggle"
                       onClick={() => toggleRepoCollapsed(group.configId)}
-                      aria-label={group.isCollapsed ? '展开分组' : '折叠分组'}
+                      aria-label={group.isCollapsed ? `展开仓 ${group.configName}` : `折叠仓 ${group.configName}`}
                       aria-expanded={!group.isCollapsed}
-                      title={group.isCollapsed ? '展开分组' : '折叠分组'}
+                      title={group.isCollapsed ? `展开仓：${group.configName}` : `折叠仓：${group.configName}`}
                       data-testid={`repo-collapse-${token}`}
                     >
-                      <Icon name={group.isCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+                      <span className="repo-collapse-toggle" aria-hidden="true">
+                        <Icon name={group.isCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+                      </span>
+                      <span className="repo-group-title" title={groupTooltip}>
+                        <span className="repo-group-name">{group.configName || label}</span>
+                        <span className="repo-group-meta">
+                          {group.isMultiRepoChild && group.rootName ? `${group.rootName} · ` : ''}
+                          {duplicateHint ? `${duplicateHint} · ` : ''}
+                          {group.totalSupported} 可用
+                          {group.totalUnsupported > 0 ? ` / ${group.totalUnsupported} 不支持` : ''}
+                        </span>
+                      </span>
                     </button>
                   )}
-                  <div className="repo-group-title" title={groupTooltip}>
-                    <span className="repo-group-name">{group.configName || label}</span>
-                    <span className="repo-group-meta">
-                      {group.isMultiRepoChild && group.rootName ? `${group.rootName} · ` : ''}
-                      {duplicateHint ? `${duplicateHint} · ` : ''}
-                      {group.totalSupported} 可用
-                      {group.totalUnsupported > 0 ? ` / ${group.totalUnsupported} 不支持` : ''}
-                    </span>
-                  </div>
                   {group.isHiddenRepo && group.hiddenByRepoId ? (
                     <button
                       type="button"
