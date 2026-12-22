@@ -221,6 +221,17 @@ function isPrivateIPv6(hostname: string): boolean {
   return PRIVATE_IPV6_RANGES.some(([network, prefix]) => inIPv6Range(bytes, network, prefix))
 }
 
+/** Validate a resolved address immediately before a host connection is opened. */
+export function assertSpiderIPAddress(address: string): void {
+  const version = isIP(address)
+  const forbidden =
+    (version === 4 && isPrivateIPv4(ipv4Number(address)!)) ||
+    (version === 6 && isPrivateIPv6(address))
+  if (version === 0 || forbidden) {
+    throw new Error('Spider 网络地址不得指向本机、私网、链路本地或保留地址')
+  }
+}
+
 /** Exported for sanitized URL-policy tests; no network request is made here. */
 export function assertSpiderHttpURL(raw: string): URL {
   if (raw.length > 4096) throw new Error('Spider 请求地址过长')
@@ -238,10 +249,9 @@ export function assertSpiderHttpURL(raw: string): URL {
   const forbiddenHostname =
     hostname === 'localhost' || hostname.endsWith('.localhost') ||
     hostname === 'local' || hostname.endsWith('.local')
-  const ipVersion = isIP(hostname)
-  const forbiddenAddress =
-    (ipVersion === 4 && isPrivateIPv4(ipv4Number(hostname)!)) ||
-    (ipVersion === 6 && isPrivateIPv6(hostname))
+  const forbiddenAddress = isIP(hostname) !== 0 && (() => {
+    try { assertSpiderIPAddress(hostname); return false } catch { return true }
+  })()
   if (forbiddenHostname || forbiddenAddress) {
     throw new Error('Spider 网络地址不得指向本机、私网、链路本地或保留地址')
   }
@@ -291,6 +301,48 @@ function methodLabel(method: string): string {
     play: '播放解析'
   }
   return labels[method] ?? method
+}
+
+export async function resolveSpiderPlaybackResult(raw: string, sniffer?: JSSpiderSniffer): Promise<JSSpiderPlayback> {
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    value = raw
+  }
+  if (typeof value === 'string') value = { url: value }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Spider play() 未返回可识别的播放对象')
+  }
+  const record = value as Record<string, unknown>
+  const headers = sanitizeSpiderPlaybackHeaders(record.header ?? record.headers)
+  const rawURL = typeof record.url === 'string'
+    ? record.url
+    : typeof record.play_url === 'string'
+      ? record.play_url
+      : ''
+  const playPrefix = typeof record.playUrl === 'string' ? record.playUrl : ''
+  const needsWebParse = Number(record.parse ?? 0) === 1 || Number(record.jx ?? 0) === 1
+  const targetURL = playPrefix + rawURL
+  if (needsWebParse) {
+    if (!sniffer) throw new Error('该线路要求网页解析，但当前运行环境未提供隔离网页解析器')
+    if (/^(?:json|parse):/i.test(playPrefix)) {
+      throw new Error('该线路要求指定外部解析器，MacBox 不会自动调用未知解析服务')
+    }
+    assertSpiderHttpURL(targetURL)
+    const sniffed = await sniffer({ url: targetURL, headers })
+    const parsed = assertSpiderHttpURL(sniffed.url)
+    if (sniffed.format.kind === 'unsupported') throw new Error(sniffed.format.reason)
+    return {
+      url: parsed.toString(),
+      format: sniffed.format,
+      headers: sanitizeSpiderPlaybackHeaders(sniffed.headers)
+    }
+  }
+  const resolved = resolveMediaURL(targetURL)
+  if (!resolved.ok) throw new Error(`Spider 播放地址不可用：${resolved.reason}`)
+  assertSpiderHttpURL(resolved.url)
+  return { url: resolved.url, format: resolved.format, headers }
 }
 
 /**
@@ -347,46 +399,8 @@ export class JSSpiderService {
     signal?: AbortSignal
   ): Promise<JSSpiderPlayback> {
     const raw = await this.invoke(target, 'play', [flag, episodeURL, []], signal)
-    let value: unknown
-    try {
-      value = JSON.parse(raw)
-    } catch {
-      value = raw
-    }
-    if (typeof value === 'string') value = { url: value }
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error('Spider play() 未返回可识别的播放对象')
-    }
-    const record = value as Record<string, unknown>
-    const headers = sanitizeSpiderPlaybackHeaders(record.header ?? record.headers)
-    const rawURL = typeof record.url === 'string'
-      ? record.url
-      : typeof record.play_url === 'string'
-        ? record.play_url
-        : ''
-    const playPrefix = typeof record.playUrl === 'string' ? record.playUrl : ''
-    const needsWebParse = Number(record.parse ?? 0) === 1 || Number(record.jx ?? 0) === 1
-    const targetURL = playPrefix + rawURL
-    if (needsWebParse) {
-      if (!this.sniffer) throw new Error('该线路要求网页解析，但当前运行环境未提供隔离网页解析器')
-      if (/^(?:json|parse):/i.test(playPrefix)) {
-        throw new Error('该线路要求指定外部解析器，MacBox 不会自动调用未知解析服务')
-      }
-      assertSpiderHttpURL(targetURL)
-      const sniffed = await this.sniffer({ url: targetURL, headers })
-      const parsed = assertSpiderHttpURL(sniffed.url)
-      if (sniffed.format.kind === 'unsupported') throw new Error(sniffed.format.reason)
-      return {
-        url: parsed.toString(),
-        format: sniffed.format,
-        headers: sanitizeSpiderPlaybackHeaders(sniffed.headers)
-      }
-    }
-    const resolved = resolveMediaURL(targetURL)
-    if (!resolved.ok) throw new Error(`Spider 播放地址不可用：${resolved.reason}`)
-    assertSpiderHttpURL(resolved.url)
     void videoId // Reserved for adapters whose play method also needs the detail ID.
-    return { url: resolved.url, format: resolved.format, headers }
+    return resolveSpiderPlaybackResult(raw, this.sniffer)
   }
 
   /** Public for sanitized fixture tests; production callers use model methods above. */

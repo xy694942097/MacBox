@@ -12,13 +12,13 @@ function isWoggEpisode(rawURL: string): boolean {
   return WoggEpisodeURL.parse(rawURL) !== undefined
 }
 
-function episodeIsPlayable(rawURL: string, isJSSpider = false): boolean {
-  return isJSSpider || !!huyaEpisodeRoom(rawURL) || isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
+function episodeIsPlayable(rawURL: string, isSpider = false): boolean {
+  return isSpider || !!huyaEpisodeRoom(rawURL) || isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
 }
 
-function episodePresentation(rawURL: string, isJSSpider = false): EpisodePresentation {
-  if (isJSSpider) {
-    return { playable: true, tooltip: '播放时由已启用的 JS Spider 解析公开播放地址' }
+function episodePresentation(rawURL: string, isSpider = false): EpisodePresentation {
+  if (isSpider) {
+    return { playable: true, tooltip: '播放时由已启用的 Spider 解析公开播放地址' }
   }
   if (huyaEpisodeRoom(rawURL)) {
     return { playable: true, tooltip: '播放时获取虎牙公开直播地址' }
@@ -51,9 +51,9 @@ interface DetailViewProps {
   onPlayEpisode: (sourceIndex: number, episodeIndex: number) => void
 }
 
-function pickDefaultSource(detail: CMSVideoDetail, isJSSpider = false): number {
+function pickDefaultSource(detail: CMSVideoDetail, isSpider = false): number {
   const withPlayable = detail.playSources.findIndex((source) =>
-    source.episodes.some((episode) => episodeIsPlayable(episode.rawURL, isJSSpider))
+    source.episodes.some((episode) => episodeIsPlayable(episode.rawURL, isSpider))
   )
   return withPlayable >= 0 ? withPlayable : 0
 }
@@ -69,20 +69,20 @@ export function DetailView({
   onPlayEpisode
 }: DetailViewProps): JSX.Element {
   const [sourceIndex, setSourceIndex] = useState(currentEpisode?.sourceIndex ?? 0)
-  const isJSSpider = site.compatibility.kind === 'jsSpider'
+  const isSpider = site.compatibility.kind === 'jsSpider' || site.compatibility.kind === 'androidSpider'
 
   useEffect(() => {
     const currentSource =
       currentEpisode && detail?.playSources[currentEpisode.sourceIndex] ? currentEpisode.sourceIndex : undefined
-    setSourceIndex(currentSource ?? (detail ? pickDefaultSource(detail, isJSSpider) : 0))
-  }, [detail, currentEpisode, isJSSpider])
+    setSourceIndex(currentSource ?? (detail ? pickDefaultSource(detail, isSpider) : 0))
+  }, [detail, currentEpisode, isSpider])
 
   const info = detail?.summary ?? summary
   const source = detail?.playSources[sourceIndex]
   const selectedEpisodeIndex =
     currentEpisode?.sourceIndex === sourceIndex ? currentEpisode.episodeIndex : undefined
   const unsupportedEpisodes = source
-    ? source.episodes.filter((episode) => !episodeIsPlayable(episode.rawURL, isJSSpider))
+    ? source.episodes.filter((episode) => !episodeIsPlayable(episode.rawURL, isSpider))
     : []
 
   return (
@@ -201,7 +201,7 @@ export function DetailView({
                     episodes={source.episodes}
                     resetKey={`${site.id}:${detail.summary.id}:${sourceIndex}`}
                     selectedEpisodeIndex={selectedEpisodeIndex}
-                    getPresentation={(episode) => episodePresentation(episode.rawURL, isJSSpider)}
+                    getPresentation={(episode) => episodePresentation(episode.rawURL, isSpider)}
                     onSelect={(episodeIndex) => onPlayEpisode(sourceIndex, episodeIndex)}
                     buttonTestId="episode-button"
                     gridTestId="episode-grid"

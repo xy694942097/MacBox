@@ -223,7 +223,7 @@ describe('MultiRepoLoader', () => {
 
     expect(nodes[1].content.kind).toBe('config')
     if (nodes[1].content.kind === 'config') {
-      expect(nodes[1].content.config.sites[0].compatibility.kind).toBe('unsupported')
+      expect(nodes[1].content.config.sites[0].compatibility.kind).toBe('androidSpider')
     }
 
     expect(nodes[2].content.kind).toBe('failed')

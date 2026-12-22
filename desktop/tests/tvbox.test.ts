@@ -91,15 +91,18 @@ describe('TVBoxConfigParser', () => {
       'invalidAPI'
     ]
     config.sites.slice(2).forEach((site, index) => {
+      if (index === 0) {
+        expect(site.compatibility).toEqual({ kind: 'androidSpider' })
+        return
+      }
       expect(site.compatibility.kind).toBe('unsupported')
       if (site.compatibility.kind === 'unsupported') {
         expect(site.compatibility.reason.kind).toBe(expectedKinds[index])
-        if (index === 0) expect(site.compatibility.reason.message).toContain('csp_')
       }
     })
-    expect(config.sites.filter(isSupportedSite)).toHaveLength(2)
+    expect(config.sites.filter(isSupportedSite)).toHaveLength(3)
     expect(compatibilityBadgeText(cmsA.compatibility)).toBe('CMS JSON')
-    expect(compatibilityBadgeText(config.sites[2].compatibility)).toBe('不支持')
+    expect(compatibilityBadgeText(config.sites[2].compatibility)).toBe('Android Spider')
     expect(compatibilitySummaryText(cmsA.compatibility)).toContain('cms.example.com')
   })
 
@@ -160,8 +163,8 @@ describe('TVBoxConfigParser', () => {
     expect(config.sites[0].compatibility).toEqual({ kind: 'jsSpider' })
     expect(config.sites[0].spider).toBe('https://example.com/shared.jar')
     expect(compatibilityBadgeText(config.sites[0].compatibility)).toBe('JS Spider')
-    expect(config.sites[1].compatibility.kind).toBe('unsupported')
-    expect(config.sites[1].compatibility.kind === 'unsupported' && config.sites[1].compatibility.reason.kind).toBe('cspSpider')
+    expect(config.sites[1].compatibility).toEqual({ kind: 'androidSpider' })
+    expect(compatibilityBadgeText(config.sites[1].compatibility)).toBe('Android Spider')
     expect(config.sites[2].compatibility).toEqual({ kind: 'jsSpider' })
     expect(config.sites[3].compatibility.kind).toBe('unsupported')
     if (config.sites[3].compatibility.kind === 'unsupported') {

@@ -61,6 +61,7 @@ const STATE_LABELS: Record<PlaybackSnapshot['state'], string> = {
 
 const PROVIDER_LABELS: Record<string, string> = {
   jsSpider: 'JS Spider',
+  androidSpider: 'Android Spider',
   huya: '虎牙',
   quark: '夸克网盘',
   aliyun: '阿里云盘',
@@ -570,7 +571,8 @@ export function PlayerView({
     const needsResolution =
       isWoggEpisode(episode.rawURL) ||
       site.compatibility.kind === 'huyaLive' ||
-      site.compatibility.kind === 'jsSpider'
+      site.compatibility.kind === 'jsSpider' ||
+      site.compatibility.kind === 'androidSpider'
     // Watch this attempt only: `armed` skips the snapshot replayed on subscribe,
     // and `cancelled` drops events that arrive after the selection changed.
     // A live stream that reaches `ended` is also a failure: public live URLs are
@@ -604,6 +606,8 @@ export function PlayerView({
           })
           ownedTemporarySessionID = result.type === 'playback' ? result.playback.temporaryPlayback?.sessionID : undefined
           if (cancelled || generation !== playbackGenerationRef.current) {
+            // Spider IPC rejects stale generations in the main process, so a
+            // late response cannot replace or clear the current playback.
             // A late confirmed response is never left orphaned.
             if (result.type === 'playback' && result.playback.temporaryPlayback) {
               void cleanupResolvedSession(result.playback.temporaryPlayback.sessionID).catch(() => undefined)
@@ -665,6 +669,7 @@ export function PlayerView({
       if (pending) void window.macbox.cloudCancelAliyunTransfer(pending.challengeID).catch(() => undefined)
       unsubscribe()
       clearAdvanceTimer()
+      void window.macbox.cmsClearSpiderPlayback().catch(() => undefined)
     }
   }, [
     engine,
@@ -874,7 +879,9 @@ export function PlayerView({
     const nextSource = detail.playSources[index]
     if (!nextSource) return
     const firstPlayable = nextSource.episodes.findIndex((item) =>
-      episodeIsPlayable(item.rawURL) || site.compatibility.kind === 'jsSpider'
+      episodeIsPlayable(item.rawURL) ||
+      site.compatibility.kind === 'jsSpider' ||
+      site.compatibility.kind === 'androidSpider'
     )
     void navigateAfterCleanup(index, firstPlayable >= 0 ? firstPlayable : 0)
   }

@@ -80,6 +80,7 @@ const bridge: MacBoxBridge = {
   cmsDetail: (query: CMSDetailQuery) => invoke<CMSVideoDetail>('macbox:cms:detail', query),
   cmsResolvePlayback: (query: ResolvePlaybackQuery) =>
     invoke<CMSResolvePlaybackResult>('macbox:cms:resolve-playback', query),
+  cmsClearSpiderPlayback: () => invoke<void>('macbox:cms:clear-spider-playback'),
   cmsPoster: (query: CMSPosterQuery) => invoke<CMSPosterView>('macbox:cms:poster', query),
   danmakuLoad: (query: DanmakuQuery) => invoke<DanmakuResult>('macbox:danmaku:load', query),
   danmakuCancel: () => invoke<void>('macbox:danmaku:cancel'),

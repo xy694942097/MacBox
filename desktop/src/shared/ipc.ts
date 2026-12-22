@@ -48,6 +48,7 @@ export const IPC_CHANNELS = {
   cancelScopedSearch: 'macbox:cms:search-scoped-cancel',
   cmsDetail: 'macbox:cms:detail',
   cmsResolvePlayback: 'macbox:cms:resolve-playback',
+  cmsClearSpiderPlayback: 'macbox:cms:clear-spider-playback',
   cmsPoster: 'macbox:cms:poster',
   danmakuLoad: 'macbox:danmaku:load',
   danmakuCancel: 'macbox:danmaku:cancel',
@@ -206,7 +207,7 @@ export interface TemporaryPlaybackCleanupView {
 }
 
 export interface ResolvedPlaybackView {
-  provider: CloudDriveProviderKind | 'huya' | 'jsSpider'
+  provider: CloudDriveProviderKind | 'huya' | 'jsSpider' | 'androidSpider'
   /** Temporary official playback URL. Kept in renderer memory, never logged. */
   url: string
   format: MediaFormat
@@ -307,6 +308,7 @@ export interface MacBoxBridge {
   cancelScopedSearch(): Promise<void>
   cmsDetail(query: CMSDetailQuery): Promise<CMSVideoDetail>
   cmsResolvePlayback(query: ResolvePlaybackQuery): Promise<CMSResolvePlaybackResult>
+  cmsClearSpiderPlayback(): Promise<void>
   cmsPoster(query: CMSPosterQuery): Promise<CMSPosterView>
   danmakuLoad(query: DanmakuQuery): Promise<DanmakuResult>
   danmakuCancel(): Promise<void>

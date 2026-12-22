@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import type { CMSCategory, CMSPage, CMSVideoSummary } from '../../../core/cmsModels'
 import type { ScopedSearchVideo } from '../../../core/scopedSearch'
 import type { SiteView } from '../../../shared/ipc'
+import { requiresSpiderAuthorization } from '../../../core/tvbox'
 import { CachedPoster } from './CachedPoster'
 import { Icon } from './Icon'
 
@@ -58,16 +59,30 @@ export function BrowseView({
   onSetSpiderEnabled
 }: BrowseViewProps): JSX.Element {
   const isSearch = keyword !== ''
-  if (site.compatibility.kind === 'jsSpider' && site.spiderEnabled !== true && !isSearch) {
+  const isAndroidSpider = site.compatibility.kind === 'androidSpider'
+  if (requiresSpiderAuthorization(site.compatibility) && site.spiderEnabled !== true && !isSearch) {
     return (
       <div className="banner warn" data-testid="spider-enable-banner">
-        <strong>启用“{site.name}”的 JS Spider</strong>
-        <div className="banner-line">
-          此源需要下载并执行远程规则脚本。MacBox 仅在主进程 QuickJS/WASM 沙箱中运行，并限制执行时间、内存、请求数和响应大小。
-        </div>
-        <div className="banner-line">
-          脚本可通过受限 HTTP(S) 网络桥联网；仅当播放规则返回 parse/jx 时，播放页才会在临时隔离网页中解析。没有文件系统、进程、Shell、Node、云盘凭证或系统权限。请仅启用你信任的源。
-        </div>
+        <strong>启用“{site.name}”的 {isAndroidSpider ? 'Android Spider' : 'JS Spider'}</strong>
+        {isAndroidSpider ? (
+          <>
+            <div className="banner-line">
+              此源需要下载并执行远程 JAR/DEX 扩展。MacBox 仅在独立 Java 17 helper 中转换和加载，并限制执行时间、内存、请求数和响应大小。
+            </div>
+            <div className="banner-line">
+              扩展不能直接使用网络、用户文件、Shell、Node、云盘凭证或系统权限；HTTP(S) 请求由 MacBox 受限网络桥执行。原生 .so、Android 界面和 DRM 不在支持范围内。请仅启用你信任的源。
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="banner-line">
+              此源需要下载并执行远程规则脚本。MacBox 仅在主进程 QuickJS/WASM 沙箱中运行，并限制执行时间、内存、请求数和响应大小。
+            </div>
+            <div className="banner-line">
+              脚本可通过受限 HTTP(S) 网络桥联网；仅当播放规则返回 parse/jx 时，播放页才会在临时隔离网页中解析。没有文件系统、进程、Shell、Node、云盘凭证或系统权限。请仅启用你信任的源。
+            </div>
+          </>
+        )}
         <button
           type="button"
           className="btn primary"

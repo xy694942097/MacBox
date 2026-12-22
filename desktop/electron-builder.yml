@@ -8,6 +8,13 @@ files:
   - out/**/*
   - package.json
 asar: true
+extraResources:
+  - from: csp-helper/target
+    to: csp-helper
+    filter:
+      - macbox-csp-helper.jar
+      - NOTICE.md
+      - lib/**/*
 npmRebuild: false
 compression: normal
 mac:

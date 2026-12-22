@@ -40,7 +40,12 @@ export type SiteCompatibility =
   | { kind: 'huyaLive'; baseURL: string }
   | { kind: 'woggCloud'; baseURL: string }
   | { kind: 'jsSpider' }
+  | { kind: 'androidSpider' }
   | { kind: 'unsupported'; reason: SiteUnsupportedReason }
+
+export function requiresSpiderAuthorization(compatibility: SiteCompatibility): boolean {
+  return compatibility.kind === 'jsSpider' || compatibility.kind === 'androidSpider'
+}
 
 export interface TVBoxSite {
   key: string
@@ -133,6 +138,8 @@ export function compatibilityBadgeText(compatibility: SiteCompatibility): string
       return '云盘聚合'
     case 'jsSpider':
       return 'JS Spider'
+    case 'androidSpider':
+      return 'Android Spider'
     case 'unsupported':
       return '不支持'
   }
@@ -156,6 +163,8 @@ export function compatibilitySummaryText(compatibility: SiteCompatibility): stri
       return `玩偶哥哥网页 + 云盘 · ${urlHost(compatibility.baseURL)}`
     case 'jsSpider':
       return 'JS/drpy2 Spider · 沙箱隔离 · 需逐源启用'
+    case 'androidSpider':
+      return 'Android/DEX Spider · 独立 Java 17 进程 · 需逐源启用'
     case 'unsupported':
       return `不支持 · ${compatibility.reason.code}`
   }
@@ -393,12 +402,13 @@ export function classifySite(
   }
 
   if (lowerAPI.startsWith('csp_')) {
+    if (lowerType === '3') return { kind: 'androidSpider' }
     return {
       kind: 'unsupported',
       reason: {
         kind: 'cspSpider',
         code: 'csp_ 爬虫',
-        message: '该站点使用 csp_ Android 爬虫协议，需要 TVBox Java/DEX 运行时和对应扩展，当前版本无法执行。'
+        message: 'csp_ Android 爬虫必须使用 type=3；当前条目的类型无法执行。'
       }
     }
   }

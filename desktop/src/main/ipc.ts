@@ -37,8 +37,15 @@ import { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
 import { HuyaClient, huyaCategories } from '../core/huya'
 import { JSSpiderService, type JSSpiderTarget } from './jsSpider'
+import { CspSpiderService, type CspSpiderTarget } from './cspSpider'
 import { sniffSpiderPlayback } from './spiderSniffer'
-import { clearSpiderPlaybackHeaders, registerSpiderPlaybackHeaders } from './spiderPlaybackHeaders'
+import {
+  beginSpiderPlaybackResolution,
+  clearSpiderPlaybackHeaders,
+  destroySpiderPlaybackHeaders,
+  registerSpiderPlaybackHeaders,
+  resolveSpiderPlaybackProxyURL
+} from './spiderPlaybackHeaders'
 import { StateStore } from './store'
 import { TemporaryPlaybackSessions } from './temporaryPlayback'
 
@@ -106,7 +113,16 @@ export function registerIpcHandlers(
   const danmakuRequests = new Map<number, AbortController>()
   const wogg = new WoggClient(httpClient)
   const jsSpider = new JSSpiderService({ sniffer: sniffSpiderPlayback })
+  const cspSpider = new CspSpiderService({ sniffer: sniffSpiderPlayback })
   const scopedSearches = new Map<number, AbortController>()
+  const monitoredSpiderSenders = new WeakSet<IpcMainInvokeEvent['sender']>()
+  function beginSpiderPlayback(event: IpcMainInvokeEvent): number {
+    if (!monitoredSpiderSenders.has(event.sender)) {
+      monitoredSpiderSenders.add(event.sender)
+      event.sender.once('destroyed', () => destroySpiderPlaybackHeaders(event.sender.id))
+    }
+    return beginSpiderPlaybackResolution(event.sender.id)
+  }
   const credentialStore = new EncryptedFileCredentialStore(
     path.join(path.dirname(store.getStatePath()), 'credentials'),
     {
@@ -152,6 +168,7 @@ export function registerIpcHandlers(
     }
     if (site.compatibility.kind === 'huyaLive') throw new Error('虎牙直播仅支持分类浏览和房间播放')
     if (site.compatibility.kind === 'jsSpider') throw new Error('JS Spider 请使用隔离 Spider 接口')
+    if (site.compatibility.kind === 'androidSpider') throw new Error('Android Spider 请使用独立 helper 接口')
     throw new Error(site.compatibility.reason.message)
   }
 
@@ -175,6 +192,27 @@ export function registerIpcHandlers(
       siteId,
       name: found.site.name,
       api: found.site.api,
+      ext: found.site.ext
+    }
+    if (found.config.url) target.configURL = found.config.url
+    if (found.config.sourcePath) target.configPath = found.config.sourcePath
+    return target
+  }
+
+  const resolveCspSpiderTarget = (siteId: string): CspSpiderTarget => {
+    const found = store.findSite(siteId)
+    if (!found || found.site.compatibility.kind !== 'androidSpider') {
+      throw new Error('当前源不是 Android Spider')
+    }
+    if (!store.isSpiderEnabled(siteId)) {
+      throw new Error('该 Android Spider 尚未启用；请明确授权后才会下载或执行远程 DEX')
+    }
+    const target: CspSpiderTarget = {
+      siteId,
+      name: found.site.name,
+      api: found.site.api,
+      jar: found.site.jar,
+      spider: found.site.spider,
       ext: found.site.ext
     }
     if (found.config.url) target.configURL = found.config.url
@@ -452,6 +490,14 @@ export function registerIpcHandlers(
         () => jsSpider.categories(resolveJSSpiderTarget(id))
       )
     }
+    if (site.compatibility.kind === 'androidSpider') {
+      const key = spiderCacheKey(id)
+      return cacheThenLoad(
+        () => cache.getCategories(key),
+        (value) => cache.setCategories(key, value),
+        () => cspSpider.categories(resolveCspSpiderTarget(id))
+      )
+    }
     const baseURL = resolveAppleCMSBaseURL(id)
     return cacheThenLoad(
       () => cache.getCategories(baseURL),
@@ -477,6 +523,15 @@ export function registerIpcHandlers(
         () => cache.getVideos(key, categoryId, page),
         (value) => cache.setVideos(key, categoryId, page, value),
         () => jsSpider.videos(resolveJSSpiderTarget(siteId), categoryId, page)
+      )
+    }
+    if (site.compatibility.kind === 'androidSpider') {
+      const siteId = requireString(record.siteId, '源 ID', 1024)
+      const key = spiderCacheKey(siteId)
+      return cacheThenLoad(
+        () => cache.getVideos(key, categoryId, page),
+        (value) => cache.setVideos(key, categoryId, page, value),
+        () => cspSpider.videos(resolveCspSpiderTarget(siteId), categoryId, page)
       )
     }
     const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '源 ID', 1024))
@@ -509,6 +564,14 @@ export function registerIpcHandlers(
         () => cache.getSearch(key, keyword, page),
         (value) => cache.setSearch(key, keyword, page, value),
         () => jsSpider.search(resolveJSSpiderTarget(siteId), keyword, page)
+      )
+    }
+    if (site.compatibility.kind === 'androidSpider') {
+      const key = spiderCacheKey(siteId)
+      return cacheThenLoad(
+        () => cache.getSearch(key, keyword, page),
+        (value) => cache.setSearch(key, keyword, page, value),
+        () => cspSpider.search(resolveCspSpiderTarget(siteId), keyword, page)
       )
     }
     const baseURL = resolveAppleCMSBaseURL(siteId)
@@ -562,6 +625,14 @@ export function registerIpcHandlers(
               () => jsSpider.search(resolveJSSpiderTarget(target.repositoryId), keyword, page, signal)
             )
           }
+          if (site.compatibility.kind === 'androidSpider') {
+            const key = spiderCacheKey(target.repositoryId)
+            return cacheThenLoad(
+              () => cache.getSearch(key, keyword, page),
+              (value) => cache.setSearch(key, keyword, page, value),
+              () => cspSpider.search(resolveCspSpiderTarget(target.repositoryId), keyword, page, signal)
+            )
+          }
           const baseURL = resolveAppleCMSBaseURL(target.repositoryId)
           return cacheThenLoad(
             () => cache.getSearch(baseURL, keyword, page),
@@ -599,6 +670,14 @@ export function registerIpcHandlers(
         () => jsSpider.detail(resolveJSSpiderTarget(siteId), videoId)
       )
     }
+    if (site.compatibility.kind === 'androidSpider') {
+      const key = spiderCacheKey(siteId)
+      return cacheThenLoad(
+        () => cache.getDetail(key, videoId),
+        (value) => cache.setDetail(key, videoId, value),
+        () => cspSpider.detail(resolveCspSpiderTarget(siteId), videoId)
+      )
+    }
     const baseURL = resolveAppleCMSBaseURL(siteId)
     return cacheThenLoad(
       () => cache.getDetail(baseURL, videoId),
@@ -613,17 +692,31 @@ export function registerIpcHandlers(
     const siteId = requireString(record.siteId, '源 ID', 1024)
     const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
     const site = resolveSite(siteId)
-    clearSpiderPlaybackHeaders(event.sender.id)
+    const playbackGeneration = beginSpiderPlayback(event)
     if (site.compatibility.kind === 'jsSpider') {
       const flag = optionalString(record.flag, 300) ?? ''
       const videoId = optionalString(record.videoId, 200)
       const playback = await jsSpider.play(resolveJSSpiderTarget(siteId), flag, rawUrl, videoId)
-      registerSpiderPlaybackHeaders(event.sender.id, playback.url, playback.headers)
+      registerSpiderPlaybackHeaders(event.sender.id, playbackGeneration, playback.url, playback.headers)
       const view: ResolvedPlaybackView = {
         provider: 'jsSpider',
-        url: playback.url,
+        url: await resolveSpiderPlaybackProxyURL(event.sender.id, playbackGeneration),
         format: playback.format,
         qualityLabel: 'Spider 解析',
+        officialPreviewNotice: ''
+      }
+      return { type: 'playback' as const, playback: view }
+    }
+    if (site.compatibility.kind === 'androidSpider') {
+      const flag = optionalString(record.flag, 300) ?? ''
+      const videoId = optionalString(record.videoId, 200)
+      const playback = await cspSpider.play(resolveCspSpiderTarget(siteId), flag, rawUrl, videoId)
+      registerSpiderPlaybackHeaders(event.sender.id, playbackGeneration, playback.url, playback.headers)
+      const view: ResolvedPlaybackView = {
+        provider: 'androidSpider',
+        url: await resolveSpiderPlaybackProxyURL(event.sender.id, playbackGeneration),
+        format: playback.format,
+        qualityLabel: 'Android Spider 解析',
         officialPreviewNotice: ''
       }
       return { type: 'playback' as const, playback: view }
@@ -658,6 +751,10 @@ export function registerIpcHandlers(
         challenge: aliyunTransferChallenges.create(event.sender.id, siteId, rawUrl, error.shareID, error.file)
       }
     }
+  })
+
+  handle(IPC_CHANNELS.cmsClearSpiderPlayback, async (event) => {
+    clearSpiderPlaybackHeaders(event.sender.id)
   })
 
   function presentPlayback(info: import('../core').CloudDrivePlaybackInfo): ResolvedPlaybackView {
