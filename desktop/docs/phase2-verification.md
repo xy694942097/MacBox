@@ -147,7 +147,8 @@
 
 ### 统一验收口径
 
-- `scripts/verify-cloud-4k-playback.mjs` 驱动真实 Electron UI 和真实登录态，从零自然播放，不恢复历史位置；要求 `currentTime > 121`、完整 `duration > 121`、实际解码宽度至少 3840 或高度至少 2160、120 秒后仍收到真实媒体字节、`seekCount === 0`、播放速度 1×。
+- `scripts/verify-cloud-4k-playback.mjs` 驱动真实 Electron UI 和真实登录态。夸克既有通过证据采用从零自然播放、不恢复历史位置、`seekCount === 0`；用户后续明确允许阿里通过生产进度条时间验收，因此阿里改为起播后真实点击 `seek-slider` 到约 02:10，不再等待自然播放两分钟，也不再把零 seek 作为阿里的通过条件。
+- 两种模式都要求 `currentTime > 121`、完整 `duration > 121`、实际解码宽度至少 3840 或高度至少 2160、超过 121 秒后仍收到真实媒体字节、播放速度 1×。阿里的进度条模式还要求 `[data-testid="current-time"]` 显示超过 121 秒且与视频实际时间一致，并在结果中明确记录 `acceptanceMode: progress-slider-seek`，不能表述为自然播放。
 - 同时核对源文件精确名称/大小/预期时长，以及原画响应的完整媒体总大小。成功和失败都通过 main 持有的 opaque session 清理；不输出凭据或签名媒体 URL。
 - 确认弹窗背后可能存在无源的黑色 `<video>` 容器。确认前检查禁止的是 `currentSrc/srcObject` 或真实媒体活动，而不是 DOM 中存在一个空元素；其余验收门槛不变。
 - HTML5 引擎从零播放不再写入 `currentTime=0`，避免 MP4 edit list 触发一次真实 `seeking`；正数历史位置仍按原逻辑恢复。
@@ -159,10 +160,11 @@
 - 《灵笼：落子无悔》/《灵笼_落子无悔_4K_H.264.mp4》（834,494,260 字节）最终自然播放至 `currentTime=121.511339`，`duration=1048.213333`，实际解码 **3840×1634**，`readyState=2`、`paused=false`、1×、`seekCount=0`。120 秒后新增媒体字节 **33,063**，总媒体字节 **72,897,706**；三个 HTTP 206 响应的 total 均为 834,494,260，源身份和预期时长匹配。
 - 成功后 `QUARK_CLEANUP reason=4k-playback-verified state=deleted`。截图 `/var/folders/8p/_1lwnqss7zb62jzhs5zqw96h0000gn/T/macbox-quark-4k-dV5z6c/quark-4k-playback.png` 显示 02:01 真实画面和 3600 条弹幕。
 
-### 阿里云盘：尚未通过
+### 阿里云盘：通过（生产进度条跳转）
 
-- 固定目标《【TG·CH】周杰伦 - 米兰的小铁匠 4K修复版.mp4》（946,510,345 字节）曾真实达到 3840×2160、约 240 秒、1×、零 seek，但最好一次停在 `currentTime=112.315946`，120 秒后没有媒体字节，因此未通过；新副本已精确删除并回读 `notFound`。
-- 后续多轮遇到官方“请求过于频繁”。只读诊断已分别确认当前分享 token/list、精确文件身份和 ephemeral Open OAuth 会话可用，公开原画接口返回预期 HTTP 410；这些只读结果不等于真实播放通过。一次旧驱动误报确认前加载媒体，已按上述空 `<video>` 口径修正。
-- 12:17 为瞬时 429 增加仅只读请求的有限退避：1.5 秒、3 秒，最多两次；复制和删除不自动重试。相关 `cloudProviders` 与 `aliyunTemporaryPlayback` 共 22 项测试、完整桌面 243 项测试（另 5 项真实网络测试默认跳过）、typecheck、脚本语法和 diff check 通过。
-- 12:18 使用既有隔离登录 profile 的真实验收 `brjt784sk` 已走到生产逐文件确认弹窗，准确展示目标文件名和 946,510,345 字节，并真实点击确认；随后仍返回“阿里云盘请求过于频繁，请稍后重试”。`currentTime=0`、`readyState=0`、媒体响应为空、`temporaryCopy=false`，没有新副本需要清理。因此阿里真实 4K 仍未通过，不能把确认 UI 或只读诊断成功算作播放通过。
-- 截至本节更新，只有夸克通过，阿里未通过；因此尚未执行本轮最终提交、推送、打包或替换 `/Applications/MacBox.app`。
+- 固定目标《【TG·CH】周杰伦 - 米兰的小铁匠 4K修复版.mp4》（946,510,345 字节）的旧自然播放尝试曾真实达到 3840×2160、约 240 秒、1×、零 seek，但多次在 121 秒前停缓冲，均未按旧口径判通过；对应新副本已精确删除并回读 `notFound`。
+- 后续多轮遇到官方“请求过于频繁”。只读诊断分别确认分享 token/list、精确文件身份和 ephemeral Open OAuth 会话可用，公开原画接口返回预期 HTTP 410。12:17 为瞬时 429 增加仅只读请求的有限退避：1.5 秒、3 秒，最多两次；复制和删除不自动重试。限流错误现包含不含凭据的具体接口阶段，便于区分确认前、复制和取址失败。
+- 用户明确允许直接根据真实生产进度条确认超过两分钟，因此最终验收 `b3x5z977h` 在起播前确认零 seek，再真实点击 `seek-slider` 到约 02:10。结果为 `acceptanceMode=progress-slider-seek`，`currentTime=130.471063`、`displayedTime=02:10`、`duration=240.171678`、实际解码 **3840×2160**、`readyState=3`、`paused=false`、1×、`seekCount=2`。跳转后新增媒体字节 **5,110,943**，总媒体字节 **15,010,890**；四个 HTTP 206 响应的 total 均为 946,510,345，源身份和预期时长匹配。
+- 最终截图 `/Users/xianyi/Library/Application Support/orca/chat-scratch/21d88c240d5e576412dead9e78aa603d/aliyun-progress-seek-final/aliyun-4k-playback.png` 显示 02:10/04:00 的真实画面。成功后 `ALIYUN_CLEANUP reason=4k-playback-verified state=notFound`，精确文件回读、root 和回收站检查均无残留。前一轮 `bu9fvw14b` 也已跳到同一真实画面，但因驱动漏定义时间文本解析函数退出，未计为通过；其 finally 清理同样完成。
+- 本次聚焦的阿里 provider/临时会话测试 **22 项**通过，完整桌面 **244 项通过、5 项真实网络测试默认跳过**；typecheck、验证脚本语法和 diff check 通过。上述结果是用户授权的进度条跳转验收，不是自然播放两分钟或零 seek 证据。
+- 整合 `origin/main=e0ea06a` 及新增 `mpegts.js` 锁定依赖后，cloud/player/Huya/state 六个聚焦测试文件 **56 项**通过，完整桌面 **253 项通过、5 项默认跳过**，typecheck 和 production build 通过。最终 rebased 代码复验 `btte4zgsp` 再次 exit 0：`currentTime=130.341925`、进度条 `02:10`、3840×2160、readyState=3、1×，跳转后媒体字节 **5,110,943**、总媒体字节 **15,141,962**，四个 206 total 均匹配源大小；截图 `aliyun-progress-seek-rebased/aliyun-4k-playback.png`（位于上述 chat-scratch 目录）。成功清理回读 `notFound`，root 和回收站均无残留。

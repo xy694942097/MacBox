@@ -895,7 +895,8 @@ describe('Aliyun public-share provider', () => {
     })
     await expect(limited.loadShareListing('shareAli', '')).rejects.toMatchObject({
       provider: 'aliyun',
-      code: 'rateLimited'
+      code: 'rateLimited',
+      message: expect.stringContaining('获取阿里云盘分享令牌')
     })
     expect(limitedMock.requests).toHaveLength(3)
     expect(limitedDelays).toEqual([1500, 3000])

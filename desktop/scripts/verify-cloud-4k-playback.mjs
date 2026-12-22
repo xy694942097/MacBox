@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * Explicitly authorized real 4K full-playback smoke for one exact current file.
- * Natural playback only: no seek. Any newly created temporary copy is cleaned
- * through its opaque main-owned session, including failure paths. No credential,
- * signed URL, QR payload or response body is printed.
+ * Explicitly authorized real 4K progress-seek smoke for one exact current file.
+ * After genuine startup, use the production progress slider to move beyond two
+ * minutes, then verify displayed time, decoded dimensions and fresh media bytes.
+ * Any newly created temporary copy is cleaned through its opaque main-owned
+ * session, including failure paths. No credential, signed URL, QR payload or
+ * response body is printed.
  *
  * MACBOX_CLOUD_TEST_PROFILE=/path/to/profile node scripts/verify-cloud-4k-playback.mjs aliyun
  * MACBOX_CLOUD_TEST_PROFILE=/path/to/profile node scripts/verify-cloud-4k-playback.mjs quark
@@ -56,6 +58,11 @@ const mediaNetworkFailures = []
 const mediaResponses = []
 const originalByteTotals = []
 const safeError = (error) => error instanceof Error ? error.message : String(error)
+const timeLabelSeconds = (label) => {
+  const parts = String(label ?? '').trim().split(':')
+  if (parts.length < 2 || parts.length > 3 || parts.some((part) => !/^\d+$/.test(part))) return Number.NaN
+  return parts.reduce((total, part) => total * 60 + Number(part), 0)
+}
 const videoEvidence = () => page.evaluate(() => {
   const video = document.querySelector('video[data-engine="html5"]')
   return {
@@ -82,10 +89,11 @@ async function readbackTemporaryCopy() {
   // Verification-only code stays in main. It decrypts the existing isolated
   // credential through the production store and returns booleans, never tokens.
   return app.evaluate(async ({ safeStorage }, input) => {
-    const nodePath = await import('node:path')
-    const ts = await import(nodePath.join(input.root, 'node_modules/typescript/lib/typescript.js'))
-    const compiler = ts.default ?? ts
-    // electron's CJS main exposes require; transpile only the app's own TS.
+    const nodePath = process.getBuiltinModule('node:path')
+    const { createRequire } = process.getBuiltinModule('node:module')
+    const require = createRequire(nodePath.join(input.root, 'package.json'))
+    const compiler = require('typescript')
+    // Transpile only the app's own TS inside the existing Electron main process.
     const extensions = require.extensions
     const oldTS = extensions['.ts']
     extensions['.ts'] = (module, filename) => {
@@ -144,7 +152,12 @@ async function cleanupTemporaryCopy(reason) {
 }
 
 try {
-  app = await electron.launch({ args: ['.', `--user-data-dir=${profile}`], cwd: root, timeout: 30_000 })
+  app = await electron.launch({
+    args: ['.', `--user-data-dir=${profile}`],
+    cwd: root,
+    env: { ...process.env, MACBOX_STATE_DIR: profile },
+    timeout: 30_000
+  })
   page = await app.firstWindow({ timeout: 30_000 })
   await app.evaluate(({ BrowserWindow }) => {
     for (const window of BrowserWindow.getAllWindows()) window.webContents.setBackgroundThrottling(false)
@@ -337,10 +350,33 @@ try {
   const quality = await page.locator('.format-provider').innerText()
   const startedEvidence = await videoEvidence()
   console.log(`${provider.toUpperCase()}_STARTED ${JSON.stringify({ title: target.title, selectedEpisode, quality, temporaryCopy: Boolean(temporarySessionID), seeked: startedEvidence.seekCount !== 0 })}`)
+  if (startedEvidence.seekCount !== 0) throw new Error('Unexpected seek before the explicit progress-slider interaction')
+
+  // The owner explicitly accepts a real progress-slider jump instead of waiting
+  // for two minutes of linear playback. Decode and receive new data after it.
+  const seekTarget = Math.min(130, (startedEvidence.duration ?? 0) - 5)
+  if (seekTarget <= 121) throw new Error('The selected media cannot seek beyond two minutes')
+  const slider = page.getByTestId('seek-slider')
+  const sliderBox = await slider.boundingBox()
+  if (!sliderBox) throw new Error('Production progress slider is not visible')
+  mediaBytesAfter120 = 0
+  await slider.click({
+    position: {
+      x: Math.max(1, Math.min(sliderBox.width - 1, sliderBox.width * seekTarget / startedEvidence.duration)),
+      y: sliderBox.height / 2
+    }
+  })
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video[data-engine="html5"]')
+    return Boolean(video && video.currentTime > 121)
+  }, undefined, { timeout: 30_000, polling: 100 })
+  lastVideoTime = (await videoEvidence()).currentTime ?? 0
+  console.log(`${provider.toUpperCase()}_PROGRESS_SEEK_CLICKED ${JSON.stringify({ requested: seekTarget, actual: lastVideoTime })}`)
 
   const deadline = Date.now() + playbackTimeoutMs
   let evidence
   let lastProgressAt = 0
+  let resumedAfterSeek = false
   while (Date.now() < deadline) {
     evidence = await videoEvidence()
     if (Date.now() - lastProgressAt >= 30_000) {
@@ -348,24 +384,34 @@ try {
       console.log(`${provider.toUpperCase()}_PROGRESS ${JSON.stringify({ ...evidence, totalMediaBytes })}`)
     }
     if (typeof evidence.currentTime === 'number') lastVideoTime = evidence.currentTime
-    if (evidence.seekCount) break
-    if (evidence.paused && evidence.currentTime > 1 && (evidence.currentTime <= 121 || evidence.ended)) break
+    if (evidence.paused && evidence.currentTime > 121 && !evidence.ended && !resumedAfterSeek) {
+      await page.getByTestId('play-pause').click()
+      resumedAfterSeek = true
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      continue
+    }
+    if (evidence.paused && evidence.currentTime > 1) break
     if (evidence.currentTime > 121 && evidence.readyState >= 2 && !evidence.paused && evidence.videoWidth > 0 && evidence.videoHeight > 0 && mediaBytesAfter120 > 0 && originalByteTotals.includes(target.size) && Math.abs((evidence.duration ?? 0) - target.duration) <= 2) break
     await new Promise((resolve) => setTimeout(resolve, 400))
   }
   const is4K = Boolean(evidence && (evidence.videoWidth >= 3840 || evidence.videoHeight >= 2160))
   const laterSegments = mediaSegments.filter((segment) => segment.videoTime > 120)
   const sourceIdentityMatched = originalByteTotals.includes(target.size) && Math.abs((evidence?.duration ?? 0) - target.duration) <= 2
+  const displayedTime = await page.getByTestId('current-time').textContent()
+  const displayedSeconds = timeLabelSeconds(displayedTime)
   const passed = Boolean(
     evidence?.currentTime > 121 && evidence.duration > 121 && evidence.readyState >= 2 && !evidence.paused &&
-    is4K && mediaBytesAfter120 > 0 && evidence.seekCount === 0 && evidence.playbackRate === 1 && sourceIdentityMatched
+    evidence.seekCount >= 1 && displayedSeconds > 121 && Math.abs(displayedSeconds - evidence.currentTime) < 2 &&
+    is4K && mediaBytesAfter120 > 0 && evidence.playbackRate === 1 && sourceIdentityMatched
   )
   const result = {
     provider,
+    acceptanceMode: 'progress-slider-seek',
     title: target.title,
     selectedEpisode,
     quality,
     ...evidence,
+    displayedTime,
     is4K,
     mediaBytesAfter120,
     totalMediaBytes,
