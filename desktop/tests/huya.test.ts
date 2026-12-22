@@ -60,8 +60,10 @@ describe('native Huya', () => {
       'huyaLive',
       // Another drpy2 rule stays a JS Spider, which is disabled until the source is authorized.
       'jsSpider',
-      'unsupported',
-      'unsupported',
+      // CSP/Android Spider remains disabled until its own source is authorized.
+      'androidSpider',
+      // An explicit JS API stays on QuickJS even when legacy JAR metadata exists.
+      'jsSpider',
       'appleCMSJSON'
     ])
   })

@@ -30,6 +30,11 @@ venv/
 htmlcov/
 pip-wheel-metadata/
 
+# Generated Java 17 Android Spider helper and fixture
+desktop/csp-helper/target/
+!desktop/csp-helper/src/build/
+!desktop/csp-helper/src/build/PatchGson.java
+
 # Node / Electron
 node_modules/
 dist/

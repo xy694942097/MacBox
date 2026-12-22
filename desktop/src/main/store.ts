@@ -49,6 +49,7 @@ import {
   recordSearchHistory,
   removePlaybackHistoryEntry,
   removeSearchHistoryEntry,
+  requiresSpiderAuthorization,
   selectionCandidates,
   siteIdentity,
   sourceIdForRepository,
@@ -537,8 +538,8 @@ export class StateStore {
 
   async setSpiderEnabled(siteId: string, enabled: boolean): Promise<void> {
     const found = this.findSite(siteId)
-    if (!found || found.site.compatibility.kind !== 'jsSpider') {
-      throw new Error('只有 JS Spider 源可以设置脚本启用状态')
+    if (!found || !requiresSpiderAuthorization(found.site.compatibility)) {
+      throw new Error('只有需要逐源授权的 Spider 源可以设置启用状态')
     }
     const current = this.getPreferences()
     const ids = current.enabledSpiderSiteIds.filter((id) => id !== siteId)
@@ -572,7 +573,7 @@ export class StateStore {
           searchable: site.searchable || site.compatibility.kind === 'huyaLive',
           isSupported:
             isSupportedSite(site) &&
-            (site.compatibility.kind !== 'jsSpider' || this.isSpiderEnabled(id))
+            (!requiresSpiderAuthorization(site.compatibility) || this.isSpiderEnabled(id))
         }
       })
     }
@@ -605,7 +606,7 @@ export class StateStore {
         key: site.key,
         api: site.api,
         isSupported: site.compatibility.kind !== 'unsupported',
-        isSelectable: site.compatibility.kind !== 'jsSpider' || this.isSpiderEnabled(id)
+        isSelectable: !requiresSpiderAuthorization(site.compatibility) || this.isSpiderEnabled(id)
       }
     })
   }
@@ -674,7 +675,7 @@ export class StateStore {
         compatibility: site.compatibility
       }
       if (site.type !== undefined) view.type = site.type
-      if (site.compatibility.kind === 'jsSpider') view.spiderEnabled = this.isSpiderEnabled(view.id)
+      if (requiresSpiderAuthorization(site.compatibility)) view.spiderEnabled = this.isSpiderEnabled(view.id)
       return view
     })
   }

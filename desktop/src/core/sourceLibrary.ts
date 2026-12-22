@@ -1,4 +1,4 @@
-import type { SiteCompatibility } from './tvbox'
+import { requiresSpiderAuthorization, type SiteCompatibility } from './tvbox'
 
 /**
  * Pure source-library presentation helpers. This module has no Electron, React
@@ -19,7 +19,7 @@ export function isSiteStatusOk(site: { compatibility: SiteCompatibility; spiderE
   return (
     site.compatibility.kind === 'appleCMSJSON' ||
     site.compatibility.kind === 'huyaLive' ||
-    (site.compatibility.kind === 'jsSpider' && Boolean(site.spiderEnabled))
+    (requiresSpiderAuthorization(site.compatibility) && Boolean(site.spiderEnabled))
   )
 }
 
@@ -42,7 +42,7 @@ export interface SourceLibraryPreferences {
   searchSourceIds: string[]
   /** Sidebar selection: one source for browsing, or all eligible sources for search. */
   siteSelectionMode: SiteSelectionMode
-  /** Explicitly authorized JS Spider site IDs. Empty means no remote rule JS may execute. */
+  /** Explicitly authorized remote Spider site IDs. Empty means no remote rule code may execute. */
   enabledSpiderSiteIds: string[]
   /** Editable display aliases keyed by stable config ID. Empty/blank falls back to the original config name or hostname. */
   configAliases: Record<string, string>

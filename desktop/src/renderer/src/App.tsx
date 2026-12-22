@@ -23,7 +23,7 @@ import { SettingsCenter } from './components/SettingsCenter'
 import { Icon } from './components/Icon'
 import type { SettingsCategory } from '../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from './utils'
-import { compatibilityBadgeText } from '../../core/tvbox'
+import { compatibilityBadgeText, requiresSpiderAuthorization } from '../../core/tvbox'
 
 type ViewName = 'browse' | 'detail' | 'player'
 
@@ -103,7 +103,7 @@ export default function App(): JSX.Element {
         searchable: site.searchable || site.compatibility.kind === 'huyaLive',
         isSupported:
           site.compatibility.kind !== 'unsupported' &&
-          (site.compatibility.kind !== 'jsSpider' || site.spiderEnabled === true)
+          (!requiresSpiderAuthorization(site.compatibility) || site.spiderEnabled === true)
       })) ?? [],
     [bootstrap?.sites]
   )
@@ -259,7 +259,7 @@ export default function App(): JSX.Element {
   const canBrowse =
     siteKind === 'appleCMSJSON' ||
     siteKind === 'huyaLive' ||
-    (siteKind === 'jsSpider' && selectedSite?.spiderEnabled === true)
+    (selectedSite !== undefined && requiresSpiderAuthorization(selectedSite.compatibility) && selectedSite.spiderEnabled === true)
   useEffect(() => {
     if (!siteId || !canBrowse) {
       setCategories([])
@@ -552,7 +552,7 @@ export default function App(): JSX.Element {
   const totalSupported = bootstrap.sites.filter(
     (site) =>
       site.compatibility.kind !== 'unsupported' &&
-      (site.compatibility.kind !== 'jsSpider' || site.spiderEnabled === true)
+      (!requiresSpiderAuthorization(site.compatibility) || site.spiderEnabled === true)
   ).length
   const zeroCompatible = bootstrap.sites.length > 0 && totalSupported === 0
   const noEnabledSites = bootstrap.sites.length === 0

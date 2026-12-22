@@ -1,0 +1,11 @@
+package okhttp3;
+
+import java.io.IOException;
+
+public interface Call {
+    Response execute() throws IOException;
+    void cancel();
+    boolean isCanceled();
+    Call clone();
+    Request request();
+}
