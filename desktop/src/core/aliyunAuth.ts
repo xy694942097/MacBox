@@ -24,6 +24,7 @@ const MINI_LOGIN_URL = `${PASSPORT_ORIGIN}/mini_login.htm?lang=zh_cn&appName=ali
 const GENERATE_QR_URL = `${PASSPORT_ORIGIN}/newlogin/qrcode/generate.do?appName=aliyun_drive&fromSite=52`
 const QUERY_QR_URL = `${PASSPORT_ORIGIN}/newlogin/qrcode/query.do?appName=aliyun_drive&fromSite=52`
 const USER_GET_URL = 'https://api.alipan.com/v2/user/get'
+const TOKEN_REFRESH_URL = 'https://api.alipan.com/v2/account/token'
 const OWN_FILE_LIST_URL = 'https://api.alipan.com/adrive/v3/file/list'
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36'
 
@@ -173,6 +174,69 @@ export class AliyunAuthService {
 
   async clearStoredCredentials(): Promise<void> {
     await this.credentialStore.remove(CREDENTIAL_KEYS.aliyunSession)
+  }
+
+  /** Refresh an expired consumer session before playback without involving the renderer. */
+  async loadValidCredentials(): Promise<AliyunCredentials | undefined> {
+    const credentials = await this.loadStoredCredentials()
+    if (!credentials) return undefined
+    const expiresAt = credentials.expireTime ? Date.parse(credentials.expireTime) : Number.NaN
+    if (Number.isFinite(expiresAt) && expiresAt > this.now() + 60_000) return credentials
+    return this.refreshCredentials(credentials)
+  }
+
+  private async refreshCredentials(credentials: AliyunCredentials): Promise<AliyunCredentials> {
+    const request: HttpRequestInit = {
+      url: TOKEN_REFRESH_URL,
+      method: 'POST',
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+        'Content-Type': 'application/json;charset=UTF-8',
+        Origin: 'https://www.alipan.com',
+        Referer: 'https://www.alipan.com/',
+        'User-Agent': BROWSER_UA
+      },
+      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: credentials.refreshToken }),
+      timeoutMs: 25_000
+    }
+    let response: HttpResponse
+    try {
+      response = await this.httpClient.send(request)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new AliyunAuthError('network', redactSensitiveText(`阿里云盘会话刷新失败：${detail}`, [credentials.refreshToken]))
+    }
+    const object = this.parseJSON(response.body, '阿里云盘会话刷新', [credentials.refreshToken])
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      throw new AliyunAuthError('notAuthenticated', '阿里云盘登录会话已失效，请重新扫码', response.status)
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new AliyunAuthError('httpStatus', `阿里云盘会话刷新返回 HTTP ${response.status}`, response.status)
+    }
+    const accessToken = nonEmptyStringOf(object.access_token) ?? nonEmptyStringOf(object.accessToken)
+    const refreshToken = nonEmptyStringOf(object.refresh_token) ?? nonEmptyStringOf(object.refreshToken)
+    if (!accessToken || !refreshToken) {
+      throw new AliyunAuthError('invalidResponse', '阿里云盘会话刷新未返回完整登录令牌')
+    }
+    const next: AliyunCredentials = {
+      accessToken,
+      refreshToken,
+      savedAt: Math.floor(this.now() / 1000)
+    }
+    const drive = nonEmptyStringOf(object.default_drive_id) ?? credentials.defaultDriveID
+    const expires = nonEmptyStringOf(object.expire_time) ?? nonEmptyStringOf(object.expireTime)
+    if (drive) next.defaultDriveID = drive
+    if (expires) next.expireTime = expires
+    try {
+      await this.validateSession(next)
+      await this.saveCredentials(next)
+      return next
+    } catch (error) {
+      if (error instanceof AliyunAuthError) {
+        throw new AliyunAuthError(error.kind, redactSensitiveText(error.message, [accessToken, refreshToken]), error.httpStatus)
+      }
+      throw error
+    }
   }
 
   private async saveCredentials(credentials: AliyunCredentials): Promise<void> {

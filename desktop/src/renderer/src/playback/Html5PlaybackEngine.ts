@@ -244,10 +244,13 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     this.currentRequest = request
     this.errorMessage = undefined
     this.state = 'loading'
-    this.pendingSeek =
+    const startPosition =
       typeof request.startPosition === 'number' && Number.isFinite(request.startPosition)
         ? Math.max(0, request.startPosition)
-        : null
+        : 0
+    // Writing currentTime=0 can emit a real seeking event for MP4 edit lists.
+    // From-zero playback needs no restore; only positive history positions seek.
+    this.pendingSeek = startPosition > 0 ? startPosition : null
     this.setForwardBufferSeconds(request.forwardBufferSeconds ?? 30)
     video.defaultPlaybackRate = request.playbackRate ?? 1
     video.playbackRate = request.playbackRate ?? 1

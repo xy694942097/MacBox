@@ -99,6 +99,9 @@ describe('CloudAuthManager IPC-facing views', () => {
     expect(status.quark.savedAt).toBe(new Date(fixedNow).toISOString())
     expect(JSON.stringify(status)).not.toContain('__pus')
     expect(await store.load('quark.session')).toBeTruthy()
+    await expect(manager.getQuarkPlaybackOptions()).resolves.toEqual({
+      cookie: expect.any(String), temporaryFullPlayback: true
+    })
 
     await manager.logoutQuark()
     expect((await manager.getStatus()).quark.loggedIn).toBe(false)
@@ -184,6 +187,61 @@ describe('CloudAuthManager IPC-facing views', () => {
     await manager.logoutAliyun()
     expect((await manager.getStatus()).aliyun.loggedIn).toBe(false)
     expect(await store.load('aliyun.session')).toBeUndefined()
+  })
+
+  it('refreshes an expired Aliyun consumer session before playback and persists only validated credentials', async () => {
+    const store = new InMemoryCredentialStore()
+    await store.save('aliyun.session', JSON.stringify({
+      version: 1,
+      accessToken: 'fixture-old-access',
+      refreshToken: 'fixture-old-refresh',
+      defaultDriveID: 'fixture-drive',
+      expireTime: '2027-01-01T00:00:00.000Z',
+      savedAt: 1
+    }))
+    const httpClient = new MockHttpClient((request) => {
+      const path = pathOf(request)
+      if (path === '/v2/account/token') {
+        expect(JSON.parse(String(request.body))).toEqual({
+          grant_type: 'refresh_token', refresh_token: 'fixture-old-refresh'
+        })
+        return jsonResponse({
+          access_token: 'fixture-new-access',
+          refresh_token: 'fixture-new-refresh',
+          expire_time: '2027-01-16T00:00:00.000Z'
+        })
+      }
+      if (path === '/v2/user/get') {
+        expect(request.headers?.Authorization).toBe('Bearer fixture-new-access')
+        return jsonResponse({ default_drive_id: 'fixture-drive' })
+      }
+      if (path === '/adrive/v3/file/list') return jsonResponse({ items: [] })
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const manager = new CloudAuthManager({ httpClient, credentialStore: store, now: () => fixedNow })
+    await expect(manager.getAliyunPlaybackOptions()).resolves.toEqual({
+      accessToken: 'fixture-new-access', ownDriveID: 'fixture-drive'
+    })
+    expect(httpClient.requests.map(pathOf)).toEqual([
+      '/v2/account/token', '/v2/user/get', '/adrive/v3/file/list'
+    ])
+    const stored = await store.load('aliyun.session')
+    expect(stored).toContain('fixture-new-refresh')
+    expect(stored).not.toContain('fixture-old-access')
+  })
+
+  it('does not rotate a still-valid Aliyun consumer session', async () => {
+    const store = new InMemoryCredentialStore()
+    await store.save('aliyun.session', JSON.stringify({
+      accessToken: 'fixture-valid-access', refreshToken: 'fixture-valid-refresh',
+      defaultDriveID: 'fixture-drive', expireTime: '2027-01-16T00:00:00.000Z', savedAt: 1
+    }))
+    const httpClient = new MockHttpClient(() => { throw new Error('Unexpected network request') })
+    const manager = new CloudAuthManager({ httpClient, credentialStore: store, now: () => fixedNow })
+    await expect(manager.getAliyunPlaybackOptions()).resolves.toEqual({
+      accessToken: 'fixture-valid-access', ownDriveID: 'fixture-drive'
+    })
+    expect(httpClient.requests).toHaveLength(0)
   })
 
   it('expires an Aliyun QR without storing credentials', async () => {

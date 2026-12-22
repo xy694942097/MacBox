@@ -458,9 +458,20 @@ export function PlayerView({
     danmakuKeyword
   ])
 
+  const cleanupResolvedSession = useCallback(async (sessionID: string) => {
+    if (cleanedSessionsRef.current.has(sessionID)) return
+    const result = await window.macbox.cloudCleanupTemporaryPlayback(sessionID)
+    cleanedSessionsRef.current.add(sessionID)
+    setCleanupMessage(result.message)
+    setResolvedInfo((current) => current?.temporaryPlayback?.sessionID === sessionID
+      ? { ...current, temporaryPlayback: undefined }
+      : current)
+  }, [])
+
   useEffect(() => {
     if (!episode) return
     let cancelled = false
+    let ownedTemporarySessionID: string | undefined
     const generation = ++playbackGenerationRef.current
     transferChallengeRef.current = null
     setTransferChallenge(null)
@@ -483,10 +494,11 @@ export function PlayerView({
             flag: source?.name,
             videoId: detail.summary.id
           })
+          ownedTemporarySessionID = result.type === 'playback' ? result.playback.temporaryPlayback?.sessionID : undefined
           if (cancelled || generation !== playbackGenerationRef.current) {
             // A late confirmed response is never left orphaned.
             if (result.type === 'playback' && result.playback.temporaryPlayback) {
-              void window.macbox.cloudCleanupTemporaryPlayback(result.playback.temporaryPlayback.sessionID).catch(() => undefined)
+              void cleanupResolvedSession(result.playback.temporaryPlayback.sessionID).catch(() => undefined)
             }
             return
           }
@@ -518,7 +530,17 @@ export function PlayerView({
           await engine.play()
         }
       } catch (error) {
-        if (!cancelled && generation === playbackGenerationRef.current) setLocalError(toErrorMessage(error))
+        let message = toErrorMessage(error)
+        // engine.load can reject before React has rendered the diagnostic node.
+        // The local session reference still authorizes immediate exact cleanup.
+        if (ownedTemporarySessionID && !cleanedSessionsRef.current.has(ownedTemporarySessionID)) {
+          try {
+            await cleanupResolvedSession(ownedTemporarySessionID)
+          } catch (cleanupError) {
+            message = `${message}；临时副本清理失败：${toErrorMessage(cleanupError)}`
+          }
+        }
+        if (!cancelled && generation === playbackGenerationRef.current) setLocalError(message)
       } finally {
         if (!cancelled && generation === playbackGenerationRef.current) setResolving(false)
       }
@@ -541,7 +563,8 @@ export function PlayerView({
     episode?.id,
     episode?.rawURL,
     retryToken,
-    loadResolvedPlayback
+    loadResolvedPlayback,
+    cleanupResolvedSession
   ])
 
   const confirmTransfer = async () => {
@@ -552,17 +575,17 @@ export function PlayerView({
     const title = episode.title
     setConfirmingTransfer(true)
     setLocalError(undefined)
+    let ownedTemporarySessionID: string | undefined
     try {
       const playback = await window.macbox.cloudConfirmAliyunTransfer({
         challengeID: challenge.challengeID,
         siteId: site.id,
         rawUrl: rawURL
       })
+      ownedTemporarySessionID = playback.temporaryPlayback?.sessionID
       if (generation !== playbackGenerationRef.current || transferChallengeRef.current?.challengeID !== challenge.challengeID) {
         if (playback.temporaryPlayback) {
-          await window.macbox.cloudCleanupTemporaryPlayback(playback.temporaryPlayback.sessionID)
-            .then(() => cleanedSessionsRef.current.add(playback.temporaryPlayback!.sessionID))
-            .catch(() => undefined)
+          await cleanupResolvedSession(playback.temporaryPlayback.sessionID).catch(() => undefined)
         }
         return
       }
@@ -571,10 +594,18 @@ export function PlayerView({
       setResolvedInfo(playback)
       await loadResolvedPlayback(playback, title)
     } catch (error) {
+      let message = toErrorMessage(error)
+      if (ownedTemporarySessionID && !cleanedSessionsRef.current.has(ownedTemporarySessionID)) {
+        try {
+          await cleanupResolvedSession(ownedTemporarySessionID)
+        } catch (cleanupError) {
+          message = `${message}；临时副本清理失败：${toErrorMessage(cleanupError)}`
+        }
+      }
       if (generation === playbackGenerationRef.current) {
         transferChallengeRef.current = null
         setTransferChallenge(null)
-        setLocalError(toErrorMessage(error))
+        setLocalError(message)
       }
     } finally {
       if (generation === playbackGenerationRef.current) {
@@ -1408,7 +1439,9 @@ export function PlayerView({
               className="player-diagnostics-copy"
               data-testid="temporary-playback"
               data-session-id={resolvedInfo.temporaryPlayback.sessionID}
+              data-provider={resolvedInfo.temporaryPlayback.provider}
               data-temp-file-id={resolvedInfo.temporaryPlayback.fileID}
+              data-file-name={resolvedInfo.temporaryPlayback.fileName}
               data-parent-id={resolvedInfo.temporaryPlayback.parentID}
               data-file-size={resolvedInfo.temporaryPlayback.size}
             >

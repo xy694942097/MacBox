@@ -206,8 +206,31 @@ export class AliyunClient implements CloudDriveShareProvider {
   readonly providerKind = 'aliyun' as const
   readonly httpClient: HttpClient
 
-  constructor(httpClient: HttpClient = createFetchHttpClient()) {
+  constructor(
+    httpClient: HttpClient = createFetchHttpClient(),
+    private readonly wait: (milliseconds: number) => Promise<void> = (milliseconds) =>
+      new Promise((resolve) => setTimeout(resolve, milliseconds))
+  ) {
     this.httpClient = httpClient
+  }
+
+  /** Bounded retries for transient read-only 429s; never retry copies or deletes. */
+  private async readWithRateLimitRetry<T>(operation: () => Promise<T>): Promise<T> {
+    const delays = [1500, 3000]
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await operation()
+      } catch (error) {
+        if (
+          !(error instanceof CloudDriveProviderError) ||
+          error.code !== 'rateLimited' ||
+          attempt >= delays.length
+        ) {
+          throw error
+        }
+        await this.wait(delays[attempt])
+      }
+    }
   }
 
   private makeRequest(path: string, body: Record<string, unknown>, shareToken?: string, accessToken?: string): HttpRequestInit {
@@ -311,22 +334,24 @@ export class AliyunClient implements CloudDriveShareProvider {
     }
     const body: Record<string, unknown> = { share_id: id }
     if (passcode !== '') body.share_pwd = passcode
-    const request = this.makeRequest('/v2/share_link/get_share_token', body)
-    const object = await this.sendJSON(request, '获取阿里云盘分享令牌', [passcode])
-    const token = nonEmptyStringOf(object.share_token)
-    if (!token) {
-      throw new CloudDriveProviderError(
-        'aliyun',
-        'invalidResponse',
-        '分享令牌响应缺少 share_token'
-      )
-    }
-    const result: AliyunShareToken = { shareToken: token }
-    const expiresIn = intOf(object.expires_in)
-    if (expiresIn !== undefined) result.expiresIn = expiresIn
-    const expireTime = stringOf(object.expire_time)
-    if (expireTime !== undefined) result.expireTime = expireTime
-    return result
+    return this.readWithRateLimitRetry(async () => {
+      const request = this.makeRequest('/v2/share_link/get_share_token', body)
+      const object = await this.sendJSON(request, '获取阿里云盘分享令牌', [passcode])
+      const token = nonEmptyStringOf(object.share_token)
+      if (!token) {
+        throw new CloudDriveProviderError(
+          'aliyun',
+          'invalidResponse',
+          '分享令牌响应缺少 share_token'
+        )
+      }
+      const result: AliyunShareToken = { shareToken: token }
+      const expiresIn = intOf(object.expires_in)
+      if (expiresIn !== undefined) result.expiresIn = expiresIn
+      const expireTime = stringOf(object.expire_time)
+      if (expireTime !== undefined) result.expireTime = expireTime
+      return result
+    })
   }
 
   async listShareFiles(
@@ -360,7 +385,9 @@ export class AliyunClient implements CloudDriveShareProvider {
         video_thumbnail_process: 'video/snapshot,t_1000,f_jpg,ar_auto,w_300'
       }
       const request = this.makeRequest('/adrive/v3/file/list', body, shareToken)
-      const object = await this.sendJSON(request, '列出阿里云盘分享目录', [shareToken])
+      const object = await this.readWithRateLimitRetry(() =>
+        this.sendJSON(request, '列出阿里云盘分享目录', [shareToken])
+      )
       const items = arrayOf(object.items) ?? []
       for (const rawItem of items) {
         const item = recordOf(rawItem)
@@ -529,7 +556,9 @@ export class AliyunClient implements CloudDriveShareProvider {
       file_id: file.fileID,
       expire_sec: 600
     }, token.shareToken, accessToken)
-    const object = await this.sendJSON(request, '获取阿里云盘公开分享原画地址', [token.shareToken, accessToken, passcode])
+    const object = await this.readWithRateLimitRetry(() =>
+      this.sendJSON(request, '获取阿里云盘公开分享原画地址', [token.shareToken, accessToken, passcode])
+    )
     const rawURL = nonEmptyStringOf(object.download_url)
     if (!rawURL) {
       throw new CloudDriveProviderError('aliyun', 'invalidResponse', '阿里云盘原画接口未返回下载地址')
@@ -587,10 +616,10 @@ export class AliyunClient implements CloudDriveShareProvider {
     fileID: string,
     accessToken: string
   ): Promise<Record<string, unknown>> {
-    return this.sendJSON(this.makeRequest('/v2/file/get', {
+    return this.readWithRateLimitRetry(() => this.sendJSON(this.makeRequest('/v2/file/get', {
       drive_id: driveID,
       file_id: fileID
-    }, undefined, accessToken), '核对阿里云盘临时副本', [accessToken])
+    }, undefined, accessToken), '核对阿里云盘临时副本', [accessToken]))
   }
 
   private async singleFileBatch(
@@ -870,11 +899,11 @@ export class AliyunClient implements CloudDriveShareProvider {
     const openSession = await this.createOpenSession(accessToken)
     const copy = await this.createTemporaryCopy(file, shareID, passcode, accessToken, ownDriveID)
     try {
-      const object = await this.openJSON('openFile/getDownloadUrl', {
+      const object = await this.readWithRateLimitRetry(() => this.openJSON('openFile/getDownloadUrl', {
         file_id: copy.fileID,
         drive_id: copy.driveID,
         expire_sec: 900
-      }, openSession)
+      }, openSession))
       const rawURL = nonEmptyStringOf(object.url) ?? nonEmptyStringOf(object.download_url)
       if (!rawURL) {
         throw new CloudDriveProviderError('aliyun', 'invalidResponse', '源码同款 Open 原画接口未返回下载地址')

@@ -100,5 +100,5 @@ xcodebuild -project MacBox.xcodeproj -scheme MacBox -configuration Debug \
 - 不执行 `type=3`（`csp_*`、JAR/DEX、`drpy2` JS 等）、Python spider、XML CMS 站点；这些站点在 UI 中明确标注原因。
 - 仅支持直链 MP4/M3U8；iframe/HTML 播放页、FLV/MKV 等容器会显示明确不支持原因。
 - 字幕、弹幕、跨平台 Flutter 迁移不在本原型范围；研究文档见 `docs/`。
-- 未实现任何云盘登录/令牌存储；官方阿里云盘 OAuth/扫码流程需要审核通过的应用凭据与官方授权页，夸克缺少公开第三方开放接口，细则与阻塞见 `docs/research/cloud-drive-auth-and-type3.md`。
+- Electron 已支持夸克、阿里云盘官方消费者扫码登录，凭证仅由主进程经 `safeStorage` 加密保存；不包含任意网盘写入、批量删除或清空回收站能力。阿里原画受限及夸克完整播放可仅为当前选集建立临时副本，并通过主进程随机会话精确清理；协议与限制见 `docs/research/cloud-drive-auth-and-type3.md` 和 `desktop/README.md`。
 - 未打包外部发布/公证，不做登录自启动；安装版与重启验证证据在 `TestEvidence/install/`（若已生成）。

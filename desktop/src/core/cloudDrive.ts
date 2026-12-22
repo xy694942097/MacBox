@@ -62,7 +62,7 @@ export interface CloudDriveTemporaryCopy {
 
 export interface CloudDriveTemporaryCopyCleanup {
   fileID: string
-  state: 'trashed' | 'notFound'
+  state: 'trashed' | 'deleted' | 'notFound'
 }
 
 export interface CloudDrivePlaybackInfo {
@@ -80,6 +80,8 @@ export interface CloudDrivePlaybackInfo {
   codec?: string
   right?: string
   transcodingStatus?: string
+  /** Main-only exact-URL request authorization; never serialized to renderer. */
+  mediaRequestHeaders?: Record<string, string>
   /** Main-only record of the one copy created by this playback request. */
   temporaryCopy?: CloudDriveTemporaryCopy
   /** Main-only cleanup closure; never serialized to the renderer. */
@@ -89,6 +91,8 @@ export interface CloudDrivePlaybackInfo {
 export interface CloudDrivePlaybackOptions {
   /** Optional signed-in session cookie. Public-share playback works without it. */
   cookie?: string
+  /** Main-only opt-in for authenticated exact-file temporary full playback. */
+  temporaryFullPlayback?: boolean
   /** Main-process-only official consumer token; never exposed through IPC views. */
   accessToken?: string
   /** Main-process own drive ID for the default original-playback policy. */

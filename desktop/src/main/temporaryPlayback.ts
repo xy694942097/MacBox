@@ -4,7 +4,7 @@ import type { TemporaryPlaybackCleanupView, TemporaryPlaybackView } from '../sha
 
 interface TemporaryPlaybackEntry {
   view: TemporaryPlaybackView
-  cleanup: () => Promise<{ fileID: string; state: 'trashed' | 'notFound' }>
+  cleanup: () => Promise<{ fileID: string; state: 'trashed' | 'deleted' | 'notFound' }>
   inFlight?: Promise<TemporaryPlaybackCleanupView>
 }
 
@@ -19,7 +19,7 @@ export class TemporaryPlaybackSessions {
     const copy = info.temporaryCopy
     const cleanup = info.cleanupTemporaryCopy
     if (!copy || !cleanup) return undefined
-    const view: TemporaryPlaybackView = { sessionID: randomUUID(), ...copy }
+    const view: TemporaryPlaybackView = { sessionID: randomUUID(), provider: info.provider, ...copy }
     this.entries.set(view.sessionID, { view, cleanup })
     return view
   }
@@ -44,12 +44,18 @@ export class TemporaryPlaybackSessions {
         throw new Error('清理结果文件 ID 与本次临时副本不一致')
       }
       this.entries.delete(entry.view.sessionID)
+      const action = result.state === 'trashed'
+        ? '移入回收站'
+        : result.state === 'deleted'
+          ? '删除并清理其回收站记录'
+          : '确认不存在'
       return {
         ...result,
-        message: `本次临时副本 ${entry.view.fileName} 已${result.state === 'trashed' ? '移入回收站' : '确认不存在'}；未清空回收站或操作其他文件。`
+        message: `本次临时副本 ${entry.view.fileName} 已${action}；未清空回收站或操作其他文件。`
       }
     } catch (error) {
-      throw new Error(`${error instanceof Error ? error.message : String(error)}；本次新副本文件 ID：${entry.view.fileID}。可在本页面重试，或仅按此 ID 在阿里云盘手动核对清理。`)
+      const providerName = entry.view.provider === 'quark' ? '夸克网盘' : entry.view.provider === 'aliyun' ? '阿里云盘' : 'UC网盘'
+      throw new Error(`${error instanceof Error ? error.message : String(error)}；本次新副本文件 ID：${entry.view.fileID}。可在本页面重试，或仅按此 ID 在${providerName}手动核对清理。`)
     }
   }
 }

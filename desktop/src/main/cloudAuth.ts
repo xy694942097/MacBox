@@ -179,8 +179,14 @@ export class CloudAuthManager {
   }
 
   /** Main-only playback credential handoff; never exposed as an IPC result. */
+  async getQuarkPlaybackOptions(): Promise<CloudDrivePlaybackOptions> {
+    const credentials = await this.quarkAuth.loadStoredCredentials()
+    return credentials ? { cookie: credentials.cookie, temporaryFullPlayback: true } : {}
+  }
+
+  /** Main-only playback credential handoff; never exposed as an IPC result. */
   async getAliyunPlaybackOptions(): Promise<CloudDrivePlaybackOptions> {
-    const credentials = await this.aliyunAuth.loadStoredCredentials()
+    const credentials = await this.aliyunAuth.loadValidCredentials()
     return credentials
       ? { accessToken: credentials.accessToken, ownDriveID: credentials.defaultDriveID }
       : {}

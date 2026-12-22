@@ -192,6 +192,7 @@ export interface CacheStatsView {
 
 export interface TemporaryPlaybackView {
   sessionID: string
+  provider: CloudDriveProviderKind
   fileID: string
   parentID: 'root'
   fileName: string
@@ -200,7 +201,7 @@ export interface TemporaryPlaybackView {
 
 export interface TemporaryPlaybackCleanupView {
   fileID: string
-  state: 'trashed' | 'notFound'
+  state: 'trashed' | 'deleted' | 'notFound'
   message: string
 }
 

@@ -1,8 +1,7 @@
 /**
- * Shared Quark/UC public-share protocol core, ported from
- * ShareCloudProtocolCore.swift. Only read-only public-share endpoints are
- * implemented: token, directory detail and video preview. No login, save,
- * transfer, write or delete call exists.
+ * Shared Quark/UC protocol transport, ported from ShareCloudProtocolCore.swift.
+ * Public token, directory and preview live here; provider clients own any
+ * authenticated single-file playback and cleanup operations.
  */
 
 import {
@@ -222,6 +221,14 @@ export class ShareCloudProtocolCore {
     return request
   }
 
+  async requestJSON(
+    path: string,
+    options: ShareCloudRequestOptions = {},
+    secrets: Array<string | undefined | null> = []
+  ): Promise<Record<string, unknown>> {
+    return this.sendJSON(this.makeRequest(path, options), secrets)
+  }
+
   private async sendJSON(
     request: HttpRequestInit,
     secrets: Array<string | undefined | null> = []
@@ -433,24 +440,19 @@ export class ShareCloudProtocolCore {
     return { token, files: sorted, skippedDirectoryCount: skippedDirs }
   }
 
-  async freshShareFileToken(
+  async freshShareFile(
     shareID: string,
     stoken: string,
     fid: string,
     pdirFID?: string,
     maxPages = 20
-  ): Promise<string> {
+  ): Promise<ShareCloudFileRecord> {
     const parent = pdirFID !== undefined && pdirFID !== '' ? pdirFID : '0'
     let page = 1
     for (;;) {
       const result = await this.shareDetailPage(shareID, stoken, parent, page)
       const match = result.items.find((item) => item.fid === fid)
-      if (match) {
-        if (match.shareFidToken === '') {
-          throw new ShareCloudCoreError('invalidResponse', '该分享文件缺少访问令牌')
-        }
-        return match.shareFidToken
-      }
+      if (match) return match
       if (result.total !== undefined && page * this.config.pageSize < result.total && page < maxPages) {
         page += 1
       } else {
@@ -458,6 +460,20 @@ export class ShareCloudProtocolCore {
       }
     }
     throw new ShareCloudCoreError('invalidResponse', '当前分享目录中未找到目标文件，分享可能已变更')
+  }
+
+  async freshShareFileToken(
+    shareID: string,
+    stoken: string,
+    fid: string,
+    pdirFID?: string,
+    maxPages = 20
+  ): Promise<string> {
+    const match = await this.freshShareFile(shareID, stoken, fid, pdirFID, maxPages)
+    if (match.shareFidToken === '') {
+      throw new ShareCloudCoreError('invalidResponse', '该分享文件缺少访问令牌')
+    }
+    return match.shareFidToken
   }
 
   async videoPreview(input: {

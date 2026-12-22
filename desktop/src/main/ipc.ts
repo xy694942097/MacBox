@@ -4,13 +4,14 @@
  * arbitrary URLs, files or shell commands.
  */
 
-import { BrowserWindow, IpcMainInvokeEvent, dialog, ipcMain, nativeTheme, safeStorage } from 'electron'
+import { BrowserWindow, IpcMainInvokeEvent, dialog, ipcMain, nativeTheme, safeStorage, session } from 'electron'
 import * as path from 'node:path'
 import { IPC_CHANNELS, IpcResult, ResolvedPlaybackView } from '../shared/ipc'
 import {
   CMSClient,
   BilibiliDanmakuProvider,
   DanmakuQuery,
+  CloudDrivePlaybackOptions,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
   SourceLibraryPreferencesPatch,
@@ -29,6 +30,7 @@ import {
 import { AliyunTransferChallenges } from './aliyunTransferChallenges'
 import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
 import { CloudAuthManager } from './cloudAuth'
+import { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
 import { AliyunTransferConfirmationRequiredError } from '../core/aliyunClient'
 import { CMSCache, normalizePosterURL } from './cmsCache'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
@@ -112,6 +114,7 @@ export function registerIpcHandlers(
   )
   const cloudAuth = new CloudAuthManager({ httpClient, credentialStore })
   const temporaryPlayback = new TemporaryPlaybackSessions()
+  const cloudMediaRequests = new CloudMediaRequestAuthorizer(session.defaultSession.webRequest)
   const aliyunTransferChallenges = new AliyunTransferChallenges()
 
   const handle = <T>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) => {
@@ -611,7 +614,9 @@ export function registerIpcHandlers(
     if (!rawUrl.toLowerCase().startsWith('wogg://')) {
       throw new Error('仅支持解析玩偶哥哥云盘选集地址')
     }
-    const options = await cloudAuth.getAliyunPlaybackOptions()
+    const options: CloudDrivePlaybackOptions = rawUrl.toLowerCase().startsWith('wogg://quark/')
+      ? await cloudAuth.getQuarkPlaybackOptions()
+      : await cloudAuth.getAliyunPlaybackOptions()
     try {
       const info = await wogg.resolveEpisodePlayback(rawUrl, options)
       return { type: 'playback' as const, playback: presentPlayback(info) }
@@ -626,6 +631,14 @@ export function registerIpcHandlers(
 
   function presentPlayback(info: import('../core').CloudDrivePlaybackInfo): ResolvedPlaybackView {
     const temporaryView = temporaryPlayback.register(info)
+    if (temporaryView && info.mediaRequestHeaders) {
+      try {
+        cloudMediaRequests.authorize(temporaryView.sessionID, info.url, info.mediaRequestHeaders)
+      } catch (error) {
+        void temporaryPlayback.cleanup(temporaryView.sessionID).catch(() => undefined)
+        throw error
+      }
+    }
     const format = mediaFormatForCloudPlayback(info)
     const display = cloudProviderLabel(info.provider)
     const qualityLabel =
@@ -688,7 +701,12 @@ export function registerIpcHandlers(
   })
 
   handle(IPC_CHANNELS.cloudCleanupTemporaryPlayback, async (_event, sessionID) => {
-    return temporaryPlayback.cleanup(requireString(sessionID, '临时播放会话 ID', 128))
+    const id = requireString(sessionID, '临时播放会话 ID', 128)
+    try {
+      return await temporaryPlayback.cleanup(id)
+    } finally {
+      cloudMediaRequests.revoke(id)
+    }
   })
 
   handle(IPC_CHANNELS.cmsPoster, async (_event, query) => {

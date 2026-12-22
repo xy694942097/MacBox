@@ -851,6 +851,27 @@ describe('Aliyun public-share provider', () => {
     expect(fallback.notice).toContain('回退到公开预览')
   })
 
+  it('retries transient read-only Aliyun rate limits with bounded backoff', async () => {
+    let attempts = 0
+    const mock = new MockHttpClient((request) => {
+      expect(pathOf(request)).toBe('/v2/share_link/get_share_token')
+      attempts += 1
+      return attempts < 3
+        ? httpJson({ code: 'TooManyRequests', message: 'too many requests' }, 429)
+        : httpJson({ share_token: 'aliToken', expires_in: 7200 })
+    })
+    const delays: number[] = []
+    const client = new AliyunClient(mock, async (milliseconds) => {
+      delays.push(milliseconds)
+    })
+
+    await expect(client.getShareToken('shareAli')).resolves.toMatchObject({
+      shareToken: 'aliToken'
+    })
+    expect(attempts).toBe(3)
+    expect(delays).toEqual([1500, 3000])
+  })
+
   it('maps Aliyun errors and redacts share tokens', async () => {
     const cancelled = new AliyunClient(
       aliyunMock({
@@ -865,15 +886,19 @@ describe('Aliyun public-share provider', () => {
       code: 'shareUnavailable',
       message: '阿里云盘分享已被分享者取消'
     })
-    const limited = new AliyunClient(
-      aliyunMock({
-        tokenResponse: httpJson({ code: 'TooManyRequests', message: 'too many requests' }, 429)
-      })
-    )
+    const limitedMock = aliyunMock({
+      tokenResponse: httpJson({ code: 'TooManyRequests', message: 'too many requests' }, 429)
+    })
+    const limitedDelays: number[] = []
+    const limited = new AliyunClient(limitedMock, async (milliseconds) => {
+      limitedDelays.push(milliseconds)
+    })
     await expect(limited.loadShareListing('shareAli', '')).rejects.toMatchObject({
       provider: 'aliyun',
       code: 'rateLimited'
     })
+    expect(limitedMock.requests).toHaveLength(3)
+    expect(limitedDelays).toEqual([1500, 3000])
     const missingDrive = new AliyunClient(aliyunMock())
     await expect(
       missingDrive.playbackInfo(

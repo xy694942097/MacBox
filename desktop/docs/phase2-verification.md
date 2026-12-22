@@ -142,3 +142,27 @@
 - 上述第 9 节是旧流程的历史证据，不代表本次逐文件确认 UI 已完成 4K 实测。
 - 本轮针对唯一授权的《周杰伦 4K修复MV》/《【TG·CH】周杰伦 - 米兰的小铁匠 4K修复版.mp4》（`946510345` 字节）保留 `scripts/verify-cloud-4k-playback.mjs`：使用真实生产确认按钮，无网络限速、无 seek，要求真实 4K 解码、自然播放超过 121 秒、二分钟后媒体字节、精确源大小/约 240 秒时长，以及新副本精确删除和 root/回收站只读回查。
 - 2026-12-22 在隔离的已登录 profile 中进行了两次真实 Electron 尝试（第二次前退避 120 秒）。两次均在确认弹窗出现之前由阿里云盘返回“请求过于频繁，请稍后重试”；`currentTime=0`、`duration=null`、`readyState=0`，没有确认点击、临时会话、媒体播放或新副本，脚本输出 `ALIYUN_CLEANUP_NOT_REQUIRED {"temporaryCopy":false}`。因此本轮 **4K 验收未通过**，没有可报告的解码宽高/播放字节指标，也没有伪造清理成功；已停止重试，未操作夸克或其他文件。
+
+## 11. 双网盘真实 4K 验收（2026-12-22）
+
+### 统一验收口径
+
+- `scripts/verify-cloud-4k-playback.mjs` 驱动真实 Electron UI 和真实登录态，从零自然播放，不恢复历史位置；要求 `currentTime > 121`、完整 `duration > 121`、实际解码宽度至少 3840 或高度至少 2160、120 秒后仍收到真实媒体字节、`seekCount === 0`、播放速度 1×。
+- 同时核对源文件精确名称/大小/预期时长，以及原画响应的完整媒体总大小。成功和失败都通过 main 持有的 opaque session 清理；不输出凭据或签名媒体 URL。
+- 确认弹窗背后可能存在无源的黑色 `<video>` 容器。确认前检查禁止的是 `currentSrc/srcObject` 或真实媒体活动，而不是 DOM 中存在一个空元素；其余验收门槛不变。
+- HTML5 引擎从零播放不再写入 `currentTime=0`，避免 MP4 edit list 触发一次真实 `seeking`；正数历史位置仍按原逻辑恢复。
+
+### 夸克：通过
+
+- 普通账号的 `play/project` 实测只有 Super 1440×604，不能作为 4K。最终路线为单文件 `save` / `task` / 新 FID，再经官方 PC `file/download` 获取原画；仅网络错误用同一 FID 回退 Web 域名。主进程只对当前 opaque session 的精确夸克 HTTPS URL 附加 PC UA、Referer 和 Cookie，清理时撤销授权。
+- Wogg 选集缺少大小时，刷新分享详情补齐精确名称、大小和父目录；临时副本身份、root 位置和大小均须匹配。
+- 《灵笼：落子无悔》/《灵笼_落子无悔_4K_H.264.mp4》（834,494,260 字节）最终自然播放至 `currentTime=121.511339`，`duration=1048.213333`，实际解码 **3840×1634**，`readyState=2`、`paused=false`、1×、`seekCount=0`。120 秒后新增媒体字节 **33,063**，总媒体字节 **72,897,706**；三个 HTTP 206 响应的 total 均为 834,494,260，源身份和预期时长匹配。
+- 成功后 `QUARK_CLEANUP reason=4k-playback-verified state=deleted`。截图 `/var/folders/8p/_1lwnqss7zb62jzhs5zqw96h0000gn/T/macbox-quark-4k-dV5z6c/quark-4k-playback.png` 显示 02:01 真实画面和 3600 条弹幕。
+
+### 阿里云盘：尚未通过
+
+- 固定目标《【TG·CH】周杰伦 - 米兰的小铁匠 4K修复版.mp4》（946,510,345 字节）曾真实达到 3840×2160、约 240 秒、1×、零 seek，但最好一次停在 `currentTime=112.315946`，120 秒后没有媒体字节，因此未通过；新副本已精确删除并回读 `notFound`。
+- 后续多轮遇到官方“请求过于频繁”。只读诊断已分别确认当前分享 token/list、精确文件身份和 ephemeral Open OAuth 会话可用，公开原画接口返回预期 HTTP 410；这些只读结果不等于真实播放通过。一次旧驱动误报确认前加载媒体，已按上述空 `<video>` 口径修正。
+- 12:17 为瞬时 429 增加仅只读请求的有限退避：1.5 秒、3 秒，最多两次；复制和删除不自动重试。相关 `cloudProviders` 与 `aliyunTemporaryPlayback` 共 22 项测试、完整桌面 243 项测试（另 5 项真实网络测试默认跳过）、typecheck、脚本语法和 diff check 通过。
+- 12:18 使用既有隔离登录 profile 的真实验收 `brjt784sk` 已走到生产逐文件确认弹窗，准确展示目标文件名和 946,510,345 字节，并真实点击确认；随后仍返回“阿里云盘请求过于频繁，请稍后重试”。`currentTime=0`、`readyState=0`、媒体响应为空、`temporaryCopy=false`，没有新副本需要清理。因此阿里真实 4K 仍未通过，不能把确认 UI 或只读诊断成功算作播放通过。
+- 截至本节更新，只有夸克通过，阿里未通过；因此尚未执行本轮最终提交、推送、打包或替换 `/Applications/MacBox.app`。

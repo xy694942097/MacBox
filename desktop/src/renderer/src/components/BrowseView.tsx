@@ -109,7 +109,7 @@ export function BrowseView({
         <details className="banner-details">
           <summary>格式与限制</summary>
           <div className="banner-details-body">
-            支持闪电/夸克/阿里云盘/UC 公开分享预览（可能有时长限制）；源站访问校验会直接报错。
+            支持闪电/夸克/阿里云盘/UC 公开分享预览（可能有时长限制）；已登录的夸克会临时转存当前选集用于完整播放，源站访问校验会直接报错。
             HTML5 + hls.js 仅支持 MP4 / M3U8，不支持 MKV / ASS。
           </div>
         </details>

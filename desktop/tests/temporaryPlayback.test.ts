@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CloudDrivePlaybackInfo } from '../src/core'
 import { TemporaryPlaybackSessions } from '../src/main/temporaryPlayback'
 
-function playback(cleanup: () => Promise<{ fileID: string; state: 'trashed' | 'notFound' }>): CloudDrivePlaybackInfo {
+function playback(cleanup: () => Promise<{ fileID: string; state: 'trashed' | 'deleted' | 'notFound' }>): CloudDrivePlaybackInfo {
   return {
     provider: 'aliyun',
     url: 'https://cdn.example.com/video.m3u8',
@@ -52,6 +52,17 @@ describe('TemporaryPlaybackSessions', () => {
     expect(cleanup).toHaveBeenCalledTimes(1)
     finish?.({ fileID: 'new-temp-file', state: 'trashed' })
     await expect(Promise.all([first, second])).resolves.toHaveLength(2)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Quark cleanup behind the same opaque session and reports exact recycle-record removal', async () => {
+    const cleanup = vi.fn(async () => ({ fileID: 'new-temp-file', state: 'deleted' as const }))
+    const sessions = new TemporaryPlaybackSessions()
+    const view = sessions.register({ ...playback(cleanup), provider: 'quark' })
+    expect(view?.provider).toBe('quark')
+    await expect(sessions.cleanup(view?.sessionID ?? '')).resolves.toMatchObject({
+      fileID: 'new-temp-file', state: 'deleted'
+    })
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
 })
