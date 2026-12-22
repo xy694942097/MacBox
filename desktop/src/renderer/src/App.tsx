@@ -590,12 +590,6 @@ export default function App(): JSX.Element {
 
       <main className={`main view-${view}`}>
         <header className="topbar">
-          <div className="topbar-heading">
-            <div className="topbar-title" title={allSourcesSelected ? '全部源' : selectedSite?.name}>
-              {selectedDisplayName}
-            </div>
-            <div className="topbar-sub">{allSourcesSelected ? '当前仓 · 聚合搜索' : selectedSite ? '媒体库' : 'MacBox'}</div>
-          </div>
           <form
             className="search-form"
             onSubmit={handleSearchSubmit}

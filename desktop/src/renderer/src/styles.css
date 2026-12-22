@@ -1009,38 +1009,14 @@ button:disabled {
   z-index: 10;
 }
 
-.topbar-heading {
-  min-width: 0;
-  flex: 0 1 auto;
-  max-width: 230px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.topbar-title {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.topbar-sub {
-  color: var(--text-tertiary);
-  font-size: 10.5px;
-  letter-spacing: 0.02em;
-}
-
 .search-form {
   position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
-  max-width: 760px;
-  margin-left: auto;
+  max-width: none;
+  margin-left: 0;
 }
 
 .search-source-picker-button {

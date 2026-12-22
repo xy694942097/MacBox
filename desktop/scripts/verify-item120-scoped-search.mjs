@@ -223,6 +223,7 @@ async function main() {
       return Boolean(picker && input && picker.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING)
     })
     assert(pickerBeforeInput, 'source switcher is not positioned before the search input')
+    assert(await page.locator('.topbar-heading').count() === 0, 'duplicate non-clickable source heading is still rendered')
     assert((await page.getByTestId('search-source-picker').textContent())?.includes(selectedName), 'search-left source switcher shows the wrong source')
     await search(page)
     await waitForSourceCards(page, [mainId])
