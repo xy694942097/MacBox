@@ -861,7 +861,7 @@ def run_smoke_electron(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, 
                     if configs:
                         status = "passed"
                         note = (
-                            f"launched Electron app; desktop-state.json bootstrapped "
+                            f"launched Electron app; {state_file.name} bootstrapped "
                             f"{len(configs)} configuration(s)"
                         )
                         break
@@ -875,11 +875,11 @@ def run_smoke_electron(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, 
                 if state_file.is_file():
                     configs = read_state_config_list(state_file)
                     if configs is not None:
-                        note = f"desktop-state.json was written but contains no configs ({len(configs)})"
+                        note = f"{state_file.name} was written but contains no configs ({len(configs)})"
                     else:
-                        note = "desktop-state.json was written but is not valid JSON state"
+                        note = f"{state_file.name} was written but is not valid JSON state"
                 else:
-                    note = f"timed out after {timeout}s waiting for desktop-state.json bootstrap"
+                    note = f"timed out after {timeout}s waiting for {state_file.name} bootstrap"
         finally:
             stop_process(proc)
     duration = round(time.monotonic() - started, 2)

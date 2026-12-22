@@ -38,7 +38,7 @@ jobs:
       - name: Install Electron dependencies
         run: |
           if [ -f desktop/package-lock.json ]; then
-            npm ci --prefix desktop
+            npm ci --prefix desktop --foreground-scripts
           else
             npm install --prefix desktop
           fi
@@ -74,7 +74,7 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path desktop/package-lock.json) {
-            npm ci --prefix desktop
+            npm ci --prefix desktop --foreground-scripts
           } else {
             npm install --prefix desktop
           }

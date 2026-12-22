@@ -62,6 +62,7 @@ describe('TVBox remote source import', () => {
     const initial = bootstrap.sites.find((site) => site.id === bootstrap.selectedSiteId)
     expect(initial?.compatibility.kind).not.toBe('unsupported')
 
+    // Availability sorting can select another OK source by default; Wogg remains selectable.
     await store.selectSite(wogg!.id)
     expect(store.bootstrapPayload().selectedSiteId).toBe(wogg!.id)
   })

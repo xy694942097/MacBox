@@ -130,7 +130,8 @@ function pathExtension(rawURL: string): string {
 function mapAliyunApiError(
   code: string,
   message: string,
-  httpStatus?: number
+  httpStatus?: number,
+  failureContext?: string
 ): CloudDriveProviderError {
   const lowered = message.toLowerCase()
   if (
@@ -142,7 +143,7 @@ function mapAliyunApiError(
     return new CloudDriveProviderError(
       'aliyun',
       'rateLimited',
-      '阿里云盘请求过于频繁，请稍后重试',
+      `${failureContext ? `${failureContext}：` : ''}阿里云盘请求过于频繁，请稍后重试`,
       { apiCode: code, httpStatus }
     )
   }
@@ -286,14 +287,15 @@ export class AliyunClient implements CloudDriveShareProvider {
       throw mapAliyunApiError(
         code,
         redactSensitiveText(rawMessage, secrets),
-        response.status
+        response.status,
+        failureContext
       )
     }
     if (response.status === 429) {
       throw new CloudDriveProviderError(
         'aliyun',
         'rateLimited',
-        '阿里云盘请求过于频繁，请稍后重试',
+        `${failureContext}：阿里云盘请求过于频繁，请稍后重试`,
         { httpStatus: response.status }
       )
     }
@@ -301,7 +303,7 @@ export class AliyunClient implements CloudDriveShareProvider {
       throw new CloudDriveProviderError(
         'aliyun',
         'rateLimited',
-        '阿里云盘请求过于频繁，请稍后重试',
+        `${failureContext}：阿里云盘请求过于频繁，请稍后重试`,
         { httpStatus: response.status }
       )
     }
@@ -658,7 +660,12 @@ export class AliyunClient implements CloudDriveShareProvider {
     }
     const code = looseStringOf(responseBody.code) ?? ''
     if (code !== '') {
-      throw mapAliyunApiError(code, stringOf(responseBody.message) ?? '', intOf(response.status))
+      throw mapAliyunApiError(
+        code,
+        stringOf(responseBody.message) ?? '',
+        intOf(response.status),
+        operation === 'copy' ? '临时转存单个文件' : '删除本次临时副本'
+      )
     }
     if (status !== undefined && (status < 200 || status >= 300)) {
       throw new CloudDriveProviderError('aliyun', 'httpStatus', `阿里云盘单文件批处理返回 HTTP ${status}`, { httpStatus: status })
