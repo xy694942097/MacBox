@@ -37,6 +37,11 @@ import {
   truncateMessage
 } from '../core'
 
+import {
+  sanitizeSpiderPlaybackHeaders,
+  type SpiderPlaybackHeaders
+} from './spiderPlayback'
+
 // The Node tsconfig intentionally excludes DOM; declare only the WASM surface
 // used here instead of pulling browser fetch/body types into main-process code.
 declare namespace WebAssembly {
@@ -59,7 +64,15 @@ export interface JSSpiderTarget {
 export interface JSSpiderPlayback {
   url: string
   format: MediaFormat
+  headers?: SpiderPlaybackHeaders
 }
+
+export interface JSSpiderSniffRequest {
+  url: string
+  headers?: SpiderPlaybackHeaders
+}
+
+export type JSSpiderSniffer = (request: JSSpiderSniffRequest) => Promise<JSSpiderPlayback>
 
 export interface JSSpiderLimits {
   operationTimeoutMs: number
@@ -287,10 +300,16 @@ function methodLabel(method: string): string {
 export class JSSpiderService {
   private readonly httpClient: HttpClient
   private readonly limits: JSSpiderLimits
+  private readonly sniffer?: JSSpiderSniffer
 
-  constructor(options: { httpClient?: HttpClient; limits?: Partial<JSSpiderLimits> } = {}) {
+  constructor(options: {
+    httpClient?: HttpClient
+    limits?: Partial<JSSpiderLimits>
+    sniffer?: JSSpiderSniffer
+  } = {}) {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits }
     this.httpClient = options.httpClient ?? createFetchHttpClient({ maxBytes: this.limits.maxResponseBytes })
+    this.sniffer = options.sniffer
   }
 
   async categories(target: JSSpiderTarget, signal?: AbortSignal): Promise<CMSCategory[]> {
@@ -339,24 +358,35 @@ export class JSSpiderService {
       throw new Error('Spider play() 未返回可识别的播放对象')
     }
     const record = value as Record<string, unknown>
-    if (Number(record.parse ?? 0) === 1 || Number(record.jx ?? 0) === 1) {
-      throw new Error('该线路要求网页嗅探或外部解析，MacBox 不会绕过站点访问控制')
-    }
-    const header = record.header ?? record.headers
-    if (header && typeof header === 'object' && Object.keys(header).length > 0) {
-      throw new Error('该线路要求自定义媒体请求头，当前 HTML5 播放器不支持')
-    }
+    const headers = sanitizeSpiderPlaybackHeaders(record.header ?? record.headers)
     const rawURL = typeof record.url === 'string'
       ? record.url
-      : typeof record.playUrl === 'string'
-        ? record.playUrl
-        : typeof record.play_url === 'string'
-          ? record.play_url
-          : ''
-    const resolved = resolveMediaURL(rawURL)
+      : typeof record.play_url === 'string'
+        ? record.play_url
+        : ''
+    const playPrefix = typeof record.playUrl === 'string' ? record.playUrl : ''
+    const needsWebParse = Number(record.parse ?? 0) === 1 || Number(record.jx ?? 0) === 1
+    const targetURL = playPrefix + rawURL
+    if (needsWebParse) {
+      if (!this.sniffer) throw new Error('该线路要求网页解析，但当前运行环境未提供隔离网页解析器')
+      if (/^(?:json|parse):/i.test(playPrefix)) {
+        throw new Error('该线路要求指定外部解析器，MacBox 不会自动调用未知解析服务')
+      }
+      assertSpiderHttpURL(targetURL)
+      const sniffed = await this.sniffer({ url: targetURL, headers })
+      const parsed = assertSpiderHttpURL(sniffed.url)
+      if (sniffed.format.kind === 'unsupported') throw new Error(sniffed.format.reason)
+      return {
+        url: parsed.toString(),
+        format: sniffed.format,
+        headers: sanitizeSpiderPlaybackHeaders(sniffed.headers)
+      }
+    }
+    const resolved = resolveMediaURL(targetURL)
     if (!resolved.ok) throw new Error(`Spider 播放地址不可用：${resolved.reason}`)
+    assertSpiderHttpURL(resolved.url)
     void videoId // Reserved for adapters whose play method also needs the detail ID.
-    return { url: resolved.url, format: resolved.format }
+    return { url: resolved.url, format: resolved.format, headers }
   }
 
   /** Public for sanitized fixture tests; production callers use model methods above. */
@@ -615,6 +645,22 @@ export class JSSpiderService {
         global.dispose()
       }
 
+      // drpy2 delegates relative URL handling to TVBox's synchronous joinUrl host API.
+      context.newFunction('__macboxJoinUrl', (baseHandle, relativeHandle) => {
+        const base = String(context!.dump(baseHandle) ?? '')
+        const relative = String(context!.dump(relativeHandle) ?? '')
+        if (!base) return context!.newString(relative)
+        if (!relative) return context!.newString(base)
+        try {
+          return context!.newString(new URL(relative, base).toString())
+        } catch {
+          if (/^[a-z][a-z0-9+.-]*:/i.test(relative)) return context!.newString(relative)
+          const root = base.split(/[?#]/, 1)[0]
+          const prefix = root.endsWith('/') ? root : root.slice(0, root.lastIndexOf('/') + 1)
+          return context!.newString(prefix + relative.replace(/^\//, ''))
+        }
+      }).consume((handle) => context!.setProp(global, '__macboxJoinUrl', handle))
+
       const evalJs = async (code: string, filename: string, options?: ContextEvalOptions): Promise<QuickJSHandle> => {
         checkDeadline()
         const result = await context!.evalCodeAsync(code, filename, options)
@@ -641,6 +687,18 @@ export class JSSpiderService {
 
       const hostGlobalsHandle = await evalJs(`
         globalThis.console = { log(){}, warn(){}, error(){}, info(){}, debug(){} };
+        globalThis.joinUrl = function(base, relative) {
+          return __macboxJoinUrl(String(base || ''), String(relative || ''));
+        };
+        // TVBox persists local, but a fresh context per operation deliberately keeps
+        // rule state and any cookies ephemeral and confined to this invocation.
+        const localValues = Object.create(null);
+        const localKey = function(rule, key) { return JSON.stringify([String(rule || ''), String(key || '')]); };
+        globalThis.local = {
+          get(rule, key) { return localValues[localKey(rule, key)] || ''; },
+          set(rule, key, value) { localValues[localKey(rule, key)] = String(value ?? ''); },
+          delete(rule, key) { delete localValues[localKey(rule, key)]; }
+        };
         globalThis.print = function(){};
         globalThis.log = globalThis.print;
         let timerCount = 0;
