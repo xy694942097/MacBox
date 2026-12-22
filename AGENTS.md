@@ -1,0 +1,21 @@
+# MacBox agent instructions
+
+Read [docs/development/sdlc-harness.md](docs/development/sdlc-harness.md) and
+[docs/development/agent-quality.md](docs/development/agent-quality.md) before development work.
+
+## Delivery rule
+
+For authorized development work, once the required focused verification passes,
+automatically commit only your own changes (no unrelated files), fetch and rebase
+onto the latest `origin/main`, re-run affected focused tests/typecheck if needed,
+and push non-force to `origin main`. If rejected, fetch/rebase/re-verify as needed
+and retry; never force-push. Do not wait for “提交/合入 main” or leave completed
+work uncommitted in a worktree. Report the commit hash, files, and actual evidence.
+
+Stop and report blockers when verification fails, conflicts cannot be resolved
+safely, or a safety/privacy boundary applies. Destructive/external actions still
+need authorization; cloud-drive writes require explicit per-file owner consent.
+The harness and `sweep`/`review` remain read-only and never auto-commit/push/PR;
+`release --execute` remains refused (manual dry-run only). Electron changes should
+be installed and verified locally after merge as appropriate, with backup, without
+claiming unverified results.

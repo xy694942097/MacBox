@@ -74,6 +74,36 @@ Windows CI runs only Electron when present.
   per `--root`; an unmerged `desktop/` in another worktree is never copied, and
   missing `desktop/package.json` still skips explicitly (not a pass).
 
+## Agent delivery: verified work automatically reaches `main`
+
+This is the delivery workflow for an agent's authorized development work. It is
+separate from the read-only harness/review/release commands below, which never
+commit, push, or create PRs themselves.
+
+1. Implement the feature or fix in the assigned worktree and run the required
+   focused verification. Once it passes, immediately commit **only the agent's own
+   changes**, excluding unrelated files. Do not wait for the owner to type
+   “提交” or “合入 main”, and do not leave finished work uncommitted in a worktree.
+2. Fetch `origin/main`, rebase the commit onto the latest `origin/main`, and resolve
+   conflicts conservatively. Re-run affected focused tests/typecheck when the
+   rebase changes the verified code or its dependencies; report exactly what was
+   run and its result.
+3. Push the rebased commit non-force to `origin main`. If the push is rejected,
+   fetch, rebase, re-verify as needed, and retry. Never force-push. Record the
+   resulting commit hash and changed files in the delivery report.
+
+Stop and report the blocker honestly if verification fails, conflicts cannot be
+resolved safely, or a genuine safety/privacy boundary applies. Do not merge in
+those cases. In particular, cloud-drive writes still require explicit per-file
+owner consent, destructive or external actions still require authorization, and
+`release --execute` remains refused (release is manual dry-run only). Never weaken
+these boundaries to complete delivery.
+
+For Electron changes, after merging, install and verify locally as appropriate
+under the existing practice, backing up current runtime data first. Report the
+actual installation/verification evidence and any steps that could not be run;
+never claim an unverified result.
+
 ## Stages and commands
 
 All stages accept `--root`, `--target auto|swift|electron|both`,
@@ -243,4 +273,7 @@ core default-sources smoke. Heavy UI/real-matrix/cloud-write were not run.
 - Keep workflow filenames separate from the Electron worker's `desktop-build.yml`.
 - Across parallel worktrees, review each candidate's own evidence; do not reuse one
   worktree's green report for another branch (see "Multiple worktrees" above).
-- No commit/push/PR is performed by this harness task.
+- The harness itself never commits, pushes, or creates PRs. That restriction covers
+  its read-only inspection/review/release commands, not the agent delivery workflow:
+  completed, verified development work must be committed and integrated into `main`
+  as described in "Agent delivery" above.
