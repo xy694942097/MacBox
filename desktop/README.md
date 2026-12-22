@@ -1,8 +1,8 @@
 # MacBox Desktop（Item 76 第三阶段性实现）
 
-Electron + React + TypeScript 桌面版：在原有 SwiftUI 原型基础上迁移跨平台共享 TypeScript Core，并已接入第一阶段真实 CMS 浏览/搜索/详情/选集/播放、第二阶段 Wogg 详情/选集与夸克/阿里云盘/UC 官方公开分享解析、第三阶段配置持久化/多仓分组/侧栏筛选排序隐藏恢复/默认选择与 0 兼容警告/播放控制/外观主题色 parity，以及 Item 89/94 的夸克官方扫码登录 Core + 主进程安全存储 + 受限 IPC 协议层 + 最小登录 sheet（顶部“云盘登录”入口、夸克官方二维码本地渲染、等待/已扫码/过期/刷新/取消/错误/退出登录）。原有 SwiftUI 源码保留在仓库根目录作为协议与交互参考；本目录不替代、也不删除旧版。
+Electron + React + TypeScript 桌面版：共享 TypeScript Core 支持真实 CMS 浏览/搜索/详情/选集/播放、Wogg 详情/选集与夸克/阿里云盘/UC 官方公开分享解析、配置持久化/多仓分组/侧栏筛选排序隐藏恢复/默认选择与 0 兼容警告/播放控制/外观主题色，以及夸克/阿里云盘官方扫码登录 Core + 主进程安全存储 + 受限 IPC 协议层 + 最小登录 sheet（顶部“云盘登录”入口、官方二维码本地渲染、等待/已扫码/过期/刷新/取消/错误/退出登录）。
 
-> 状态边界：这是 Item 76 的**阶段性实现**，不是整个 Item 76 完成。Wogg 当前网络遇到 Cloudflare 403 未绕过；libmpv 原生播放、Windows 真机验证与签名发布等仍留待后续。
+> 状态边界：这是持续迭代中的桌面实现。Wogg 当前网络遇到 Cloudflare 403 未绕过；libmpv 原生播放、Windows 真机验证与签名发布等仍留待后续。
 
 ## TVBox type=3 JavaScript Spider（Item 123）
 
@@ -136,7 +136,7 @@ desktop/
 ## 迁移核心能力
 
 - **TVBox 配置**：JSON / JSONC（`//`、`/* */`）/ UTF-8 BOM / UTF-16 / FongMi 图片 + 8 位字符 `**` + base64 JSON 包裹解码；保留 CRLF、emoji 变体选择符和字符串内 `//`。
-- **站点分类**：与 Swift 版一致的保守分类，明确标注真实 `.js` Spider、`csp_`、JAR/DEX、Python、XML、type=2/3/4、缺少/无效 api；逐源结合 `api`、`jar` 与继承的根级 `spider` 判断；`wogg` API 识别为 `woggCloud`。
+- **站点分类**：保守分类，明确标注真实 `.js` Spider、`csp_`、JAR/DEX、Python、XML、type=2/3/4、缺少/无效 api；逐源结合 `api`、`jar` 与继承的根级 `spider` 判断；`wogg` API 识别为 `woggCloud`。
 - **多仓**：`urls`/`repos`/`storeHouse`/`configs`/map/数组/包裹形态、相对地址解析；递归加载支持失败隔离、重复跳过、循环检测和最大深度；桌面端“添加远程配置”会自动展开多仓子配置。
 - **CMS（type=1）**：分类、最新/分类列表、搜索、详情（`ac=detail` 失败/空列表/HTML 时回退 `ac=videolist`）、多线路多选集解析、HTML 实体与 HTML 字段清洗；支持 `pageindex`/`recordcount`/`data`/`result`、`JSONP` 等真实站点变体。
 - **JS Spider（type=3，Item 123）**：逐源授权的 QuickJS/WASM 隔离执行、同步 Spider/drpy2 子集、分类/首页/搜索/详情/播放解析与有界缓存；具体协议、安全限制及真实源未通过的验收边界见上方专节。
@@ -146,7 +146,7 @@ desktop/
 - **仓内搜索（Item 109/120）**：一个远程或本地配置 URL 是一个**仓**，其 TVBox `sites[]` 条目是**源**。搜索默认聚合当前仓全部支持搜索的可用源，也可勾选一个或多个源；不会跨仓搜索。切换仓会清空旧仓的源选择并回退到新仓全部源；失效选择同样回退到当前仓全部源。主进程独立校验当前仓，结果保留仓别名和源名称，单源失败不影响其他源。配置别名始终是整仓别名。
 - **站点库与侧栏**：多仓按子仓分组并标注所属多仓、分组折叠、名称/key/域名筛选、可用/全部/不支持/已隐藏过滤与计数、自动/手动/可用排序、手动上下移动、隐藏/恢复站点与仓库；排序、隐藏、折叠、过滤、侧栏折叠与外观偏好均持久化。
 - **默认选择与 0 兼容警告**：恢复上次可用站点，否则选首个兼容站点；隐藏/删除后顺延；没有兼容站点时明确警告且不自动选择不支持站点。
-- **外观主题**：浅色/深色/跟随系统 + 蓝色/紫罗兰/青绿/琥珀主题色（沿用 SwiftUI 色板），main 同步 `nativeTheme`，跨重启保存。
+- **外观主题**：浅色/深色/跟随系统 + 蓝色/紫罗兰/青绿/琥珀主题色，main 同步 `nativeTheme`，跨重启保存。
 - **播放控制**：倍速、快退/快进 10 秒、上一集/下一集、音量减/静音/滑块/音量加、全屏进入/退出状态与快捷键（空格、←/→、↑/↓、`[`/`]`、`D` 弹幕、`F`、`Esc` 退出全屏/返回详情）。
 - **内置弹幕（Item 124）**：默认使用 Bilibili 公开只读接口，自动按影片/季/集匹配；Canvas 以媒体时间渲染，支持开关、速度、字号、不透明度、显示区域和关键词重匹配。无需登录、密钥或手填源地址；公开源限流时不影响视频。详见 [`docs/danmaku.md`](docs/danmaku.md)。
 - **有界本地缓存（Item 85）**：仅缓存公共 Apple CMS 分类/列表/搜索/详情元数据与经来源 allowlist 校验的海报图片；总字节上限 64 MiB、单条 2 MiB、最多 500 条、元数据 TTL 10 分钟、海报 TTL 24 小时，按来源 SHA-256 隔离、版本化 schema、LRU 淘汰、启动/读写清理、损坏自动恢复、内存索引有界。绝不缓存完整影视、HLS 分片、`cmsResolvePlayback` 临时播放地址、Wogg/云盘数据或 token/cookie/认证响应。详见 [`docs/bounded-cache.md`](docs/bounded-cache.md)。
@@ -221,4 +221,4 @@ CI：`.github/workflows/desktop-build.yml` 配置了 `macos-latest` 与 `windows
 - 未接入 libmpv，MKV/ASS 等格式当前明确不支持；无外挂字幕/音轨切换 UI。
 - 未实现完整真实源兼容矩阵页面等剩余边缘交互；上一集/下一集在本次真实单集主流程中仅验证了单集禁用状态。
 - Windows 尚未在本机实际运行验证；CI 构建配置已准备但未推送触发。
-- 仅做本机 ad-hoc 签名；未做 Developer ID 签名、公证与自动发布；旧版 SwiftUI 与 `MacBox.xcodeproj` 保持原样。
+- 仅做本机 ad-hoc 签名；未做 Developer ID 签名、公证与自动发布。

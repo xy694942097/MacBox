@@ -9,6 +9,7 @@ interface BrowseViewProps {
   site: SiteView
   categories: CMSCategory[]
   selectedCategoryId: string
+  categoryFilterUnsupported: boolean
   onSelectCategory: (categoryId: string) => void
   page: CMSPage<CMSVideoSummary | ScopedSearchVideo> | null
   keyword: string
@@ -45,6 +46,7 @@ export function BrowseView({
   site,
   categories,
   selectedCategoryId,
+  categoryFilterUnsupported,
   onSelectCategory,
   page,
   keyword,
@@ -120,16 +122,17 @@ export function BrowseView({
 
   return (
     <div data-testid="browse-view">
-      {!isSearch && categories.length > 0 && (
+      {!isSearch && (categories.length > 0 || categoryFilterUnsupported) && (
         <div className="category-row">
           <button
             type="button"
             className={`category-pill${selectedCategoryId === '' ? ' active' : ''}`}
             onClick={() => onSelectCategory('')}
+            data-testid="category-all"
           >
             全部
           </button>
-          {categories.map((category) => (
+          {!categoryFilterUnsupported && categories.map((category) => (
             <button
               key={category.id}
               type="button"
@@ -140,6 +143,11 @@ export function BrowseView({
               {category.name}
             </button>
           ))}
+        </div>
+      )}
+      {!isSearch && categoryFilterUnsupported && (
+        <div className="banner warn compact" data-testid="category-filter-unsupported">
+          该源接口不支持分类筛选，已显示全部最新内容
         </div>
       )}
 

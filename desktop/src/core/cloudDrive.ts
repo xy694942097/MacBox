@@ -1,6 +1,5 @@
 /**
- * Stable cloud-drive provider contracts shared by Wogg and future desktop
- * integrations, ported from CloudDriveProvider.swift.
+ * Stable cloud-drive provider contracts shared by Wogg and desktop integrations.
  *
  * Public-share reads are unauthenticated by default. When signed-in Aliyun
  * share-original playback is unavailable, main must obtain a fresh, exact-file

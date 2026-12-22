@@ -1,10 +1,9 @@
 # MacBox lightweight SDLC harness
 
-One local/CI entry point for the SwiftUI reference app and the in-progress Electron
-(`desktop/`) app. It borrows the useful shape of ZeroOps' SDLC without copying its
-Java/Plus-specific gates or heavy release pipeline. The owner's working style and
-the living quality standard are recorded in `docs/development/agent-quality.md`
-under "Owner working style".
+One local/CI entry point for the Electron (`desktop/`) desktop app. It borrows the
+useful shape of ZeroOps' SDLC without copying its Java/Plus-specific gates or heavy
+release pipeline. The owner's working style and the living quality standard are
+recorded in `docs/development/agent-quality.md` under "Owner working style".
 
 ## What was borrowed from ZeroOps
 
@@ -31,7 +30,6 @@ already uses GitHub, but keeps the same fast/heavy split and no auto-release.
 - `scripts/sdlc/harness.py` — single CLI (`preflight`, `verify`, `build`, `release`,
   `sweep`/`review`).
 - `scripts/sdlc/config.json` — target markers, command mappings, heavy opt-ins, release policy.
-- `scripts/sdlc/swift_smoke.swift` — harness-owned real core smoke for the Swift target.
 - `scripts/sdlc/test_harness.py` — stdlib unit tests for the harness itself.
 - `.github/workflows/sdlc-harness.yml` — macOS/Windows CI using the same CLI.
 - Default output directory is a system temp directory; nothing is written into the
@@ -40,22 +38,19 @@ already uses GitHub, but keeps the same fast/heavy split and no auto-release.
 
 ## Target detection and platforms
 
-`--target auto` (default) selects every target that exists:
+`--target auto` (default) selects Electron when `desktop/package.json` exists.
+Package manager is detected from lockfiles (`pnpm-lock.yaml`, `yarn.lock`,
+`package-lock.json`; npm fallback). Explicit `--target electron` is also accepted.
 
-- **Swift**: `MacBox.xcodeproj/project.pbxproj`, `Packages/MacBoxCore/Package.swift`,
-  or a root `Package.swift`. Swift is macOS-only.
-- **Electron**: `desktop/package.json`. Package manager is detected from lockfiles
-  (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`; npm fallback).
-
-If `desktop/package.json` is absent in this checkout/worktree (for example an older
-branch before the Electron merge), Electron steps are reported as `skipped` with a
-clear note and **not** treated as a pass. Explicitly requesting an absent/unsupported
-target exits `3` (skipped). The CI workflow writes a `SKIPPED` notice to the job
-summary instead of a green check pretending Electron was built.
+If `desktop/package.json` is absent in this checkout/worktree, Electron steps are
+reported as `skipped` with a clear note and **not** treated as a pass. Explicitly
+requesting an absent/unsupported target exits `3` (skipped). The CI workflow writes
+a `SKIPPED` notice to the job summary instead of a green check pretending Electron
+was built.
 
 `--platform auto|host|macos|windows|linux` must match the host for `verify`/`build`;
-cross-building is refused (exit `2`). macOS CI runs Swift plus Electron when present;
-Windows CI runs only Electron when present.
+cross-building is refused (exit `2`). macOS and Windows CI run Electron fast checks
+when present.
 
 ## Multiple worktrees / parallel agents
 
@@ -147,7 +142,7 @@ be run; never claim an unverified result.
 
 ## Stages and commands
 
-All stages accept `--root`, `--target auto|swift|electron|both`,
+All stages accept `--root`, `--target auto|electron`,
 `--platform auto|host|macos|windows|linux`, `--output-dir <dir>`, `--json`.
 
 ### 1. `preflight` — detect only, no builds
@@ -158,68 +153,52 @@ python3 scripts/sdlc/harness.py preflight --strict
 python3 scripts/sdlc/harness.py preflight --github-output /path/to/github_output
 ```
 
-Prints repository/head/dirty state, detected targets, toolchain versions, heavy
+Prints repository/head/dirty state, detected target, toolchain versions, heavy
 opt-in status, and release policy. `--strict` exits `1` when a selected target is
-not ready. `--github-output` appends `swift=true|false` and `electron=true|false`.
-`auto` with no target exits `1`.
+not ready. `--github-output` appends `electron=true|false`. `auto` with no target
+exits `1`.
 
 ### 2. `verify` — fast by default
 
 ```bash
 python3 scripts/sdlc/harness.py verify
-python3 scripts/sdlc/harness.py verify --target swift --platform macos
+python3 scripts/sdlc/harness.py verify --target electron --platform macos
 python3 scripts/sdlc/harness.py verify --target electron --platform windows
 python3 scripts/sdlc/harness.py verify --output-dir /tmp/macbox-sdlc-verify
 ```
 
-Fast runs preflight automatically, then for each present selected target:
+Fast runs preflight automatically, then for a present selected target:
 
-- **Swift (macOS)**
-  - `static`: `swift build --package-path Packages/MacBoxCore`
-  - `unit`: `swift test --package-path Packages/MacBoxCore` (live/cloud-write tests
-    skip because live env flags are stripped)
-  - `build`: `xcodebuild -project MacBox.xcodeproj -scheme MacBox -configuration Debug
-    -destination platform=macOS -derivedDataPath build/DerivedData build`
-  - `smoke`: verifies the built `MacBox.app` binary exists, then compiles the real
-    `MacBoxCore` sources with `scripts/sdlc/swift_smoke.swift` and runs the real
-    `MacBox/DefaultSources.json` bootstrap: decode -> multi-repo/TVBox parse ->
-    supported-site classification -> `CMSRequestBuilder.categoriesURL`. No GUI,
-    Keychain, or network. (Launching the GUI app directly was rejected as a fast
-    smoke because `AppModel.init` blocks on Keychain authorization on macOS.)
-- **Electron (host platform)**
-  - `static`/`typecheck`: package script `typecheck` (or `lint` if present), with
-    `tsc --noEmit` fallback.
-  - `unit`: package script `test`, with `vitest run` fallback.
-  - `build`: package script `build`, with `electron-vite build` fallback.
-  - `smoke`: package script `smoke`/`verify:smoke`/`test:smoke` if defined; otherwise
-    launches the local Electron binary with isolated `MACBOX_STATE_DIR` and
-    `--user-data-dir` and verifies `desktop-state.json` bootstraps configs. Never uses real
-    user state or cloud credentials.
+- `static`/`typecheck`: package script `typecheck` (or `lint` if present), with
+  `tsc --noEmit` fallback.
+- `unit`: package script `test`, with `vitest run` fallback.
+- `build`: package script `build`, with `electron-vite build` fallback.
+- `smoke`: package script `smoke`/`verify:smoke`/`test:smoke` if defined; otherwise
+  launches the local Electron binary with isolated `MACBOX_STATE_DIR` and
+  `--user-data-dir` and verifies `desktop-state.json` bootstraps configs. Never uses real
+  user state or cloud credentials.
 
 Fast fails the run if any required core step fails; a failed build causes smoke to
 be skipped instead of run. Reports/logs are written to `--output-dir`.
 
 #### Explicit heavy opt-ins (never run by default or CI)
 
-| Flag | Target | Real command |
-| --- | --- | --- |
-| `--with-ui` | Swift | `xcodebuild test` UI tests (diagnostic, no xcresult path) |
-| `--with-ui --with-full-xcresult` | Swift | `scripts/run_ui_tests.sh` (full UI suite + TestEvidence xcresult export; `--with-full-xcresult` requires `--with-ui`) |
-| `--with-ui` | Electron | package script `test:ui` / `test:e2e` / `ui:test` (explicitly skipped if missing) |
-| `--with-real-matrix` | Swift | `python3 scripts/real_source_matrix.py` (real live source matrix) |
-| `--with-real-matrix` | Electron | package script `verify:real` / `test:real` (explicitly skipped if missing) |
-| `--with-cloud-write` | Swift | `swift test --filter QuarkTrailerSaveTests` with `MACBOX_RUN_LIVE_QUARK_TRAILER_TESTS=1` and `MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE=1`; additionally requires `MACBOX_SDLC_CLOUD_WRITE_CONFIRM=1` or the CLI refuses before side effects |
-| `--with-cloud-write` | Electron | package script `test:cloud-write` (explicitly skipped if missing); same confirmation env required |
+| Flag | Real command |
+| --- | --- |
+| `--with-ui` | package script `test:ui` / `test:e2e` / `ui:test` (explicitly skipped if missing) |
+| `--with-real-matrix` | package script `verify:real` / `test:real` (explicitly skipped if missing) |
+| `--with-cloud-write` | package script `test:cloud-write` (explicitly skipped if missing); additionally requires `MACBOX_SDLC_CLOUD_WRITE_CONFIRM=1` or the CLI refuses before side effects |
 
-Environment hardening: child processes have `MACBOX_RUN_LIVE_*`,
-`MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE`, and `MACBOX_RUN_KEYCHAIN_TESTS` removed by
-default. Only the explicit cloud-write opt-in adds the write flags back.
+Environment hardening: child processes have `MACBOX_LIVE_*`,
+`MACBOX_RUN_LIVE_*`, `MACBOX_CLOUD_TEST_PROFILE`,
+`MACBOX_ALIYUN_TEST_PROFILE`, and `MACBOX_ALIYUN_TEMP_FILE_ID` removed by default.
+Only explicit heavy checks may opt back into the flags they need.
 
 ```bash
 # Examples only; intentionally not run by CI or by default.
-python3 scripts/sdlc/harness.py verify --target swift --with-ui --with-full-xcresult
-python3 scripts/sdlc/harness.py verify --target swift --with-real-matrix
-MACBOX_SDLC_CLOUD_WRITE_CONFIRM=1 python3 scripts/sdlc/harness.py verify --target swift --with-cloud-write
+python3 scripts/sdlc/harness.py verify --target electron --with-ui
+python3 scripts/sdlc/harness.py verify --target electron --with-real-matrix
+MACBOX_SDLC_CLOUD_WRITE_CONFIRM=1 python3 scripts/sdlc/harness.py verify --target electron --with-cloud-write
 ```
 
 ### 3. `build` — compile host platform; packaging opt-in
@@ -229,10 +208,8 @@ python3 scripts/sdlc/harness.py build
 python3 scripts/sdlc/harness.py build --package
 ```
 
-Swift builds the Debug `MacBox.app` via `xcodebuild`; Electron runs the `build`
-script. `--package` additionally runs `package:mac` (macOS) or `package:win`
-(Windows) for Electron and is the only packaging opt-in. No Swift packaging script
-is configured; Swift `--package` just builds.
+Runs the `build` script. `--package` additionally runs `package:mac` (macOS) or
+`package:win` (Windows) and is the only packaging opt-in.
 
 ### 4. `release` — dry-run only
 
@@ -279,19 +256,17 @@ feedback/graduation process.
 ## CI behavior (`.github/workflows/sdlc-harness.yml`)
 
 - `permissions: contents: read`; no secrets, no release, no heavy flags.
-- `detect` (Ubuntu): `preflight --github-output` to set `swift`/`electron` booleans.
-- `macos`: runs fast `verify --platform macos` for detected targets. If Electron is
-  present, sets up Node 22 and installs `desktop/` dependencies (`npm ci` when
-  `desktop/package-lock.json` exists). If Electron is absent, the harness reports it
-  skipped and the job summary carries a clear "Electron not present — skipped, not a
-  pass" note.
-- `windows`: runs only when `electron == true`, with Node 22 + desktop dependencies,
+- `detect` (Ubuntu): `preflight --github-output` to set the `electron` boolean.
+- `macos`: runs when `electron == true`; sets up Node 22, installs `desktop/`
+  dependencies (`npm ci` when `desktop/package-lock.json` exists), then runs fast
+  `verify --target electron --platform macos`.
+- `windows`: runs when `electron == true`, with Node 22 + desktop dependencies,
   then `verify --target electron --platform windows`.
-- `windows-notice`: runs only when `electron == false`; writes a `SKIPPED` notice to
-  the job summary and does not claim Windows/Electron passed.
+- `electron-notice`: runs when `electron != true`; writes a `SKIPPED` notice to the
+  job summary and does not claim Electron passed.
 - Reports and logs are uploaded as artifacts from `$RUNNER_TEMP/macbox-sdlc`.
 
-## Harness self-tests and current-main verification
+## Harness self-tests and verification
 
 ```bash
 python3 -m unittest scripts/sdlc/test_harness.py -v
@@ -301,17 +276,10 @@ python3 scripts/sdlc/harness.py release --dry-run
 python3 scripts/sdlc/harness.py sweep --evidence-dir /tmp/macbox-sdlc-verify --output-dir /tmp/macbox-sweep
 ```
 
-Current `main` (Swift-only) fast verify passed: `swift build`, `swift test`
-(107 tests, 15 live/keychain skipped, 0 failures), `xcodebuild build`, and the real
-core default-sources smoke. Heavy UI/real-matrix/cloud-write were not run.
-
 ## Merge notes
 
-- Electron is present in current worktrees: `--target auto` selects both Swift and
-  Electron when `desktop/package.json` exists; macOS CI installs Electron deps and
-  runs Electron fast checks, and Windows CI runs Electron checks. An older checkout
-  without `desktop/package.json` still skips Electron explicitly (not a pass).
-- Keep workflow filenames separate from the Electron worker's `desktop-build.yml`.
+- Keep workflow filenames separate from the desktop build workflow
+  (`desktop-build.yml`).
 - Across parallel worktrees, review each candidate's own evidence; do not reuse one
   worktree's green report for another branch (see "Multiple worktrees" above).
 - The harness itself never commits, pushes, or creates PRs. That restriction covers

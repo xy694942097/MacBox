@@ -1,7 +1,6 @@
 /**
- * Media URL classification. Mirrors MacBoxCore's MediaURLResolver so the
- * Electron renderer never pretends to support containers the active
- * PlaybackEngine cannot decode.
+ * Media URL classification so the Electron renderer never pretends to
+ * support containers the active PlaybackEngine cannot decode.
  */
 
 export type MediaFormat =

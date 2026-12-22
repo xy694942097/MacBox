@@ -1,6 +1,6 @@
 /**
- * Official Quark web/mobile QR login handshake, ported from the verified
- * Swift `QuarkAuthService.swift`. Only official Quark login endpoints are used:
+ * Official Quark web/mobile QR login handshake. Only official Quark login
+ * endpoints are used:
  *   GET  pan.quark.cn/                              (prime CSRF/host cookies)
  *   GET  uop.quark.cn/cas/ajax/getTokenForQrcodeLogin
  *   GET  uop.quark.cn/cas/ajax/getServiceTicketByQrcodeToken
@@ -46,7 +46,7 @@ export class QuarkAuthError extends Error {
 
 export interface QuarkCredentials {
   cookie: string
-  /** Epoch seconds, matching the Swift Keychain payload. */
+  /** Epoch seconds when the session was saved. */
   savedAt: number
 }
 

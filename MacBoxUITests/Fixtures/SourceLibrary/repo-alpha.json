@@ -1,8 +1,0 @@
-{
-  "name": "甲仓",
-  "sites": [
-    {"key": "alpha", "name": "Alpha采集", "type": 1, "api": "http://127.0.0.1:9/alpha/api.php/provide/vod/"},
-    {"key": "zeta", "name": "Zeta采集", "type": 1, "api": "http://127.0.0.1:9/zeta/api.php/provide/vod/"},
-    {"key": "unsup1", "name": "不支持甲", "type": 3, "api": "csp_TestGuard"}
-  ]
-}

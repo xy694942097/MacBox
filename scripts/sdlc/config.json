@@ -1,22 +1,5 @@
 {
   "version": 1,
-  "swift": {
-    "project": "MacBox.xcodeproj",
-    "scheme": "MacBox",
-    "configuration": "Debug",
-    "derived_data": "build/DerivedData",
-    "core_package": "Packages/MacBoxCore",
-    "default_sources": "MacBox/DefaultSources.json",
-    "ui_script": "scripts/run_ui_tests.sh",
-    "real_matrix_script": "scripts/real_source_matrix.py",
-    "cloud_write": {
-      "filter": "QuarkTrailerSaveTests",
-      "env": {
-        "MACBOX_RUN_LIVE_QUARK_TRAILER_TESTS": "1",
-        "MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE": "1"
-      }
-    }
-  },
   "electron": {
     "marker": "desktop/package.json",
     "project_dir": "desktop",
@@ -39,7 +22,6 @@
   "heavy": {
     "ui": "--with-ui",
     "real_matrix": "--with-real-matrix",
-    "full_xcresult": "--with-full-xcresult",
     "cloud_write": "--with-cloud-write",
     "package": "build --package"
   },

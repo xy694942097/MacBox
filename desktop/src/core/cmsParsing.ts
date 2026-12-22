@@ -1,6 +1,6 @@
 /**
  * Tolerant parser for Apple CMS JSON responses (ac=list, ac=videolist,
- * ac=detail), ported from CMSParsing.swift.
+ * ac=detail).
  */
 
 import {

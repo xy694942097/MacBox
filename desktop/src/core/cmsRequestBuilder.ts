@@ -1,7 +1,7 @@
 /**
- * Apple CMS JSON API URL builder. Mirrors CMSRequestBuilder.swift: managed
- * query keys (ac, t, pg, wd, ids) are replaced while extra provider params
- * (at, from, custom tokens...) are preserved.
+ * Apple CMS JSON API URL builder: managed query keys (ac, t, pg, wd, ids)
+ * are replaced while extra provider params (at, from, custom tokens...) are
+ * preserved.
  */
 
 import { CMSError } from './cmsModels'

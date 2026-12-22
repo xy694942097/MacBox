@@ -8,22 +8,8 @@
 .fseventsd
 Icon?
 
-# Xcode / Swift
+# Build output and local evidence
 build/
-.build/
-DerivedData/
-xcuserdata/
-*.xcuserstate
-*.xcresult
-*.moved-aside
-*.hmap
-*.ipa
-*.dSYM
-*.dSYM.zip
-*.xcscmblueprint
-*.xccheckout
-timeline.xctimeline
-playground.xcworkspace
 TestEvidence/
 
 # Python

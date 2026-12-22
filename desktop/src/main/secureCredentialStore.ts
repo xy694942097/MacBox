@@ -1,7 +1,7 @@
 /**
  * Encrypted-at-rest credential store used by the Electron main process.
  * Pure file/encryption injection keeps it testable; production wires Electron
- * `safeStorage` (Keychain-backed on macOS) in `ipc.ts`. Plaintext is never
+ * `safeStorage` (OS-backed encryption) in `ipc.ts`. Plaintext is never
  * written to disk, and the store refuses to operate when system encryption is
  * unavailable instead of silently falling back.
  */

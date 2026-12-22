@@ -1,8 +1,6 @@
 name: Desktop Build
 
-# Independent Electron desktop pipeline (macOS + Windows). Not triggered until
-# the repository owner authorizes a push; the SwiftUI prototype remains the
-# installed reference app.
+# Electron desktop pipeline (macOS + Windows).
 on:
   workflow_dispatch:
   push:

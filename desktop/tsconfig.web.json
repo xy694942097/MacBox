@@ -21,6 +21,7 @@
     "src/shared/**/*.ts",
     "src/core/**/*.ts",
     "src/core/**/*.json",
-    "tests/episodeGrid.test.ts"
+    "tests/episodeGrid.test.ts",
+    "tests/categoryFilterFallbackUi.test.ts"
   ]
 }

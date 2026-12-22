@@ -1,6 +1,5 @@
 /**
- * UC Drive public-share client, ported from UCClient.swift and sharing the
- * read-only gateway protocol with Quark. Protocol endpoints (official web
+ * UC Drive public-share client sharing the read-only gateway protocol with Quark. Protocol endpoints (official web
  * share bundle cloud-drive-web/2.21.6/share.js):
  *   POST /1/clouddrive/share/sharepage/token
  *   GET  /1/clouddrive/share/sharepage/detail

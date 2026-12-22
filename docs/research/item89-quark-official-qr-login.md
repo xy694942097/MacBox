@@ -4,7 +4,7 @@
 
 ## 1. 结论
 
-- 旧版 SwiftUI 真正跑通的是夸克官方扫码登录（主人扫码确认后建立会话并写入 Keychain）。Electron 已把该官方 Web/移动端二维码登录握手逐协议移植到 TypeScript Core。
+- Electron 已实现夸克官方 Web/移动端二维码登录握手的 TypeScript Core。
 - 本次合入完成：夸克官方二维码创建、renderer 本地 PNG 渲染、状态轮询/刷新、ticket 交换、`__pus → __puus` 补全、根目录只读校验、`safeStorage` 加密持久化、受限 IPC，以及登录 sheet 的等待/已扫码/过期/刷新/取消/错误/退出 UI。
 - 真实扫码验收已于 2026-12-21 20:25 CST 在隔离状态目录完成；本次合入沿用该证据，不重复要求扫码。
 

@@ -1,7 +1,6 @@
 /**
  * Preset real TVBox/CMS sources bundled with the desktop app so first launch
- * works without importing JSON. The JSON is copied verbatim from
- * MacBox/DefaultSources.json (public site metadata only; no credentials).
+ * works without importing JSON (public site metadata only; no credentials).
  */
 
 import defaults from './defaultSources.json'

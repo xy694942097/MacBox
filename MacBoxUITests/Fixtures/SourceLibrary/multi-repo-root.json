@@ -1,7 +1,0 @@
-{
-  "name": "多仓测试入口",
-  "urls": [
-    {"name": "甲仓", "url": "./repo-alpha.json"},
-    {"name": "乙仓", "url": "./repo-beta.json"}
-  ]
-}

@@ -1,5 +1,5 @@
 /**
- * Shared Quark/UC protocol transport, ported from ShareCloudProtocolCore.swift.
+ * Shared Quark/UC public-share protocol transport.
  * Public token, directory and preview live here; provider clients own any
  * authenticated single-file playback and cleanup operations.
  */

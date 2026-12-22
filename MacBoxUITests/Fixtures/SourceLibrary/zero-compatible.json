@@ -1,7 +1,0 @@
-{
-  "name": "仅不支持测试源",
-  "sites": [
-    {"key": "zero1", "name": "AI剧不支持", "type": 3, "api": "csp_AiDjGuard"},
-    {"key": "zero2", "name": "爬虫测试站", "type": 3, "api": "csp_TestGuard"}
-  ]
-}

@@ -284,7 +284,7 @@ describe('Wogg client', () => {
 })
 
 describe('shared protocol encoding and redaction', () => {
-  it('strictly percent-encodes query values like Swift QueryEncoding', () => {
+  it('strictly percent-encodes query values', () => {
     expect(encodeRFC3986("a+b/c=d e!'()*~")).toBe('a%2Bb%2Fc%3Dd%20e%21%27%28%29%2A~')
     expect(
       buildStrictQueryURL('https://example.com/path', [

@@ -33,6 +33,7 @@ import { CloudAuthManager } from './cloudAuth'
 import { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
 import { AliyunTransferConfirmationRequiredError } from '../core/aliyunClient'
 import { CMSCache, normalizePosterURL } from './cmsCache'
+import { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
 import { HuyaClient, huyaCategories } from '../core/huya'
 import { JSSpiderService, type JSSpiderTarget } from './jsSpider'
@@ -180,6 +181,7 @@ export function registerIpcHandlers(
   }
 
   const spiderCacheKey = (siteId: string): string => `spider:${siteId}`
+  const categoryFilterFallback = new CMSCategoryFilterFallback()
 
   const cacheThenLoad = async <T>(
     read: () => Promise<T | undefined>,
@@ -464,10 +466,12 @@ export function registerIpcHandlers(
       )
     }
     const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '源 ID', 1024))
-    return cacheThenLoad(
-      () => cache.getVideos(baseURL, categoryId, page),
-      (value) => cache.setVideos(baseURL, categoryId, page, value),
-      () => cms.fetchVideos(baseURL, categoryId, page)
+    return categoryFilterFallback.load(baseURL, categoryId, page, (requestedCategoryId, requestedPage) =>
+      cacheThenLoad(
+        () => cache.getVideos(baseURL, requestedCategoryId, requestedPage),
+        (value) => cache.setVideos(baseURL, requestedCategoryId, requestedPage, value),
+        () => cms.fetchVideos(baseURL, requestedCategoryId, requestedPage)
+      )
     )
   })
 
