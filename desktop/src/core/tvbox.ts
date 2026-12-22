@@ -1,8 +1,7 @@
 /**
  * TVBox-style configuration models, tolerant JSON/JSONC/base64 decoder,
- * parser and conservative site classifier.
- * Ported from MacBoxCore/TVBoxConfigParser.swift, TVBoxModels.swift and the
- * FongMi decoder/parser behavior documented in THIRD_PARTY_NOTICES.md.
+ * parser and conservative site classifier, including the FongMi
+ * decoder/parser behavior documented in THIRD_PARTY_NOTICES.md.
  */
 
 import {

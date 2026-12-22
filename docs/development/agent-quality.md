@@ -21,9 +21,9 @@
 这些是主人反复明确的工作偏好，写进活文档供每次 Harness/Agent 工作沿用：
 
 - **先看真实依据，不凭空想象。** 先读真实脚本、配置、文档、CI 和失败证据；参考外部做法只取适合 MacBox 的骨架，不照搬重型流程，避免过度实现。
-- **轻量优先，边界清楚。** 默认做最小可复用版本；fast 只做预检、静态/类型检查、核心单测、必要构建和一次真实 smoke；重型 UI、真实源矩阵、完整 xcresult、云盘写入和打包必须显式 opt-in。release 只做 dry-run，永不自动 push、打 tag、发布 Release 或写云盘。
-- **测试点到即止。** 只跑和改动直接相关的聚焦测试与一次轻量 smoke，不为了形式重跑 Swift 全量、Electron 全量、UI、真实源矩阵或云盘测试；真实协议与播放主流程优先，skip 不是通过，环境受阻如实报告，不伪造通过。
-- **多 worktree 隔离。** 每个 worktree 是独立候选；只动自己负责的 Harness/文档/文件，不跨工作区合并或复制未提交源码，不改 desktop/、SwiftUI 源码或别人的 desktop-build.yml；证据绑定 worktree root、branch、head 和 dirty。
+- **轻量优先，边界清楚。** 默认做最小可复用版本；fast 只做预检、静态/类型检查、核心单测、必要构建和一次真实 smoke；重型 UI、真实源矩阵、云盘写入和打包必须显式 opt-in。release 只做 dry-run，永不自动 push、打 tag、发布 Release 或写云盘。
+- **测试点到即止。** 只跑和改动直接相关的聚焦测试与一次轻量 smoke，不为了形式重跑桌面全量、UI、真实源矩阵或云盘测试；真实协议与播放主流程优先，skip 不是通过，环境受阻如实报告，不伪造通过。
+- **多 worktree 隔离。** 每个 worktree 是独立候选；只动自己负责的 Harness/文档/文件，不跨工作区合并或复制未提交源码，不改 desktop/ 或别人的 desktop-build.yml；证据绑定 worktree root、branch、head 和 dirty。
 - **默认只读，动作要授权（限巡检/审查工具）。** `sweep`/`review` 等只读检查不发外部消息、不收集密钥、不接 Langfuse/Grok 或任何外部服务、不建定时任务、不自动改代码或 commit/push/PR。该限制不适用于已授权开发任务的交付；destructive/外部动作和云盘写入仍需相应授权。
 - **验证完成自动交付。** 已授权开发的改动通过所需聚焦验证后，Agent 必须自动提交自己的文件，fetch/rebase 到最新 `origin/main`，必要时复验；小改动 non-force push 到 `origin main`，大需求推分支、开 PR 并在验证通过后自动合入（PR 描述和收尾 comment 要写详细，供以后查询）；不等主人说“提交/合入 main”，不把完成品留在 worktree 未提交。失败或不安全时停止并如实报告，完整流程见 `docs/development/sdlc-harness.md`。
 - **灰色地带交给人判断，不硬找毛病。** 巡检最多报 3 个明确问题；灰色地带给 2-3 个具体例子和证据路径，只提建议问题并等待主人判断；没有值得报告的问题就明确 `All clear`，不硬找 nit。
@@ -38,10 +38,8 @@
 ### 1. 真实协议与播放主流程优先
 
 - **要求：** fast verify 的“一次真实 smoke”必须走真实产品路径，不能用 mock 或纯静态读文件
-  冒充。Swift 目标当前由 `swift_smoke.swift` 编译真实 `MacBoxCore`，读取真实
-  `MacBox/DefaultSources.json`，验证 decode、multi-repo/TVBox 解析、协议兼容分类和
-  CMS URL 构造；Electron 目标优先真实 package smoke，否则启动本地 Electron、隔离
-  `MACBOX_STATE_DIR` 并验证 `state.json` bootstrap。真实源矩阵和播放链路属于显式重型检查，
+  冒充。Electron 目标优先真实 package smoke，否则启动本地 Electron、隔离
+  `MACBOX_STATE_DIR` 并验证 `desktop-state.json` bootstrap。真实源矩阵和播放链路属于显式重型检查，
   不应伪装成每次 fast 已覆盖。
 - **机械提示（sweep）：** 状态为 `passed`/`passed_with_skips` 的 verify 报告，每个
   `targetStatus=passed` 的目标必须有成功的 `smoke` 步骤；否则记为明确问题
@@ -65,10 +63,9 @@
 
 ### 3. 环境受阻如实报告
 
-- **要求：** 缺工具链、二进制/产物未生成、启动失败、超时、Keychain 授权受阻等环境问题，
+- **要求：** 缺工具链、二进制/产物未生成、启动失败、超时、系统安全存储不可用等环境问题，
   要保留真实失败步骤、退出码、日志和说明，不能改写为通过，也不能把环境阻塞模糊成产品
-  回归。例如 Swift GUI 启动曾因 `AppModel.init` 读取 Keychain 阻塞，fast smoke 因此改为
-  不触碰 GUI/Keychain/网络的核心真实路径；这类结论必须留在记录里。
+  回归；这类结论必须留在记录里。
 - **机械提示（sweep）：** 失败步骤命中环境阻塞特征（`toolchain`、缺工具、找不到二进制、
   启动/超时等）时不当作产品失败报明确问题，而是归入 `environment-blocked` 灰色地带并给
   证据路径；非环境原因的失败步骤记为 `step-failed` 明确问题。
@@ -77,8 +74,8 @@
 ### 4. 测试点到即止
 
 - **要求：** 默认 fast 只做 preflight、类型/静态检查、核心单测、必要构建和一次真实 smoke；
-  UI 全量、真实源矩阵、完整 xcresult、云盘写入、打包都必须显式 opt-in（`--with-ui`、
-  `--with-real-matrix`、`--with-full-xcresult`、`--with-cloud-write` + 双确认环境变量、
+  UI 全量、真实源矩阵、云盘写入、打包都必须显式 opt-in（`--with-ui`、
+  `--with-real-matrix`、`--with-cloud-write` + 双确认环境变量、
   `build --package`）。CI 只跑 fast 和对应平台，不跑重型项。小改动不反复跑全量矩阵。
 - **机械提示（sweep）：** 记录到 heavy 步骤但报告 `heavyOptIns` 没有任何 opt-in ->
   `heavy-step-without-opt-in` 明确问题；记录到 opt-in -> `heavy-opt-ins` 灰色地带，确认
@@ -120,7 +117,7 @@
 ## 手动巡检入口（sweep / review）
 
 ```bash
-# 复查已有仓外运行证据（不会重跑 Swift/UI/真实源矩阵/云盘测试）
+# 复查已有仓外运行证据（不会重跑 UI/真实源矩阵/云盘测试）
 python3 scripts/sdlc/harness.py sweep \
   --evidence-dir /tmp/macbox-sdlc-verify \
   --output-dir /tmp/macbox-sweep

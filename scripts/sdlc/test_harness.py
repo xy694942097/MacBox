@@ -31,13 +31,6 @@ class FixtureMixin:
         self.root = Path(self._tmp.name)
         self.cfg = harness.load_config()
 
-    def add_swift(self):
-        write_file(self.root, "MacBox.xcodeproj/project.pbxproj", "// fixture project\n")
-        write_file(self.root, "Packages/MacBoxCore/Package.swift", "// fixture package\n")
-        write_file(self.root, "MacBox/DefaultSources.json", "{}\n")
-        write_file(self.root, "scripts/run_ui_tests.sh", "#!/usr/bin/env bash\nexit 0\n")
-        write_file(self.root, "scripts/real_source_matrix.py", "print('fixture')\n")
-
     def add_electron(self, scripts=None, extra=None):
         pkg = {
             "name": "macbox-desktop",
@@ -58,34 +51,22 @@ class FixtureMixin:
 
 
 class DetectionTest(FixtureMixin, unittest.TestCase):
-    def test_detects_both_targets_and_auto_selects_both(self):
-        self.add_swift()
+    def test_detects_electron_target_and_auto_selects_it(self):
         self.add_electron()
         detected = harness.detect_targets(self.root, self.cfg)
-        self.assertTrue(detected["swift"]["present"])
-        self.assertTrue(detected["swift"]["projectPresent"])
-        self.assertTrue(detected["swift"]["corePackagePresent"])
+        self.assertEqual(list(detected.keys()), ["electron"])
         self.assertTrue(detected["electron"]["present"])
-        self.assertEqual(harness.select_targets("auto", detected), ["swift", "electron"])
-        self.assertEqual(harness.select_targets("both", detected), ["swift", "electron"])
+        self.assertEqual(harness.select_targets("auto", detected), ["electron"])
+        self.assertEqual(harness.select_targets("electron", detected), ["electron"])
 
-    def test_current_style_swift_only_root_marks_electron_absent(self):
-        self.add_swift()
+    def test_absent_electron_root_marks_target_absent(self):
         detected = harness.detect_targets(self.root, self.cfg)
-        self.assertTrue(detected["swift"]["present"])
         self.assertFalse(detected["electron"]["present"])
-        self.assertEqual(harness.select_targets("auto", detected), ["swift"])
+        self.assertEqual(harness.select_targets("auto", detected), [])
         report = harness.compute_preflight(self.root, self.cfg, "auto")
         text = harness.render_preflight(report)
         self.assertIn("desktop/package.json not found", text)
         self.assertIn("not a pass", text)
-
-    def test_electron_only_root_marks_swift_absent(self):
-        self.add_electron()
-        detected = harness.detect_targets(self.root, self.cfg)
-        self.assertFalse(detected["swift"]["present"])
-        self.assertTrue(detected["electron"]["present"])
-        self.assertEqual(harness.select_targets("auto", detected), ["electron"])
 
     def test_invalid_package_json_is_reported(self):
         write_file(self.root, "desktop/package.json", "{not json")
@@ -101,10 +82,9 @@ class DetectionTest(FixtureMixin, unittest.TestCase):
         )
 
     def test_preflight_electron_present_selected_ready_not_skipped(self):
-        self.add_swift()
         self.add_electron()
         report = harness.compute_preflight(self.root, self.cfg, "auto")
-        self.assertEqual(report["selectedTargets"], ["swift", "electron"])
+        self.assertEqual(report["selectedTargets"], ["electron"])
         electron = report["targets"]["electron"]
         self.assertTrue(electron["present"])
         self.assertTrue(electron["selected"])
@@ -117,15 +97,14 @@ class DetectionTest(FixtureMixin, unittest.TestCase):
         self.assertNotIn("Electron checks/build are skipped", text)
         out = self.root / "github-output.txt"
         harness.write_github_output(str(out), report["targets"])
-        self.assertEqual(out.read_text(encoding="utf-8"), "swift=true\nelectron=true\n")
+        self.assertEqual(out.read_text(encoding="utf-8"), "electron=true\n")
 
     def test_preflight_electron_missing_stays_explicitly_skipped(self):
-        self.add_swift()
-        report = harness.compute_preflight(self.root, self.cfg, "auto")
-        self.assertEqual(report["selectedTargets"], ["swift"])
+        report = harness.compute_preflight(self.root, self.cfg, "electron")
+        self.assertEqual(report["selectedTargets"], ["electron"])
         electron = report["targets"]["electron"]
         self.assertFalse(electron["present"])
-        self.assertFalse(electron["selected"])
+        self.assertTrue(electron["selected"])
         self.assertEqual(electron["status"], "absent")
         self.assertIn("desktop/package.json not found", electron["note"])
         self.assertIn("not a pass", electron["note"])
@@ -134,15 +113,12 @@ class DetectionTest(FixtureMixin, unittest.TestCase):
         self.assertIn("not a pass", text)
         out = self.root / "github-output.txt"
         harness.write_github_output(str(out), report["targets"])
-        self.assertEqual(out.read_text(encoding="utf-8"), "swift=true\nelectron=false\n")
+        self.assertEqual(out.read_text(encoding="utf-8"), "electron=false\n")
 
-    def test_github_output_booleans(self):
+    def test_github_output_boolean(self):
         out = self.root / "github-output.txt"
-        harness.write_github_output(str(out), {
-            "swift": {"present": True},
-            "electron": {"present": False},
-        })
-        self.assertEqual(out.read_text(encoding="utf-8"), "swift=true\nelectron=false\n")
+        harness.write_github_output(str(out), {"electron": {"present": False}})
+        self.assertEqual(out.read_text(encoding="utf-8"), "electron=false\n")
 
 
 class WorkflowContractTest(unittest.TestCase):
@@ -153,8 +129,9 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn("electron: ${{ steps.preflight.outputs.electron }}", workflow)
         self.assertIn("if: needs.detect.outputs.electron == 'true'", workflow)
         self.assertIn("if: needs.detect.outputs.electron != 'true'", workflow)
-        self.assertIn("--target auto", workflow)
         self.assertIn("--target electron", workflow)
+        self.assertIn("--platform macos", workflow)
+        self.assertIn("--platform windows", workflow)
         self.assertIn("SKIPPED", workflow)
         self.assertIn("not a pass", workflow)
 
@@ -163,10 +140,12 @@ class EnvironmentTest(unittest.TestCase):
     def test_sanitize_env_strips_live_and_cloud_write_flags(self):
         source = {
             "PATH": "/bin",
+            "MACBOX_LIVE_PHASE2": "1",
+            "MACBOX_LIVE_SPIDER": "1",
             "MACBOX_RUN_LIVE_ALIYUN_TESTS": "1",
-            "MACBOX_RUN_LIVE_UC_TESTS": "1",
-            "MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE": "1",
-            "MACBOX_RUN_KEYCHAIN_TESTS": "1",
+            "MACBOX_CLOUD_TEST_PROFILE": "/tmp/profile",
+            "MACBOX_ALIYUN_TEST_PROFILE": "/tmp/aliyun",
+            "MACBOX_ALIYUN_TEMP_FILE_ID": "fixture",
             "MACBOX_STATE_DIR": "/tmp/state",
             "MACBOX_SDLC_CLOUD_WRITE_CONFIRM": "1",
         }
@@ -175,16 +154,18 @@ class EnvironmentTest(unittest.TestCase):
         self.assertEqual(cleaned["MACBOX_STATE_DIR"], "/tmp/state")
         self.assertEqual(cleaned["MACBOX_SDLC_CLOUD_WRITE_CONFIRM"], "1")
         for key in (
+            "MACBOX_LIVE_PHASE2",
+            "MACBOX_LIVE_SPIDER",
             "MACBOX_RUN_LIVE_ALIYUN_TESTS",
-            "MACBOX_RUN_LIVE_UC_TESTS",
-            "MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE",
-            "MACBOX_RUN_KEYCHAIN_TESTS",
+            "MACBOX_CLOUD_TEST_PROFILE",
+            "MACBOX_ALIYUN_TEST_PROFILE",
+            "MACBOX_ALIYUN_TEMP_FILE_ID",
         ):
             self.assertNotIn(key, cleaned)
 
     def test_cloud_write_requires_explicit_confirmation(self):
         args = mock.Mock(
-            with_ui=False, with_real_matrix=False, with_full_xcresult=False,
+            with_ui=False, with_real_matrix=False,
             with_cloud_write=True, package=False,
         )
         cfg = harness.load_config()
@@ -194,14 +175,6 @@ class EnvironmentTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MACBOX_SDLC_CLOUD_WRITE_CONFIRM": "1"}, clear=True):
             opts = harness.validate_heavy_opts(args, cfg)
             self.assertTrue(opts["with_cloud_write"])
-
-    def test_full_xcresult_requires_ui(self):
-        args = mock.Mock(
-            with_ui=False, with_real_matrix=False, with_full_xcresult=True,
-            with_cloud_write=False, package=False,
-        )
-        with self.assertRaises(harness.HarnessError):
-            harness.validate_heavy_opts(args, harness.load_config())
 
     def test_platform_mismatch_is_refused(self):
         host = harness.host_platform()
@@ -230,8 +203,7 @@ class PlanTest(FixtureMixin, unittest.TestCase):
         detected = harness.detect_targets(self.root, self.cfg)
         opts = opts or {
             "with_ui": False, "with_real_matrix": False,
-            "with_full_xcresult": False, "with_cloud_write": False,
-            "package": False,
+            "with_cloud_write": False, "package": False,
         }
         return harness.plan_for_target(
             self.root, self.cfg, detected, "electron", harness.host_platform(), phase, opts
@@ -242,17 +214,6 @@ class PlanTest(FixtureMixin, unittest.TestCase):
         cmd_shim = write_file(self.root, "desktop/node_modules/.bin/electron.cmd", "@echo off\n")
         write_file(self.root, "desktop/node_modules/.bin/electron", "#!/bin/sh\n")
         self.assertEqual(harness.find_electron_binary(self.root / "desktop"), cmd_shim)
-
-    def swift_steps(self, opts=None, phase="verify"):
-        detected = harness.detect_targets(self.root, self.cfg)
-        opts = opts or {
-            "with_ui": False, "with_real_matrix": False,
-            "with_full_xcresult": False, "with_cloud_write": False,
-            "package": False,
-        }
-        return harness.plan_for_target(
-            self.root, self.cfg, detected, "swift", harness.host_platform(), phase, opts
-        )
 
     def test_electron_fast_plan_runs_only_core_steps(self):
         self.add_electron()
@@ -269,8 +230,7 @@ class PlanTest(FixtureMixin, unittest.TestCase):
         self.add_electron()
         opts = {
             "with_ui": True, "with_real_matrix": True,
-            "with_full_xcresult": False, "with_cloud_write": True,
-            "package": False,
+            "with_cloud_write": True, "package": False,
         }
         steps = self.electron_steps(opts)
         names = [s["name"] for s in steps]
@@ -286,8 +246,7 @@ class PlanTest(FixtureMixin, unittest.TestCase):
         self.add_electron(scripts={"typecheck": "tsc", "test": "vitest", "build": "vite build"})
         opts = {
             "with_ui": True, "with_real_matrix": True,
-            "with_full_xcresult": False, "with_cloud_write": False,
-            "package": False,
+            "with_cloud_write": False, "package": False,
         }
         steps = self.electron_steps(opts)
         by_name = {s["name"]: s for s in steps}
@@ -311,57 +270,13 @@ class PlanTest(FixtureMixin, unittest.TestCase):
         })
         opts = {
             "with_ui": False, "with_real_matrix": False,
-            "with_full_xcresult": False, "with_cloud_write": False,
-            "package": True,
+            "with_cloud_write": False, "package": True,
         }
         steps = self.electron_steps(opts, phase="build")
         self.assertEqual([s["name"] for s in steps], ["build", "package"])
         expected = "package:win" if harness.host_platform() == "windows" else "package:mac"
         self.assertEqual(steps[1]["command"][:3], ["npm", "run", expected])
         self.assertEqual(steps[1]["kind"], "heavy")
-
-    def test_swift_fast_plan_runs_only_core_steps(self):
-        self.add_swift()
-        steps = self.swift_steps()
-        self.assertEqual([s["name"] for s in steps], ["static", "unit", "build", "smoke"])
-        self.assertTrue(all(s["kind"] == "core" for s in steps))
-        self.assertIn("swift test", " ".join(steps[1]["command"]))
-        self.assertIn("xcodebuild", steps[2]["command"][0])
-        self.assertIn("build", steps[2]["command"])
-        self.assertEqual(steps[3]["mode"], "smoke_swift")
-        smoke = steps[3]
-        self.assertIn("swift_smoke.swift", smoke["smokeScript"])
-        self.assertIn("DefaultSources.json", smoke["defaultSources"])
-        self.assertIn("MacBoxCore", smoke["coreSources"])
-        self.assertIn("MacBox.app", smoke["appPath"])
-        self.assertIn("no GUI, Keychain, or network", smoke["note"])
-
-    def test_swift_heavy_flags_are_opt_in_and_map_to_real_commands(self):
-        self.add_swift()
-        opts = {
-            "with_ui": True, "with_real_matrix": True,
-            "with_full_xcresult": True, "with_cloud_write": True,
-            "package": False,
-        }
-        with mock.patch.dict(os.environ, {"MACBOX_SDLC_CLOUD_WRITE_CONFIRM": "1"}):
-            steps = self.swift_steps(opts)
-        by_name = {s["name"]: s for s in steps}
-        self.assertIn("run_ui_tests.sh", " ".join(by_name["ui"]["command"]))
-        self.assertIn("real_source_matrix.py", " ".join(by_name["real-matrix"]["command"]))
-        self.assertIn("QuarkTrailerSaveTests", by_name["cloud-write"]["command"])
-        self.assertEqual(by_name["cloud-write"]["env"]["MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE"], "1")
-
-    def test_swift_ui_without_full_xcresult_does_not_export_bundle(self):
-        self.add_swift()
-        opts = {
-            "with_ui": True, "with_real_matrix": False,
-            "with_full_xcresult": False, "with_cloud_write": False,
-            "package": False,
-        }
-        steps = self.swift_steps(opts)
-        ui = next(s for s in steps if s["name"] == "ui")
-        self.assertIn("xcodebuild", ui["command"][0])
-        self.assertIn("test", ui["command"])
 
     def test_absent_or_unsupported_target_is_skipped_not_failed(self):
         steps = self.electron_steps()
@@ -372,22 +287,19 @@ class PlanTest(FixtureMixin, unittest.TestCase):
 
 
 class StateAndReleaseTest(FixtureMixin, unittest.TestCase):
-    def test_state_config_list_accepts_both_apps(self):
-        swift_state = self.root / "swift.json"
-        swift_state.write_text(json.dumps({"configurations": [{"id": "a"}]}), encoding="utf-8")
+    def test_state_config_list_reads_desktop_configs(self):
         electron_state = self.root / "electron.json"
         electron_state.write_text(json.dumps({"configs": [{"id": "b"}]}), encoding="utf-8")
         empty_state = self.root / "empty.json"
         empty_state.write_text(json.dumps({"configs": []}), encoding="utf-8")
         bad_state = self.root / "bad.json"
         bad_state.write_text("{oops", encoding="utf-8")
-        self.assertEqual(harness.read_state_config_list(swift_state), [{"id": "a"}])
         self.assertEqual(harness.read_state_config_list(electron_state), [{"id": "b"}])
         self.assertEqual(harness.read_state_config_list(empty_state), [])
         self.assertIsNone(harness.read_state_config_list(bad_state))
 
     def test_release_dry_run_executes_nothing_and_plans_no_publish(self):
-        self.add_swift()
+        self.add_electron()
         before = sorted(str(p) for p in self.root.rglob("*"))
         args = mock.Mock(target="auto", platform="auto")
         plan = harness.release_plan(self.root, self.cfg, args)
@@ -425,7 +337,7 @@ class CliTest(FixtureMixin, unittest.TestCase):
         self.assertIn("not a pass", stdout.getvalue().lower())
 
     def test_preflight_github_output(self):
-        self.add_swift()
+        self.add_electron()
         out = self.root / "gh.txt"
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
@@ -433,10 +345,10 @@ class CliTest(FixtureMixin, unittest.TestCase):
                 "preflight", "--root", str(self.root), "--github-output", str(out),
             ])
         self.assertEqual(code, harness.EXIT_OK)
-        self.assertEqual(out.read_text(encoding="utf-8"), "swift=true\nelectron=false\n")
+        self.assertEqual(out.read_text(encoding="utf-8"), "electron=true\n")
 
     def test_cloud_write_cli_is_refused_without_confirmation_before_running(self):
-        self.add_swift()
+        self.add_electron()
         out_dir = self.root / "out"
         err = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -453,13 +365,13 @@ class CliTest(FixtureMixin, unittest.TestCase):
 class SweepTest(FixtureMixin, unittest.TestCase):
     def make_step(self, name, status="passed", **fields):
         step = {
-            "target": "swift",
+            "target": "electron",
             "name": name,
             "kind": fields.pop("kind", "core"),
             "required": fields.pop("required", status != "skipped"),
             "status": status,
             "exitCode": fields.pop("exitCode", 0 if status == "passed" else None),
-            "log": fields.pop("log", f"logs/swift-{name}.log"),
+            "log": fields.pop("log", f"logs/electron-{name}.log"),
             "note": fields.pop("note", ""),
         }
         step.update(fields)
@@ -470,7 +382,7 @@ class SweepTest(FixtureMixin, unittest.TestCase):
         for step in steps:
             counts[step["status"]] = counts.get(step["status"], 0) + 1
         target_status = fields.pop("targetStatus", {
-            "swift": "failed" if status == "failed" else ("skipped" if status == "skipped" else "passed")
+            "electron": "failed" if status == "failed" else ("skipped" if status == "skipped" else "passed")
         })
         report = {
             "schemaVersion": 1,
@@ -482,11 +394,10 @@ class SweepTest(FixtureMixin, unittest.TestCase):
             "startedAt": "2026-01-01T00:00:00+00:00",
             "finishedAt": "2026-01-01T00:00:01+00:00",
             "requestedTarget": "auto",
-            "selectedTargets": ["swift"],
+            "selectedTargets": ["electron"],
             "heavyOptIns": {
                 "with_ui": False,
                 "with_real_matrix": False,
-                "with_full_xcresult": False,
                 "with_cloud_write": False,
                 "package": False,
             },
@@ -513,17 +424,16 @@ class SweepTest(FixtureMixin, unittest.TestCase):
             "generatedAt": "2026-01-01T00:00:00+00:00",
             "requestedTarget": "auto",
             "targets": {
-                "swift": {"present": True, "selected": True, "note": ""},
-                "electron": {"present": False, "selected": False, "note": "desktop/package.json not found"},
+                "electron": {"present": True, "selected": True, "note": ""},
             },
-            "selectedTargets": ["swift"],
+            "selectedTargets": ["electron"],
             "wouldDo": ["python3 scripts/sdlc/harness.py verify --target auto --platform macos"],
             "executedActions": [] if executed is None else executed,
             "refusedActions": ["git push", "git tag", "GitHub Release publish", "cloud-drive writes"],
         }
 
-    def write_evidence(self, name, reports, logs=("logs/swift-static.log", "logs/swift-unit.log",
-                                                  "logs/swift-build.log", "logs/swift-smoke.log")):
+    def write_evidence(self, name, reports, logs=("logs/electron-static.log", "logs/electron-unit.log",
+                                                  "logs/electron-build.log", "logs/electron-smoke.log")):
         evidence_dir = self.root / name
         evidence_dir.mkdir(parents=True, exist_ok=True)
         for log in logs:
@@ -668,7 +578,6 @@ class SweepTest(FixtureMixin, unittest.TestCase):
             heavyOptIns={
                 "with_ui": True,
                 "with_real_matrix": False,
-                "with_full_xcresult": False,
                 "with_cloud_write": False,
                 "package": False,
             },
@@ -676,7 +585,7 @@ class SweepTest(FixtureMixin, unittest.TestCase):
         env_blocked = self.make_verify_report(
             [self.make_step(
                 "toolchain", status="failed", exitCode=127,
-                note="required check unavailable: missing required tool(s): xcodebuild",
+                note="required check unavailable: missing required tool(s): npm",
             )],
             status="failed", exit_code=1,
         )
@@ -686,7 +595,7 @@ class SweepTest(FixtureMixin, unittest.TestCase):
                 "report-verify-a.json": with_skips,
                 "report-verify-b.json": env_blocked,
             },
-            logs=("logs/swift-smoke.log", "logs/swift-toolchain.log"),
+            logs=("logs/electron-smoke.log", "logs/electron-toolchain.log"),
         )
         out_dir = self.root / "sweep-out"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -716,7 +625,7 @@ class SweepTest(FixtureMixin, unittest.TestCase):
         evidence = self.write_evidence(
             "evidence",
             {"report-verify.json": report},
-            logs=("logs/swift-smoke.log",),
+            logs=("logs/electron-smoke.log",),
         )
         out_dir = self.root / "sweep-out"
         with contextlib.redirect_stdout(io.StringIO()):

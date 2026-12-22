@@ -55,7 +55,7 @@ function pathOf(request: HttpRequestInit): string {
   return new URL(request.url).pathname
 }
 
-describe('Quark official QR login (ported from verified Swift service)', () => {
+describe('Quark official QR login', () => {
   const fixedNow = 1_800_000_000_000
 
   function makeService(

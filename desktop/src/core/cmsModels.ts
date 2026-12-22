@@ -1,5 +1,5 @@
 /**
- * CMS response/list/detail models and errors. Ported from CMSModels.swift.
+ * CMS response/list/detail models and errors.
  */
 
 import type { MediaFormat } from './media'

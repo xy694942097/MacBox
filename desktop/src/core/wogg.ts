@@ -1,8 +1,8 @@
 /**
  * Wogg / 玩偶哥哥 provider: public HTML search/detail parser, episode URL
  * codec and cloud-link resolution through CloudDriveShareProvider instances.
- * Ported from WoggClient.swift. Wogg HTML requests never carry cookies and
- * never bypass origin access checks (e.g. Cloudflare challenges).
+ * Wogg HTML requests never carry cookies and never bypass origin access
+ * checks (e.g. Cloudflare challenges).
  */
 
 import type { CMSPlaySource, CMSPage, CMSVideoDetail, CMSVideoSummary } from './cmsModels'
