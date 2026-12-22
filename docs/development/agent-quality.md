@@ -41,7 +41,7 @@
   冒充。Swift 目标当前由 `swift_smoke.swift` 编译真实 `MacBoxCore`，读取真实
   `MacBox/DefaultSources.json`，验证 decode、multi-repo/TVBox 解析、协议兼容分类和
   CMS URL 构造；Electron 目标优先真实 package smoke，否则启动本地 Electron、隔离
-  `MACBOX_STATE_DIR` 并验证 `state.json` bootstrap。真实源矩阵和播放链路属于显式重型检查，
+  `MACBOX_STATE_DIR` 并验证 `desktop-state.json` bootstrap。真实源矩阵和播放链路属于显式重型检查，
   不应伪装成每次 fast 已覆盖。
 - **机械提示（sweep）：** 状态为 `passed`/`passed_with_skips` 的 verify 报告，每个
   `targetStatus=passed` 的目标必须有成功的 `smoke` 步骤；否则记为明确问题

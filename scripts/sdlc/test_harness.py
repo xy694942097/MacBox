@@ -371,6 +371,34 @@ class PlanTest(FixtureMixin, unittest.TestCase):
         self.assertIn("not a pass", steps[0]["note"])
 
 
+class ElectronSmokeTest(FixtureMixin, unittest.TestCase):
+    def test_electron_smoke_reads_desktop_state_bootstrap(self):
+        self.add_electron()
+        write_file(self.root, "desktop/node_modules/electron/dist/electron", "fixture\n")
+        rec = harness.Recorder(self.root, self.cfg, "verify", self.root / "out")
+        spec = {
+            "target": "electron", "name": "smoke", "kind": "core",
+            "projectDir": str(self.root / "desktop"),
+        }
+        process = mock.Mock()
+        process.poll.return_value = None
+
+        def fake_popen(_command, **kwargs):
+            state_file = Path(kwargs["env"]["MACBOX_STATE_DIR"]) / "desktop-state.json"
+            state_file.write_text(json.dumps({"configs": [{"id": "desktop"}]}), encoding="utf-8")
+            return process
+
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            mock.patch.object(harness.subprocess, "Popen", side_effect=fake_popen),
+            mock.patch.object(harness, "stop_process"),
+        ):
+            harness.run_smoke_electron(rec, spec, {}, timeout=0.05)
+
+        self.assertEqual(rec.steps[0]["status"], "passed")
+        self.assertIn("desktop-state.json bootstrapped", rec.steps[0]["note"])
+
+
 class StateAndReleaseTest(FixtureMixin, unittest.TestCase):
     def test_state_config_list_accepts_both_apps(self):
         swift_state = self.root / "swift.json"

@@ -193,7 +193,7 @@ Fast runs preflight automatically, then for each present selected target:
   - `build`: package script `build`, with `electron-vite build` fallback.
   - `smoke`: package script `smoke`/`verify:smoke`/`test:smoke` if defined; otherwise
     launches the local Electron binary with isolated `MACBOX_STATE_DIR` and
-    `--user-data-dir` and verifies `state.json` bootstraps configs. Never uses real
+    `--user-data-dir` and verifies `desktop-state.json` bootstraps configs. Never uses real
     user state or cloud credentials.
 
 Fast fails the run if any required core step fails; a failed build causes smoke to
