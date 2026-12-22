@@ -80,17 +80,58 @@ This is the delivery workflow for an agent's authorized development work. It is
 separate from the read-only harness/review/release commands below, which never
 commit, push, or create PRs themselves.
 
-1. Implement the feature or fix in the assigned worktree and run the required
-   focused verification. Once it passes, immediately commit **only the agent's own
-   changes**, excluding unrelated files. Do not wait for the owner to type
-   “提交” or “合入 main”, and do not leave finished work uncommitted in a worktree.
-2. Fetch `origin/main`, rebase the commit onto the latest `origin/main`, and resolve
+Pick the lane by size (owner decision, 2026-12-22):
+
+- **Large requirement → pull request.** A requirement that adds a user-visible
+  capability, is tracked as an Item, or spans several modules/files or sessions.
+- **Small change → direct push.** Docs corrections, single-file fixes, verification
+  scripts, small tweaks.
+
+Both lanes start the same way: implement the feature or fix in the assigned
+worktree, run the required focused verification, and commit **only the agent's own
+changes**, excluding unrelated files. Do not wait for the owner to type “提交” or
+“合入 main”, and do not leave finished work uncommitted in a worktree.
+
+### Small change: commit, rebase, push
+
+1. Fetch `origin/main`, rebase the commit onto the latest `origin/main`, and resolve
    conflicts conservatively. Re-run affected focused tests/typecheck when the
    rebase changes the verified code or its dependencies; report exactly what was
    run and its result.
-3. Push the rebased commit non-force to `origin main`. If the push is rejected,
+2. Push the rebased commit non-force to `origin main`. If the push is rejected,
    fetch, rebase, re-verify as needed, and retry. Never force-push. Record the
    resulting commit hash and changed files in the delivery report.
+
+### Large requirement: pull request, then auto-merge
+
+1. Commit on the worktree's feature branch, fetch `origin/main`, rebase onto the
+   latest `origin/main`, and re-verify when the rebase changes verified code or its
+   dependencies.
+2. Push the branch non-force and open a pull request with `gh pr create`. The PR is
+   the durable, searchable record of the requirement: its description must be
+   detailed enough that, months later, it still answers what changed, why, how it
+   was verified, and what is left.
+
+   | Section | Content |
+   | --- | --- |
+   | 需求 / Requirement | What the owner asked for and why; Item id if any |
+   | 方案 / Approach | How it works; modules and files touched; user-visible behavior changes |
+   | 验证 / Verification | Actual commands and their results; what was not or could not be verified |
+   | 安全边界 / Boundaries | What stays rejected or untouched: login, signing, DRM, anti-scraping, geo, paid content, cloud-drive writes |
+   | 遗留 / Follow-ups | Known limits, unverified paths, next steps |
+
+   The commit message body carries the same why and boundaries, so the record
+   survives even without the PR page.
+3. **Auto-merge is allowed.** When the rebased head is verified, the PR has no
+   conflicts and no unanswered review comments, the agent merges it without waiting
+   for the owner. Default is squash (`gh pr merge --squash`), so each large
+   requirement is one commit on `main` that references its PR number; rebase-merge
+   is acceptable when the individual commits are themselves meaningful. Never
+   force-push, never merge a failing or unverified PR, and never merge around a
+   review comment.
+4. After merging, leave one closing comment on the PR with the merge commit hash,
+   the final verification actually run and its result, the local
+   install/verification evidence for Electron changes, and anything left open.
 
 Stop and report the blocker honestly if verification fails, conflicts cannot be
 resolved safely, or a genuine safety/privacy boundary applies. Do not merge in
@@ -99,10 +140,10 @@ owner consent, destructive or external actions still require authorization, and
 `release --execute` remains refused (release is manual dry-run only). Never weaken
 these boundaries to complete delivery.
 
-For Electron changes, after merging, install and verify locally as appropriate
-under the existing practice, backing up current runtime data first. Report the
-actual installation/verification evidence and any steps that could not be run;
-never claim an unverified result.
+For Electron changes, after merging through either lane, install and verify locally
+as appropriate under the existing practice, backing up current runtime data first.
+Report the actual installation/verification evidence and any steps that could not
+be run; never claim an unverified result.
 
 ## Stages and commands
 

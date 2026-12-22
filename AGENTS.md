@@ -7,9 +7,15 @@ Read [docs/development/sdlc-harness.md](docs/development/sdlc-harness.md) and
 
 For authorized development work, once the required focused verification passes,
 automatically commit only your own changes (no unrelated files), fetch and rebase
-onto the latest `origin/main`, re-run affected focused tests/typecheck if needed,
-and push non-force to `origin main`. If rejected, fetch/rebase/re-verify as needed
-and retry; never force-push. Do not wait for “提交/合入 main” or leave completed
+onto the latest `origin/main`, and re-run affected focused tests/typecheck if
+needed. Then deliver by size: small changes (docs, single-file fixes, verification
+scripts) are pushed non-force to `origin main`; large requirements (a new
+user-visible capability, an Item, or work spanning several modules) go through a
+pull request whose description and closing comment record the requirement,
+approach, verification evidence, security boundaries and follow-ups in detail, and
+which you may auto-merge once it is verified. See “Agent delivery” in
+docs/development/sdlc-harness.md. If a push or merge is rejected, fetch/rebase/re-verify
+as needed and retry; never force-push. Do not wait for “提交/合入 main” or leave completed
 work uncommitted in a worktree. Report the commit hash, files, and actual evidence.
 
 Stop and report blockers when verification fails, conflicts cannot be resolved

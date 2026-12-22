@@ -25,7 +25,7 @@
 - **测试点到即止。** 只跑和改动直接相关的聚焦测试与一次轻量 smoke，不为了形式重跑 Swift 全量、Electron 全量、UI、真实源矩阵或云盘测试；真实协议与播放主流程优先，skip 不是通过，环境受阻如实报告，不伪造通过。
 - **多 worktree 隔离。** 每个 worktree 是独立候选；只动自己负责的 Harness/文档/文件，不跨工作区合并或复制未提交源码，不改 desktop/、SwiftUI 源码或别人的 desktop-build.yml；证据绑定 worktree root、branch、head 和 dirty。
 - **默认只读，动作要授权（限巡检/审查工具）。** `sweep`/`review` 等只读检查不发外部消息、不收集密钥、不接 Langfuse/Grok 或任何外部服务、不建定时任务、不自动改代码或 commit/push/PR。该限制不适用于已授权开发任务的交付；destructive/外部动作和云盘写入仍需相应授权。
-- **验证完成自动交付。** 已授权开发的改动通过所需聚焦验证后，Agent 必须自动提交自己的文件，fetch/rebase 到最新 `origin/main`，必要时复验，再 non-force push 到 `origin main`；不等主人说“提交/合入 main”，不把完成品留在 worktree 未提交。失败或不安全时停止并如实报告，完整流程见 `docs/development/sdlc-harness.md`。
+- **验证完成自动交付。** 已授权开发的改动通过所需聚焦验证后，Agent 必须自动提交自己的文件，fetch/rebase 到最新 `origin/main`，必要时复验；小改动 non-force push 到 `origin main`，大需求推分支、开 PR 并在验证通过后自动合入（PR 描述和收尾 comment 要写详细，供以后查询）；不等主人说“提交/合入 main”，不把完成品留在 worktree 未提交。失败或不安全时停止并如实报告，完整流程见 `docs/development/sdlc-harness.md`。
 - **灰色地带交给人判断，不硬找毛病。** 巡检最多报 3 个明确问题；灰色地带给 2-3 个具体例子和证据路径，只提建议问题并等待主人判断；没有值得报告的问题就明确 `All clear`，不硬找 nit。
 - **交付要说清楚。** 报告实际文件、实际命令、实际结果和限制；失败或未验证就直说，不把 skip、推测或部分验证包装成通过。
 - **改值或改 UI 布局先给真实截图。** 涉及数值/尺寸/间距/颜色/文案显示等改值或界面布局调整时，尽量先启动真实改动后的应用或页面，截一张真实运行截图给主人看是否合适；不用代码 diff 或口头描述代替，不伪造截图。环境受限无法截图时，说明原因并给出可复现命令或替代证据。
@@ -107,8 +107,10 @@
 ### 7. 已完成且验证的改动必须自动合入 main
 
 - **要求（2026-12-22）：** 已授权开发改动通过所需聚焦验证后，Agent 自动提交自己的改动（不带无关文件），
-  fetch/rebase 到最新 `origin/main`，必要时复验，再 non-force push 到 `origin main`；拒绝后 fetch/rebase/重试，
-  永不 force-push，不等待主人说“提交/合入 main”，不留下已完成的未提交工作。
+  fetch/rebase 到最新 `origin/main`，必要时复验，再交付到 `main`；小改动 non-force push 到 `origin main`，
+  大需求（新增用户可见能力、Item、跨多个模块）推分支、开 PR，PR 描述与合入后的收尾 comment 详细记录需求、
+  方案、验证证据、安全边界和遗留，验证通过且无冲突、无未回复评审意见时 Agent 可自动合入（默认 squash）；
+  拒绝后 fetch/rebase/重试，永不 force-push，不等待主人说“提交/合入 main”，不留下已完成的未提交工作。
 - **机械/人工边界：** 正常提交、rebase、非强制 push 是验证通过后的机械交付；验证失败、冲突无法安全解决、
   安全/隐私/逐文件云盘授权边界则停止并报告。只读 Harness/`sweep`/`review` 仍不自动提交或推送，
   `release --execute` 仍拒绝；Electron 合并后按既有实践备份并本地安装/验证，未验证不得声称完成。
