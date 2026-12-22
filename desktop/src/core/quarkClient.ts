@@ -112,6 +112,8 @@ function quarkPlaybackFromPreview(preview: ShareCloudPreview): CloudDrivePlaybac
   return info
 }
 
+const TASK_POLL_BACKOFF_MS = [100, 200, 400] as const
+
 export interface QuarkSaveTaskState {
   taskID: string
   status?: number
@@ -296,7 +298,14 @@ export class QuarkClient implements CloudDriveShareProvider {
       if (state.status === 3) {
         throw new ShareCloudCoreError('apiError', state.message ?? '转存任务失败', { code: state.status })
       }
-      if (attempt + 1 < this.maxTaskAttempts) await this.sleep(this.pollIntervalMs)
+      if (attempt + 1 < this.maxTaskAttempts) {
+        // Avoid quantizing a fast save to a fixed 500ms tick, then retain the
+        // configured steady-state cap. A shorter custom cap is never increased.
+        const earlyDelay = TASK_POLL_BACKOFF_MS[attempt]
+        await this.sleep(earlyDelay === undefined
+          ? this.pollIntervalMs
+          : Math.min(earlyDelay, this.pollIntervalMs))
+      }
     }
     throw new ShareCloudCoreError('apiError', '夸克转存任务等待超时，请稍后重试')
   }

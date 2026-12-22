@@ -145,6 +145,36 @@ describe('Quark temporary full playback', () => {
     expect(http.removedRecordIDs).toEqual(['temp-record'])
   })
 
+  it('uses fast initial task follow-ups and then caps polling at 500ms', async () => {
+    const delays: number[] = []
+    let attempts = 0
+    const http: HttpClient = {
+      async send() {
+        attempts += 1
+        return json({ data: attempts === 5
+          ? { status: 2, save_as: { save_as_top_fids: ['new-temp-file'] } }
+          : { status: 0 } })
+      }
+    }
+    const client = new QuarkClient(http, { sleep: async (milliseconds) => { delays.push(milliseconds) } })
+    await expect(client.waitForSaveTask('save-task', 'session-cookie')).resolves.toMatchObject({ finished: true })
+    expect(attempts).toBe(5)
+    // Virtual time: the fifth poll now happens at 1200ms instead of 2000ms.
+    expect(delays).toEqual([100, 200, 400, 500])
+  })
+
+  it('never slows a shorter configured polling interval or exceeds the attempt bound', async () => {
+    const delays: number[] = []
+    const http: HttpClient = { async send() { return json({ data: { status: 0 } }) } }
+    const client = new QuarkClient(http, {
+      pollIntervalMs: 50,
+      maxTaskAttempts: 4,
+      sleep: async (milliseconds) => { delays.push(milliseconds) }
+    })
+    await expect(client.waitForSaveTask('save-task', 'session-cookie')).rejects.toThrow('等待超时')
+    expect(delays).toEqual([50, 50, 50])
+  })
+
   it('recognizes top-level saved IDs without a status and rejects failed tasks', async () => {
     const http: HttpClient = {
       async send(request) {
