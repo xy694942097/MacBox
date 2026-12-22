@@ -403,6 +403,11 @@ export function classifySite(
     }
   }
 
+  // A per-site JavaScript API is the executable entry point. Some warehouses
+  // attach a shared JAR to every entry for their Android csp_ sources; that
+  // metadata does not make a drpy2/JS source a DEX spider, and is never loaded.
+  if (lowerType === '3' && isJavaScript(lowerAPI)) return { kind: 'jsSpider' }
+
   if (isJarOrDex(lowerAPI) || isJarOrDex(lowerJar)) {
     return {
       kind: 'unsupported',

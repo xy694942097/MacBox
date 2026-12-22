@@ -152,7 +152,7 @@ describe('TVBoxConfigParser', () => {
           ext: './libs/js/公开站点.js'
         },
         { key: 'inherited', name: '继承 JAR', type: 3, api: 'csp_Demo' },
-        { key: 'explicit', name: '显式 JAR', type: 3, api: './libs/js/drpy2.min.js', jar: 'https://example.com/custom.jar' },
+        { key: 'explicit', name: '显式 JS 携带共享 JAR 元数据', type: 3, api: './libs/js/drpy2.min.js', jar: 'https://example.com/custom.jar' },
         { key: 'python', name: 'Python', type: 3, api: './spider.py' },
         { key: 'huya', name: '虎牙', type: 3, api: './libs/js/drpy2.min.js', ext: './libs/js/虎牙直播.js' }
       ]
@@ -162,12 +162,10 @@ describe('TVBoxConfigParser', () => {
     expect(compatibilityBadgeText(config.sites[0].compatibility)).toBe('JS Spider')
     expect(config.sites[1].compatibility.kind).toBe('unsupported')
     expect(config.sites[1].compatibility.kind === 'unsupported' && config.sites[1].compatibility.reason.kind).toBe('cspSpider')
-    for (const index of [2, 3]) {
-      const compatibility = config.sites[index].compatibility
-      expect(compatibility.kind).toBe('unsupported')
-      if (compatibility.kind === 'unsupported') {
-        expect(compatibility.reason.message).toContain('不会下载或执行')
-      }
+    expect(config.sites[2].compatibility).toEqual({ kind: 'jsSpider' })
+    expect(config.sites[3].compatibility.kind).toBe('unsupported')
+    if (config.sites[3].compatibility.kind === 'unsupported') {
+      expect(config.sites[3].compatibility.reason.message).toContain('不会下载或执行')
     }
     expect(config.sites[4].compatibility.kind).toBe('huyaLive')
   })
