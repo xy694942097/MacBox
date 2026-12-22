@@ -384,7 +384,7 @@ describe('MultiRepoLoader', () => {
 
   it('loads the preserved 49-site 饭太硬 image/base64 JSONC fixture through the full loader', async () => {
     const raw = readFileSync(
-      new URL('../../Packages/MacBoxCore/Tests/MacBoxCoreTests/Fixtures/real-fantaiying-49.json', import.meta.url),
+      new URL('./fixtures/real-fantaiying-49.json', import.meta.url),
       'utf8'
     )
     const { client, requested } = mockClient(() => ({ status: 200, body: imageWrappedConfig(raw) }))

@@ -2,7 +2,7 @@
 
 日期：2026-12-21（本地 macOS 27.3 arm64，Node 22.22.2）
 
-第三阶段目标：在 Electron + React + TypeScript 桌面版上，从 SwiftUI 参考版补齐日常使用 parity：远程/本地配置添加、保存、自动加载与失败恢复；多仓分组/折叠/筛选/隐藏恢复/排序及持久化；默认站点选择与 0 兼容警告；核心播放控制；浅色/深色/跟随系统与主题色并跨重启保存。保持 HTML5 + hls.js 边界，不接入 libmpv；不重试或绕过 Wogg Cloudflare / Quark hosts 限制；不做大规模视觉重构。
+第三阶段目标：在 Electron + React + TypeScript 桌面版上补齐日常使用能力：远程/本地配置添加、保存、自动加载与失败恢复；多仓分组/折叠/筛选/隐藏恢复/排序及持久化；默认站点选择与 0 兼容警告；核心播放控制；浅色/深色/跟随系统与主题色并跨重启保存。保持 HTML5 + hls.js 边界，不接入 libmpv；不重试或绕过 Wogg Cloudflare / Quark hosts 限制；不做大规模视觉重构。
 
 ## 1. 实现范围
 
@@ -13,9 +13,9 @@
   - 本地 JSON 导入仅在 main 通过原生文件选择对话框读取（最大 8 MB，读取失败不改状态），可解析本地多仓相对 `file://` 子仓库（由 main 注入有界本地读取器，Core 保持文件系统无关）；本地源文件被删除后刷新保留缓存并报明确错误；重启离线自动加载已保存内容。
   - 状态文件损坏时先备份为 `state.json.corrupt-<timestamp>`，恢复默认状态并返回明确警告，不阻塞启动。
 - **配置管理**：新增导入本地 JSON、逐配置刷新、启用/停用、两段确认删除（删除多仓根同时清理子树与相关偏好）；多仓卡片展示聚合站点/可用/失败统计及子仓库层级、来源、错误/提示；`configs` 计数 0 兼容时给出警告。
-- **侧栏 parity**：多仓分组（显示子仓所属多仓）、分组折叠、名称/key/域名筛选、可用/全部/不支持/已隐藏过滤与计数、零兼容回退提示、手动/名称/可用排序、手动上下移动、隐藏/恢复站点与仓库、侧栏折叠 rail、外观入口；空状态与过滤空状态提示。排序、隐藏、折叠、过滤和外观偏好持久化。
+- **侧栏**：多仓分组（显示子仓所属多仓）、分组折叠、名称/key/域名筛选、可用/全部/不支持/已隐藏过滤与计数、零兼容回退提示、手动/名称/可用排序、手动上下移动、隐藏/恢复站点与仓库、侧栏折叠 rail、外观入口；空状态与过滤空状态提示。排序、隐藏、折叠、过滤和外观偏好持久化。
 - **默认选择与 0 兼容**：启动/配置变更后恢复上次支持且可见的站点，否则按显示顺序选择首个兼容站点；隐藏或删除当前站点后顺延到下一个兼容站点；当前没有任何兼容站点时显示明确 0 兼容警告且不自动选择不支持站点，同时“可用”过滤回退显示全部并提示原因。
-- **外观与主题色**：按 SwiftUI `Theme.swift` 色板实现 `system/light/dark` 与 `blue/violet/teal/amber` 四套主题色（含浅/深变体），通过 `data-theme`/`data-accent` 语义变量应用到现有布局；main 同步 `nativeTheme.themeSource`；偏好写入状态文件并跨重启恢复；系统模式监听 `prefers-color-scheme`。
+- **外观与主题色**：实现 `system/light/dark` 与 `blue/violet/teal/amber` 四套主题色（含浅/深变体），通过 `data-theme`/`data-accent` 语义变量应用到现有布局；main 同步 `nativeTheme.themeSource`；偏好写入状态文件并跨重启恢复；系统模式监听 `prefers-color-scheme`。
 - **播放控制**：补齐倍速（0.5/0.75/1/1.25/1.5/2）、快退/快进 10 秒、上一集/下一集、音量减/静音/滑块/音量加、全屏进入/退出状态、快捷键提示与按钮 `title`；键盘支持空格、←/→、↑/↓、`[`/`]`、`F`、`Esc`（全屏时退出全屏，否则返回详情），忽略修饰键与输入控件；修复焦点停留在倍速 `<select>` 时 `Esc` 无法退出全屏的问题；仅放行 `fullscreen` 权限，其他 web 权限继续拒绝；全屏容器布局适配舞台与控制栏。
 - **日志脱敏**：main IPC 失败日志使用共享 `redactSensitiveText` + `truncateMessage`；不记录 Cookie/token/签名 URL；状态文件不保存任何 Cookie。
 
@@ -52,7 +52,7 @@
 - `npm run build`：typecheck + electron-vite 构建成功。
 - `npm run package:mac`：electron-builder 26.18.0 生成 `desktop/release/mac-arm64/MacBox.app`，版本 `0.3.0-phase3`，未签名（`identity: null`）；未覆盖 `/Applications/MacBox.app`。
 - 打包应用最小启动冒烟（隔离 `MACBOX_STATE_DIR`）：自动载入 4 个预置站点（淘片采集、虎牙采集、360采集、玩偶哥哥）；`window.macbox` 暴露新增的 `importLocalConfig`/`refreshConfig`/`setConfigEnabled`/`updatePreferences`，无 Node/Electron 泄漏；主题默认跟随系统（本机浅色）+ 蓝色；无页面运行时错误。证据：`desktop/artifacts/phase3-boot-smoke.json`。
-- 未修改 SwiftUI 源码、`/Applications/MacBox.app`、`scripts/sdlc/`、`docs/development/sdlc-harness.md`、`.github/workflows/sdlc-harness.yml`；未 commit/push/PR。
+- 未修改 `/Applications/MacBox.app`、`scripts/sdlc/`、`docs/development/sdlc-harness.md`、`.github/workflows/sdlc-harness.yml`；未 commit/push/PR。
 
 ## 6. 剩余事项 / 限制（不代表 Item 76 全部完成）
 

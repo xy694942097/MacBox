@@ -3,7 +3,7 @@
 
 One local/CI entry with explicit boundaries:
 
-    preflight  detect available targets (Swift / Electron) and toolchains
+    preflight  detect available Electron project markers and toolchains
     verify     fast by default: preflight + type/static + core unit + build + one real smoke
     build      compile the host platform's target (packaging only with --package)
     release    dry-run plan only; never pushes, tags, publishes a Release or writes cloud drives
@@ -13,7 +13,6 @@ One local/CI entry with explicit boundaries:
 Heavy work is strictly opt-in:
     --with-ui             UI test suite
     --with-real-matrix    full live real-source matrix
-    --with-full-xcresult  full Xcode result bundle / attachment export (requires --with-ui)
     --with-cloud-write    cloud-drive write probes (also requires MACBOX_SDLC_CLOUD_WRITE_CONFIRM=1)
     build --package       platform package script (electron-builder on desktop/)
 
@@ -46,11 +45,10 @@ EXIT_ERROR = 2
 EXIT_SKIPPED = 3
 
 CONFIG_PATH = Path(__file__).with_name("config.json")
-TARGET_ORDER = ("swift", "electron")
+TARGET_ORDER = ("electron",)
 HEAVY_FLAGS = (
     ("with_ui", "--with-ui"),
     ("with_real_matrix", "--with-real-matrix"),
-    ("with_full_xcresult", "--with-full-xcresult"),
     ("with_cloud_write", "--with-cloud-write"),
 )
 
@@ -94,10 +92,6 @@ def resolve_platform(requested: Optional[str]) -> str:
 
 
 def target_supported_on(target: str, platform: str) -> Tuple[bool, str]:
-    if target == "swift":
-        if platform == "macos":
-            return True, ""
-        return False, f"Swift/macOS target is not built on {platform}; the macOS CI job covers it"
     if target == "electron":
         if platform in ("macos", "windows", "linux"):
             return True, ""
@@ -167,26 +161,12 @@ def detect_targets(root: Path, cfg: Dict[str, Any]) -> Dict[str, Dict[str, Any]]
         except (OSError, ValueError) as exc:
             electron["configError"] = str(exc)
 
-    swift_cfg = cfg["swift"]
-    project = root / swift_cfg["project"] / "project.pbxproj"
-    core = root / swift_cfg["core_package"] / "Package.swift"
-    root_package = root / "Package.swift"
-    swift: Dict[str, Any] = {
-        "present": project.is_file() or core.is_file() or root_package.is_file(),
-        "project": swift_cfg["project"],
-        "projectPresent": project.is_file(),
-        "corePackage": swift_cfg["core_package"],
-        "corePackagePresent": core.is_file(),
-        "rootPackagePresent": root_package.is_file(),
-    }
-    return {"swift": swift, "electron": electron}
+    return {"electron": electron}
 
 
 def select_targets(target_arg: str, detected: Dict[str, Dict[str, Any]]) -> List[str]:
     if target_arg == "auto":
         return [t for t in TARGET_ORDER if detected[t]["present"]]
-    if target_arg == "both":
-        return list(TARGET_ORDER)
     return [target_arg]
 
 
@@ -194,7 +174,7 @@ def tool_version(name: str) -> Optional[str]:
     path = shutil.which(name)
     if not path:
         return None
-    version_args = ["-version"] if name == "xcodebuild" else ["--version"]
+    version_args = ["--version"]
     try:
         proc = subprocess.run(
             [path, *version_args],
@@ -210,14 +190,6 @@ def tool_version(name: str) -> Optional[str]:
 
 
 def required_tools(target: str, detected: Dict[str, Dict[str, Any]]) -> List[str]:
-    if target == "swift":
-        info = detected["swift"]
-        tools: List[str] = []
-        if info["corePackagePresent"]:
-            tools.append("swift")
-        if info["projectPresent"]:
-            tools.append("xcodebuild")
-        return tools
     info = detected["electron"]
     pm = info.get("packageManager") or "npm"
     return ["node", pm]
@@ -247,16 +219,10 @@ def compute_preflight(root: Path, cfg: Dict[str, Any], target_arg: str) -> Dict[
     for target in TARGET_ORDER:
         info = dict(detected[target])
         if not info["present"]:
-            if target == "electron":
-                note = (
-                    f"{info['marker']} not found — Electron branch is not merged into this "
-                    "checkout; Electron checks/build are skipped (not a pass)."
-                )
-            else:
-                note = (
-                    f"no Swift project markers ({cfg['swift']['project']} / "
-                    f"{cfg['swift']['core_package']}) found; Swift checks are skipped (not a pass)."
-                )
+            note = (
+                f"{info['marker']} not found — Electron project markers are missing in this "
+                "checkout; Electron checks/build are skipped (not a pass)."
+            )
             info.update({"status": "absent", "selected": target in selected, "note": note})
             target_report[target] = info
             continue
@@ -290,9 +256,9 @@ def compute_preflight(root: Path, cfg: Dict[str, Any], target_arg: str) -> Dict[
         target_report[target] = info
 
     if target_arg == "auto" and not selected:
-        overall_notes.append("no Swift or Electron target markers were found")
+        overall_notes.append("no Electron target markers were found")
         ready = False
-    if target_arg in ("swift", "electron"):
+    if target_arg == "electron":
         info = target_report[target_arg]
         if not info["present"]:
             ready = False
@@ -342,17 +308,7 @@ def render_preflight(report: Dict[str, Any]) -> str:
     for target in TARGET_ORDER:
         info = report["targets"][target]
         if info["present"]:
-            if target == "electron":
-                detail = f"{info['marker']} (packageManager={info['packageManager']})"
-            else:
-                parts = []
-                if info.get("projectPresent"):
-                    parts.append(info["project"])
-                if info.get("corePackagePresent"):
-                    parts.append(info["corePackage"])
-                if info.get("rootPackagePresent"):
-                    parts.append("Package.swift")
-                detail = ", ".join(parts)
+            detail = f"{info['marker']} (packageManager={info['packageManager']})"
             state = info["status"]
             if info.get("selected"):
                 tag = f"[selected; {state}]"
@@ -387,7 +343,6 @@ def render_preflight(report: Dict[str, Any]) -> str:
 
 def write_github_output(path: str, target_report: Dict[str, Dict[str, Any]]) -> None:
     lines = [
-        f"swift={'true' if target_report['swift']['present'] else 'false'}",
         f"electron={'true' if target_report['electron']['present'] else 'false'}",
     ]
     with open(path, "a", encoding="utf-8") as handle:
@@ -398,10 +353,11 @@ def write_github_output(path: str, target_report: Dict[str, Dict[str, Any]]) -> 
 # Environment hygiene
 # ---------------------------------------------------------------------------
 
-LIVE_PREFIXES = ("MACBOX_RUN_LIVE_",)
+LIVE_PREFIXES = ("MACBOX_LIVE_", "MACBOX_RUN_LIVE_")
 LIVE_EXACT = (
-    "MACBOX_QUARK_TRAILER_ALLOW_NEW_SAVE",
-    "MACBOX_RUN_KEYCHAIN_TESTS",
+    "MACBOX_CLOUD_TEST_PROFILE",
+    "MACBOX_ALIYUN_TEST_PROFILE",
+    "MACBOX_ALIYUN_TEMP_FILE_ID",
 )
 
 
@@ -614,11 +570,6 @@ def build_electron_steps(
                 target, "ui", "heavy", skip=True, required=False,
                 note="explicit --with-ui requested but no UI script is defined in desktop/package.json; skipped",
             ))
-        if opts.get("with_full_xcresult"):
-            steps.append(step_spec(
-                target, "full-xcresult", "heavy", skip=True, required=False,
-                note="--with-full-xcresult is Swift/Xcode-only; Electron UI uses its own script",
-            ))
 
     if opts.get("with_real_matrix"):
         matrix_script = find_script(scripts, ecfg["scripts"]["real_matrix"])
@@ -655,174 +606,6 @@ def build_electron_steps(
     return steps
 
 
-def swift_app_path(root: Path, cfg: Dict[str, Any]) -> Path:
-    scfg = cfg["swift"]
-    return (
-        root / scfg["derived_data"] / "Build" / "Products" / scfg["configuration"] / "MacBox.app"
-    )
-
-
-def swift_xcodebuild_cmd(cfg: Dict[str, Any], root: Path, action: str = "build") -> List[str]:
-    scfg = cfg["swift"]
-    return [
-        "xcodebuild",
-        "-project", scfg["project"],
-        "-scheme", scfg["scheme"],
-        "-configuration", scfg["configuration"],
-        "-destination", "platform=macOS",
-        "-derivedDataPath", str(root / scfg["derived_data"]),
-        action,
-    ]
-
-
-def build_swift_steps(
-    root: Path,
-    cfg: Dict[str, Any],
-    swift: Dict[str, Any],
-    platform: str,
-    phase: str,
-    opts: Dict[str, Any],
-) -> List[Dict[str, Any]]:
-    target = "swift"
-    scfg = cfg["swift"]
-    core_rel = swift["corePackage"]
-    root_package_rel = "."
-    steps: List[Dict[str, Any]] = []
-
-    if phase == "verify":
-        if swift.get("corePackagePresent"):
-            steps.append(step_spec(
-                target, "static", "core",
-                command=["swift", "build", "--package-path", core_rel],
-                cwd=root,
-                note="Swift core compile/type check (no separate Swift linter configured)",
-            ))
-            steps.append(step_spec(
-                target, "unit", "core",
-                command=["swift", "test", "--package-path", core_rel],
-                cwd=root,
-                note="MacBoxCore unit tests; live/cloud-write tests stay skipped because live env flags are stripped",
-            ))
-        else:
-            steps.append(step_spec(
-                target, "static", "core", skip=True, required=False,
-                note=f"{core_rel}/Package.swift not found; Swift compile/type check is covered by the app build",
-            ))
-            steps.append(step_spec(
-                target, "unit", "core", skip=True, required=True,
-                note=f"{core_rel}/Package.swift not found; core unit tests unavailable",
-            ))
-
-    if swift.get("projectPresent"):
-        steps.append(step_spec(
-            target, "build", "core",
-            command=swift_xcodebuild_cmd(cfg, root, "build"),
-            cwd=root,
-            note="macOS Debug app build (fast necessary build)",
-        ))
-    elif swift.get("rootPackagePresent"):
-        steps.append(step_spec(
-            target, "build", "core",
-            command=["swift", "build", "--package-path", root_package_rel],
-            cwd=root,
-        ))
-    else:
-        steps.append(step_spec(
-            target, "build", "core", skip=True, required=True,
-            note="no Xcode project or root Package.swift found; necessary build unavailable",
-        ))
-
-    if phase == "build":
-        if opts.get("package"):
-            steps.append(step_spec(
-                target, "package", "heavy", skip=True, required=False,
-                note="packaging is not implemented for the Swift reference target; this harness only compiles Debug app",
-            ))
-        return steps
-
-    app_path = swift_app_path(root, cfg)
-    steps.append(step_spec(
-        target, "smoke", "core",
-        mode="smoke_swift",
-        command=["swift_smoke.swift", str(root / scfg["default_sources"])],
-        cwd=root,
-        note=(
-            "real core smoke: compile with MacBoxCore, parse MacBox/DefaultSources.json and "
-            "build CMS URLs (no GUI, Keychain, or network); confirms MacBox.app build artifact exists"
-        ),
-        extra={
-            "appPath": str(app_path),
-            "defaultSources": str(root / scfg["default_sources"]),
-            "coreSources": str(root / scfg["core_package"] / "Sources" / "MacBoxCore"),
-            "smokeScript": str(Path(__file__).with_name("swift_smoke.swift")),
-        },
-    ))
-
-    # heavy opt-ins
-    if opts.get("with_ui"):
-        ui_script = root / scfg["ui_script"]
-        if opts.get("with_full_xcresult"):
-            if ui_script.is_file():
-                steps.append(step_spec(
-                    target, "ui", "heavy",
-                    command=["bash", str(ui_script)],
-                    cwd=root,
-                    note="explicit --with-ui --with-full-xcresult: full XCUITest suite + TestEvidence xcresult export",
-                    required=False,
-                ))
-            else:
-                steps.append(step_spec(
-                    target, "ui", "heavy", skip=True, required=False,
-                    note=f"explicit --with-full-xcresult requested but {scfg['ui_script']} was not found; skipped",
-                ))
-        else:
-            steps.append(step_spec(
-                target, "ui", "heavy",
-                command=swift_xcodebuild_cmd(cfg, root, "test"),
-                cwd=root,
-                note="explicit --with-ui: XCUITest suite without full xcresult attachment export",
-                required=False,
-            ))
-
-    if opts.get("with_real_matrix"):
-        matrix_script = root / scfg["real_matrix_script"]
-        if matrix_script.is_file():
-            steps.append(step_spec(
-                target, "real-matrix", "heavy",
-                command=[sys.executable, str(matrix_script)],
-                cwd=root,
-                note="explicit --with-real-matrix: live 8-URL probe writes TestEvidence/real-sources-matrix.*",
-                required=False,
-            ))
-        else:
-            steps.append(step_spec(
-                target, "real-matrix", "heavy", skip=True, required=False,
-                note=f"explicit --with-real-matrix requested but {scfg['real_matrix_script']} was not found; skipped",
-            ))
-
-    if opts.get("with_cloud_write"):
-        cloud_cfg = scfg["cloud_write"]
-        if swift.get("corePackagePresent"):
-            steps.append(step_spec(
-                target, "cloud-write", "heavy",
-                command=[
-                    "swift", "test", "--package-path", core_rel,
-                    "--filter", cloud_cfg["filter"],
-                ],
-                cwd=root,
-                env=dict(cloud_cfg.get("env") or {}),
-                note="explicit --with-cloud-write (double-confirmed): cloud-drive save probe for "
-                     f"{cloud_cfg['filter']}",
-                required=False,
-            ))
-        else:
-            steps.append(step_spec(
-                target, "cloud-write", "heavy", skip=True, required=False,
-                note="explicit --with-cloud-write requested but MacBoxCore package is absent; skipped",
-            ))
-    return steps
-
-
 def plan_for_target(
     root: Path,
     cfg: Dict[str, Any],
@@ -834,20 +617,15 @@ def plan_for_target(
 ) -> List[Dict[str, Any]]:
     info = detected[target]
     if not info["present"]:
-        if target == "electron":
-            note = (
-                f"{info['marker']} not found — Electron branch is not merged into this checkout; "
-                "Electron checks/build skipped (not a pass)."
-            )
-        else:
-            note = "no Swift project markers found; Swift checks/build skipped (not a pass)."
+        note = (
+            f"{info['marker']} not found — Electron project markers are missing in this checkout; "
+            "Electron checks/build skipped (not a pass)."
+        )
         return [step_spec(target, "target", "target", skip=True, required=False, note=note)]
     supported, support_note = target_supported_on(target, platform)
     if not supported:
         return [step_spec(target, "target", "target", skip=True, required=False, note=support_note)]
-    if target == "electron":
-        return build_electron_steps(root, cfg, info, platform, phase, opts)
-    return build_swift_steps(root, cfg, info, "macos", phase, opts)
+    return build_electron_steps(root, cfg, info, platform, phase, opts)
 
 
 # ---------------------------------------------------------------------------
@@ -902,10 +680,9 @@ def read_state_config_list(state_file: Path) -> Optional[List[Any]]:
         return None
     if not isinstance(data, dict):
         return None
-    for key in ("configurations", "configs"):
-        value = data.get(key)
-        if isinstance(value, list):
-            return value
+    value = data.get("configs")
+    if isinstance(value, list):
+        return value
     return None
 
 
@@ -1004,119 +781,6 @@ def execute_command_step(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str
     print(f"[{mark}] {spec['target']}/{spec['name']} (exit={rc}, {duration}s, log={log_rel})")
 
 
-def run_smoke_swift(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, str], timeout: float) -> None:
-    target, name = spec["target"], spec["name"]
-    app_path = Path(spec["appPath"])
-    app_binary = app_path / "Contents" / "MacOS" / "MacBox"
-    default_sources = Path(spec.get("defaultSources") or "")
-    core_sources = Path(spec.get("coreSources") or "")
-    smoke_script = Path(spec.get("smokeScript") or "")
-    log_path, log_rel = rec.log_path(spec)
-    started = time.monotonic()
-    print(f"[step] {target}/{name}: compile+run real MacBoxCore smoke against {default_sources.name}")
-    failure: Optional[str] = None
-    exit_code: Optional[int] = None
-    if not app_binary.is_file():
-        failure = f"built app binary not found at {app_binary}; run the build stage first"
-    elif not default_sources.is_file():
-        failure = f"default sources not found at {default_sources}"
-    elif not smoke_script.is_file():
-        failure = f"harness smoke script not found at {smoke_script}"
-    elif not core_sources.is_dir() or not list(core_sources.glob("*.swift")):
-        failure = f"MacBoxCore sources not found at {core_sources}"
-
-    temp_dir = rec.output_dir / "smoke-swift-build"
-    if failure is None:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        core_files = sorted(core_sources.glob("*.swift"))
-        copied_core = []
-        try:
-            for source in core_files:
-                destination = temp_dir / source.name
-                shutil.copy2(source, destination)
-                copied_core.append(str(destination))
-            local_smoke = temp_dir / "swift_smoke.swift"
-            shutil.copy2(smoke_script, local_smoke)
-            binary = temp_dir / "macbox-swift-smoke"
-            command = ["swiftc", "-parse-as-library", str(local_smoke), *copied_core, "-o", str(binary)]
-            with log_path.open("w", encoding="utf-8") as log:
-                log.write(f"$ {display_cmd(command)}\n\n")
-                log.flush()
-                try:
-                    compiled = subprocess.run(
-                        command,
-                        cwd=str(temp_dir),
-                        env=base_env,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        text=True,
-                        timeout=max(timeout, 90),
-                        check=False,
-                    )
-                except (OSError, subprocess.SubprocessError) as exc:
-                    failure = f"swiftc failed to start: {exc}"
-                else:
-                    if compiled.returncode != 0:
-                        exit_code = compiled.returncode
-                        failure = f"swiftc exited with code {compiled.returncode}"
-                if failure is None:
-                    probe_cmd = [str(binary), str(default_sources)]
-                    log.write(f"\n$ {display_cmd(probe_cmd)}\n\n")
-                    log.flush()
-                    try:
-                        probe = subprocess.run(
-                            probe_cmd,
-                            cwd=str(rec.root),
-                            env=base_env,
-                            capture_output=True,
-                            text=True,
-                            timeout=timeout,
-                            check=False,
-                        )
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        failure = f"smoke probe failed to start: {exc}"
-                    else:
-                        log.write(probe.stdout or "")
-                        if probe.stderr:
-                            log.write("\n[stderr]\n" + probe.stderr)
-                        if probe.returncode != 0:
-                            exit_code = probe.returncode
-                            failure = f"smoke probe exited with code {probe.returncode}"
-                        else:
-                            try:
-                                raw_output = (probe.stdout or "").strip()
-                                start = raw_output.find("{")
-                                if start < 0:
-                                    raise ValueError("no JSON object in stdout")
-                                parsed = json.loads(raw_output[start:])
-                                if not isinstance(parsed, dict) or not parsed.get("supportedCount"):
-                                    raise ValueError("summary has no supportedCount")
-                            except (ValueError, IndexError) as exc:
-                                exit_code = 1
-                                failure = f"smoke probe output was invalid JSON summary: {exc}"
-        except OSError as exc:
-            failure = f"smoke setup failed: {exc}"
-    else:
-        log_path.write_text(failure + "\n", encoding="utf-8")
-
-    duration = round(time.monotonic() - started, 2)
-    if failure is None:
-        note = (
-            "real core smoke passed: MacBox.app artifact exists, MacBoxCore parsed "
-            f"{Path(spec['defaultSources']).name}, supported sites and CMS URLs built"
-        )
-        rec.record(spec, status="passed", exitCode=0, durationSeconds=duration,
-                   log=log_rel, note=note)
-        print(f"[pass] {target}/{name} ({duration}s, log={log_rel}): {note}")
-    else:
-        log_tail = tail_text(log_path)
-        note = failure + (f"; log tail: {log_tail}" if log_tail else "")
-        rec.record(spec, status="failed", exitCode=exit_code, durationSeconds=duration,
-                   log=log_rel, note=note)
-        print(f"[fail] {target}/{name} ({duration}s, log={log_rel}): {note}")
-
-
 def find_electron_binary(project_dir: Path) -> Optional[Path]:
     dist = project_dir / "node_modules" / "electron" / "dist"
     candidates = [
@@ -1161,7 +825,7 @@ def run_smoke_electron(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, 
     env["MACBOX_STATE_DIR"] = str(state_dir)
     env["ELECTRON_ENABLE_LOGGING"] = "1"
     env.pop("MACBOX_DISABLE_AUTO_DEFAULTS", None)
-    state_file = state_dir / "state.json"
+    state_file = state_dir / "desktop-state.json"
     command = [str(binary), f"--user-data-dir={profile_dir}", "."]
 
     with log_path.open("w", encoding="utf-8") as log:
@@ -1197,7 +861,7 @@ def run_smoke_electron(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, 
                     if configs:
                         status = "passed"
                         note = (
-                            f"launched Electron app; state.json bootstrapped "
+                            f"launched Electron app; desktop-state.json bootstrapped "
                             f"{len(configs)} configuration(s)"
                         )
                         break
@@ -1211,11 +875,11 @@ def run_smoke_electron(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, 
                 if state_file.is_file():
                     configs = read_state_config_list(state_file)
                     if configs is not None:
-                        note = f"state.json was written but contains no configs ({len(configs)})"
+                        note = f"desktop-state.json was written but contains no configs ({len(configs)})"
                     else:
-                        note = "state.json was written but is not valid JSON state"
+                        note = "desktop-state.json was written but is not valid JSON state"
                 else:
-                    note = f"timed out after {timeout}s waiting for state.json bootstrap"
+                    note = f"timed out after {timeout}s waiting for desktop-state.json bootstrap"
         finally:
             stop_process(proc)
     duration = round(time.monotonic() - started, 2)
@@ -1240,9 +904,7 @@ def execute_step(rec: Recorder, spec: Dict[str, Any], base_env: Dict[str, str], 
             print(f"[skip] {spec['target']}/{spec['name']}: {spec.get('note', '')}")
         return
     mode = spec.get("mode", "command")
-    if mode == "smoke_swift":
-        run_smoke_swift(rec, spec, base_env, float(opts.get("smoke_timeout", 60)))
-    elif mode == "smoke_electron":
+    if mode == "smoke_electron":
         run_smoke_electron(rec, spec, base_env, float(opts.get("smoke_timeout", 60)))
     else:
         execute_command_step(rec, spec, base_env)
@@ -1301,8 +963,6 @@ def resolve_output_dir(arg: Optional[str]) -> Path:
 
 
 def validate_heavy_opts(args: argparse.Namespace, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    if args.with_full_xcresult and not args.with_ui:
-        raise HarnessError("--with-full-xcresult requires --with-ui (it only adds full evidence export to UI tests)")
     if args.with_cloud_write:
         confirm_env = cfg.get("cloud_write_confirm_env", "MACBOX_SDLC_CLOUD_WRITE_CONFIRM")
         if os.environ.get(confirm_env) != "1":
@@ -1314,7 +974,6 @@ def validate_heavy_opts(args: argparse.Namespace, cfg: Dict[str, Any]) -> Dict[s
     return {
         "with_ui": bool(args.with_ui),
         "with_real_matrix": bool(args.with_real_matrix),
-        "with_full_xcresult": bool(args.with_full_xcresult),
         "with_cloud_write": bool(args.with_cloud_write),
         "package": bool(getattr(args, "package", False)),
     }
@@ -1353,7 +1012,7 @@ def run_verify(root: Path, cfg: Dict[str, Any], args: argparse.Namespace) -> int
     detected = detect_targets(root, cfg)
     selected = select_targets(args.target, detected)
     if args.target == "auto" and not selected:
-        print("[error] no Swift or Electron target markers were found.", file=sys.stderr)
+        print("[error] no Electron target markers were found.", file=sys.stderr)
         return EXIT_FAILED
     output_dir = resolve_output_dir(args.output_dir)
     rec = Recorder(root, cfg, "verify", output_dir)
@@ -1423,12 +1082,12 @@ def run_verify(root: Path, cfg: Dict[str, Any], args: argparse.Namespace) -> int
 
 def run_build(root: Path, cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     platform = resolve_platform(args.platform)
-    heavy = {"with_ui": False, "with_real_matrix": False, "with_full_xcresult": False,
+    heavy = {"with_ui": False, "with_real_matrix": False,
              "with_cloud_write": False, "package": bool(args.package)}
     detected = detect_targets(root, cfg)
     selected = select_targets(args.target, detected)
     if args.target == "auto" and not selected:
-        print("[error] no Swift or Electron target markers were found.", file=sys.stderr)
+        print("[error] no Electron target markers were found.", file=sys.stderr)
         return EXIT_FAILED
     output_dir = resolve_output_dir(args.output_dir)
     rec = Recorder(root, cfg, "build", output_dir)
@@ -1493,11 +1152,7 @@ def release_plan(root: Path, cfg: Dict[str, Any], args: argparse.Namespace) -> D
         target: {
             "present": detected[target]["present"],
             "selected": target in selected,
-            "note": (
-                "" if detected[target]["present"]
-                else ("desktop/package.json not found — Electron not merged" if target == "electron"
-                      else "no Swift project markers found")
-            ),
+            "note": "" if detected[target]["present"] else "desktop/package.json not found",
         }
         for target in TARGET_ORDER
     }
@@ -1505,11 +1160,6 @@ def release_plan(root: Path, cfg: Dict[str, Any], args: argparse.Namespace) -> D
         f"python3 scripts/sdlc/harness.py verify --target {args.target} --platform {platform}",
         "run on a clean, reviewed commit and record the commit SHA in the manual release record",
     ]
-    if selected and "swift" in selected:
-        would_do.append(
-            f"python3 scripts/sdlc/harness.py build --target swift --platform {platform} "
-            "(compile only; packaging is manual and outside this harness)"
-        )
     if selected and "electron" in selected:
         would_do.append(
             f"python3 scripts/sdlc/harness.py build --target electron --platform {platform} --package "
@@ -1609,7 +1259,7 @@ ENVIRONMENT_BLOCK_MARKERS = (
     "not found under",
     "run the build stage first",
     "package manager install",
-    "keychain",
+    "safestorage",
 )
 
 
@@ -2277,9 +1927,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     common.add_argument(
         "--target",
-        choices=("auto", "swift", "electron", "both"),
+        choices=("auto", "electron"),
         default="auto",
-        help="target selection; auto detects desktop/package.json and Swift project markers (default)",
+        help="target selection; auto detects desktop/package.json (default)",
     )
     common.add_argument(
         "--platform",
@@ -2303,7 +1953,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pre.add_argument(
         "--github-output",
         default=None,
-        help="append swift/electron target booleans for GitHub Actions",
+        help="append the electron target boolean for GitHub Actions",
     )
     p_pre.add_argument("--strict", action="store_true", help="exit 1 when selected targets are not ready")
 
@@ -2316,12 +1966,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--with-ui", action="store_true", help="heavy opt-in: run UI test suite")
     p_verify.add_argument("--with-real-matrix", action="store_true",
                           help="heavy opt-in: run full live real-source matrix")
-    p_verify.add_argument("--with-full-xcresult", action="store_true",
-                          help="heavy opt-in: full XCUITest xcresult/attachment export (requires --with-ui)")
     p_verify.add_argument("--with-cloud-write", action="store_true",
                           help="heavy opt-in: cloud-drive write probe (requires MACBOX_SDLC_CLOUD_WRITE_CONFIRM=1)")
     p_verify.add_argument("--smoke-timeout", type=float, default=60.0,
-                          help="seconds to wait for the real smoke probe/timeout (default 60; Swift compile allows at least 90s)")
+                          help="seconds to wait for the real smoke probe/timeout (default 60)")
 
     p_build = sub.add_parser("build", parents=[common],
                              help="compile the host platform target; packaging is opt-in")

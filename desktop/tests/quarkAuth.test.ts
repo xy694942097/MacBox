@@ -60,7 +60,7 @@ function bodyOf(request: HttpRequestInit): Record<string, unknown> {
   return JSON.parse(request.body) as Record<string, unknown>
 }
 
-describe('Quark official QR login (ported from verified Swift service)', () => {
+describe('Quark official QR login', () => {
   const fixedNow = 1_800_000_000_000
 
   function makeService(

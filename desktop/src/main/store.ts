@@ -255,8 +255,8 @@ export class StateStore {
     this.previousStateDir = stateDirOverride
       ? undefined
       : path.join(app.getPath('appData'), app.getName())
-    // Electron owns a separate protocol file so an older Swift build cannot
-    // reinterpret and replace it with its incompatible state.json schema.
+    // Electron owns a dedicated state protocol file, distinct from legacy
+    // state files that used an incompatible schema.
     this.stateFile = path.join(this.stateDir, 'desktop-state.json')
     this.legacyStateFile = path.join(this.stateDir, 'state.json')
   }
@@ -330,7 +330,7 @@ export class StateStore {
     if (!loaded) {
       if (rawContent !== undefined) {
         // Preserve the unreadable source before creating a fresh independent
-        // state file. A Swift-shaped legacy file is left untouched as well.
+        // state file. Legacy state files with an unknown schema are left untouched as well.
         const backup = `${sourceFile}.corrupt-${Date.now()}`
         try {
           await fs.copyFile(sourceFile, backup)

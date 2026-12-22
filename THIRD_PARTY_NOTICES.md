@@ -1,17 +1,17 @@
 # Third-party notices / 第三方声明
 
-MacBox 是一个原生 macOS SwiftUI 原型；本文件记录实际参考或适配的开源项目、许可证与未使用的内容。
+MacBox 是一个基于 Electron + React + TypeScript 的桌面应用；本文件记录实际参考或适配的开源项目、许可证与未使用的内容。
 
 ## FongMi/TV（GPL-3.0）
 
 - 仓库：<https://github.com/FongMi/TV>
 - 许可证：GNU General Public License v3.0（全文见本项目根目录 `LICENSE`，复制自该仓库 `LICENSE.md`）
 - 本次只读参考的提交：`0ca6ecea74d8030b679c84434242509e42729e6d`（2026-12-21，`Optimize XMLTV programme grouping`）
-- 本项目对其内容的适配（Swift 重写，不是复制 Java 源码文件）：
-  - `Packages/MacBoxCore/Sources/MacBoxCore/TVBoxConfigParser.swift` 中的 `TVBoxConfigDecoder`：参考 `catvod/src/main/java/com/github/catvod/utils/Decoder.java` 的 `verify` 思路，实现去除 BOM、检测 `[A-Za-z0-9]{8}**` 标记后的 base64 JSON 负载（饭太硬等图片包裹配置）以及字符串外的 JSON 注释清理。未实现该文件中的 AES `2423` 解密分支。
-  - `Packages/MacBoxCore/Sources/MacBoxCore/CMSClient.swift` 中的 `RemoteConfigService.fetchConfig`：在解析前调用上述兼容解码，使远程配置和应用内抓取路径与 FongMi 的解码行为一致。
-  - `Packages/MacBoxCore/Sources/MacBoxCore/CMSParsing.swift`：参考 FongMi/TV 的 `Flag.setEpisodes` 拆分 `vod_play_from` / `vod_play_url` 线路与选集，以及 CMS 结果 `page` / `pagecount` 的读取习惯。
-  - `MacBox/Views/BrowseView.swift`、`MacBox/Views/Theme.swift` 等：参考其电视端分类文字标签/下划线和暗色中性配色布局；只借鉴交互与视觉结构，没有复制其图标、图片或品牌资源。
+- 本项目对其内容的适配（TypeScript 重写，不是复制 Java 源码文件）：
+  - `desktop/src/core/tvbox.ts`：参考 `catvod/src/main/java/com/github/catvod/utils/Decoder.java` 的 `verify` 思路，实现去除 BOM、检测 `[A-Za-z0-9]{8}**` 标记后的 base64 JSON 负载（饭太硬等图片包裹配置）以及字符串外的 JSON 注释清理。未实现该文件中的 AES `2423` 解密分支。
+  - `desktop/src/core/cmsClient.ts` 中的 `RemoteConfigService.fetchConfig`：在解析前调用上述兼容解码，使远程配置和应用内抓取路径与 FongMi 的解码行为一致。
+  - `desktop/src/core/cmsParsing.ts`：参考 FongMi/TV 的 `Flag.setEpisodes` 拆分 `vod_play_from` / `vod_play_url` 线路与选集，以及 CMS 结果 `page` / `pagecount` 的读取习惯。
+  - `desktop/src/renderer` 的浏览/主题样式：参考其电视端分类文字标签/下划线和暗色中性配色布局；只借鉴交互与视觉结构，没有复制其图标、图片或品牌资源。
 - 本项目不包含 FongMi/TV 的 APK、DEX、JAR、爬虫运行时、云盘扩展或任何闭源库；本项目也没有复用上述仓库的商标或美术资源。若后续扩展爬虫运行时，需要继续遵守 GPL-3.0 的源码提供与相同方式共享义务。
 
 ## TVBox / TVBoxOSC
@@ -25,8 +25,8 @@ MacBox 是一个原生 macOS SwiftUI 原型；本文件记录实际参考或适�
 
 ## 默认配置与真实源
 
-- `MacBox/DefaultSources.json` 包含的站点定义来自公开 TVBox 配置 `https://www.tvbox.org/cfg/official.json` 与 `https://tv.203511.xyz/0821.json` 的站点定义，并于 2026-12-21 经本项目 `CMSClient` 联机实测；只保存接口地址和站点元数据，不内置影视内容。
-- `MockServer/` 与 `scripts/generate_media.sh`、`scripts/generate_posters.py`、`scripts/generate_icon.py` 只用于协议/失败测试与本地合成素材，不参与真实源 UI 主流程验收。
+- `desktop/src/core/defaultSources.ts` 包含的站点定义来自公开 TVBox 配置 `https://www.tvbox.org/cfg/official.json` 与 `https://tv.203511.xyz/0821.json` 的站点定义，并于 2026-12-21 经本项目 `CMSClient` 联机实测；只保存接口地址和站点元数据，不内置影视内容。
+- `MockServer/` 与 `scripts/generate_media.sh`、`scripts/generate_posters.py` 只用于协议/失败测试与本地合成素材，不参与真实源主流程验收。
 
 ## qrcode（MIT，二维码本地渲染）
 

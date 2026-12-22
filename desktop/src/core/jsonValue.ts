@@ -1,5 +1,5 @@
 /**
- * Loose JSON helpers matching MacBoxCore's `JSONValue` semantics.
+ * Loose JSON helpers with tolerant JSON value semantics.
  * Pure TypeScript: no Electron, DOM or Node-specific imports.
  */
 
@@ -141,7 +141,7 @@ export function decodeTextBytes(bytes: Uint8Array): string | undefined {
   try {
     return utf8.decode(bytes)
   } catch {
-    // Fall through to UTF-16 like the Swift prototype did.
+    // Fall through to UTF-16 decoding.
   }
   const sample = bytes.length > 64 ? bytes.subarray(0, 64) : bytes
   let zeroOdd = 0

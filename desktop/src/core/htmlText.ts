@@ -1,6 +1,6 @@
 /**
  * HTML-to-text helper for Apple CMS fields containing markup, entities or
- * CDATA. Ported from MacBoxCore/HTMLText.swift.
+ * CDATA.
  */
 
 const NAMED_ENTITIES: Array<[string, string]> = [

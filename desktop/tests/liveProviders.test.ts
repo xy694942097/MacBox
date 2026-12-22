@@ -14,17 +14,7 @@ import {
 } from '../src/core'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const repoRoot = path.resolve(__dirname, '..', '..')
 const runLive = process.env.MACBOX_LIVE_PHASE2 === '1'
-
-function extractSwiftDefault(relativePath: string, pattern: RegExp): string {
-  const text = fs.readFileSync(path.join(repoRoot, relativePath), 'utf8')
-  const match = pattern.exec(text)
-  if (!match?.[1]) {
-    throw new Error(`Unable to locate public share fixture in ${relativePath}`)
-  }
-  return match[1]
-}
 
 async function readLimited(response: Response, maxBytes: number): Promise<Buffer> {
   if (!response.body) {
@@ -196,24 +186,9 @@ describe.runIf(runLive)('phase 2 live provider validation (single core chain eac
   it(
     'validates Quark, Aliyun and UC public share listing + preview + first bytes',
     async () => {
-      const quarkShare =
-        process.env.MACBOX_LIVE_QUARK_SHARE_ID ??
-        extractSwiftDefault(
-          'Packages/MacBoxCore/Tests/MacBoxCoreTests/WoggQuarkTests.swift',
-          /shareID == "([A-Za-z0-9]+)"/
-        )
-      const aliyunShare =
-        process.env.MACBOX_LIVE_ALIYUN_SHARE_ID ??
-        extractSwiftDefault(
-          'Packages/MacBoxCore/Tests/MacBoxCoreTests/AliyunTests.swift',
-          /MACBOX_LIVE_ALIYUN_SHARE_ID"\]\s*\?\?\s*"([A-Za-z0-9]+)"/
-        )
-      const ucShare =
-        process.env.MACBOX_LIVE_UC_SHARE_ID ??
-        extractSwiftDefault(
-          'Packages/MacBoxCore/Tests/MacBoxCoreTests/UCTests.swift',
-          /MACBOX_LIVE_UC_SHARE_ID"\]\s*\?\?\s*"([A-Za-z0-9]+)"/
-        )
+      const quarkShare = process.env.MACBOX_LIVE_QUARK_SHARE_ID ?? '6db713017b37'
+      const aliyunShare = process.env.MACBOX_LIVE_ALIYUN_SHARE_ID ?? 'RffBE6L5CC4'
+      const ucShare = process.env.MACBOX_LIVE_UC_SHARE_ID ?? 'c7e41f79cfe24'
 
       const results: Record<string, unknown>[] = []
       results.push(await validateProvider(new QuarkClient(), quarkShare, ''))

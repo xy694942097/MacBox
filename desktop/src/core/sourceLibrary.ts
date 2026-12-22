@@ -1,9 +1,9 @@
 import type { SiteCompatibility } from './tvbox'
 
 /**
- * Pure source-library presentation helpers ported from MacBoxCore/SourceLibrary.swift.
- * This module has no Electron, React or filesystem dependencies so the same
- * rules can be unit-tested and reused by any UI shell.
+ * Pure source-library presentation helpers. This module has no Electron, React
+ * or filesystem dependencies so the same rules can be unit-tested and reused
+ * by any UI shell.
  */
 
 export type SiteFilterMode = 'available' | 'all' | 'unsupported' | 'hidden'

@@ -1,5 +1,5 @@
 /**
- * Aliyun Drive public-share client, ported from AliyunClient.swift.
+ * Aliyun Drive public-share client.
  * Public read-only share protocol:
  *   POST /v2/share_link/get_share_token
  *   POST /adrive/v3/file/list          (x-share-token)

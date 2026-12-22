@@ -1,6 +1,6 @@
 /**
- * Apple CMS JSON API client and remote config service. Ported from
- * CMSClient.swift; transport is injected through the HttpClient interface.
+ * Apple CMS JSON API client and remote config service; transport is injected
+ * through the HttpClient interface.
  */
 
 import {

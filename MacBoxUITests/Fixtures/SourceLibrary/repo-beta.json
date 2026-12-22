@@ -1,8 +1,0 @@
-{
-  "name": "乙仓",
-  "sites": [
-    {"key": "unsup2", "name": "AI剧不支持", "type": 3, "api": "csp_AiDjGuard"},
-    {"key": "beta", "name": "Beta采集 2048", "type": 1, "api": "http://127.0.0.2:9/beta/api.php/provide/vod/"},
-    {"key": "mid", "name": "Mid采集", "type": 1, "api": "http://127.0.0.1:9/mid/api.php/provide/vod/"}
-  ]
-}

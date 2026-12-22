@@ -1,6 +1,5 @@
 /**
  * Multi-repository ("多仓") TVBox config parsing and recursive loading.
- * Ported from MacBoxCore/MultiRepo.swift.
  */
 
 import {

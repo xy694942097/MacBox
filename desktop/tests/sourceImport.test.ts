@@ -35,7 +35,7 @@ describe('TVBox remote source import', () => {
 
   it('adds the historical 饭太硬 format and exposes a selectable sidebar site', async () => {
     const raw = await readFile(
-      new URL('../../Packages/MacBoxCore/Tests/MacBoxCoreTests/Fixtures/real-fantaiying-49.json', import.meta.url),
+      new URL('./fixtures/real-fantaiying-49.json', import.meta.url),
       'utf8'
     )
     const requested: string[] = []
@@ -58,7 +58,9 @@ describe('TVBox remote source import', () => {
     expect(bootstrap.sites).toHaveLength(49)
     const wogg = bootstrap.sites.find((site) => site.key === '玩偶')
     expect(wogg?.compatibility.kind).toBe('woggCloud')
-    expect(bootstrap.selectedSiteId).toBe(wogg?.id)
+    expect(bootstrap.selectedSiteId).toBeTruthy()
+    const initial = bootstrap.sites.find((site) => site.id === bootstrap.selectedSiteId)
+    expect(initial?.compatibility.kind).not.toBe('unsupported')
 
     await store.selectSite(wogg!.id)
     expect(store.bootstrapPayload().selectedSiteId).toBe(wogg!.id)

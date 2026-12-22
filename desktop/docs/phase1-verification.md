@@ -28,8 +28,8 @@
 - `npm run build`：typecheck（node/web 两套 tsconfig）通过，electron-vite 成功输出 `main`/`preload`/`renderer`。
 - `npm run package:mac`：electron-builder 26.18.0 生成 `desktop/release/mac-arm64/MacBox.app`（约 292MB，未签名 `identity: null`）。
 - 已通过 Playwright `_electron` 直接启动打包后的 `MacBox.app/Contents/MacOS/MacBox` 并完成上述真实播放验证。
-- **未安装或覆盖 `/Applications/MacBox.app`**（该目录原本存在旧版 SwiftUI 安装，本阶段没有写入）。
-- 未修改、未删除旧版 SwiftUI/Swift 源码；共享 Core 中仅新增 `desktop/` 与独立 CI workflow，不触碰并行 SDLC Harness 的路径。
+- **未安装或覆盖 `/Applications/MacBox.app`**，本阶段只验证构建与打包产物。
+- 本阶段仅新增 `desktop/` 与独立 CI workflow，不触碰并行 SDLC Harness 的路径。
 
 ### 4. CI 配置（未触发）
 
@@ -41,7 +41,7 @@
 1. **Wogg 真实协议**：玩偶哥哥 HTML 搜索/详情/云盘链接解析与选集装配（当前为 `PlaceholderWoggService`，界面明确提示尚未接入）。
 2. **夸克 / 阿里云盘 / UC 真实 provider**：公开分享列表与播放地址解析的真实实现；只读、无登录/转存/删除；不接触真实 Cookie/token。当前只固定了 `CloudDriveShareProvider` 等契约与类型。
 3. **libmpv 播放引擎**：未接入；MKV/ASS/FLV/AVI/TS/WebM、外挂字幕、ASS 渲染、音轨切换均不可用且界面明确标注。本机两次尝试 `brew install mpv` 均因 Homebrew 缓存下载重命名失败未安装成功，因此外部 mpv 解码也未实际验证；后续实现 `PlaybackEngine` 的 mpv 引擎与分发二进制/许可处理。
-4. **完整配置导入与 SwiftUI 交互 parity**：本地 JSON 文件选择导入、云盘登录 sheet、完整真实源兼容矩阵展示、弹幕/字幕控制等尚未迁移。
+4. **完整配置导入与交互**：本地 JSON 文件选择导入、云盘登录 sheet、完整真实源兼容矩阵展示、弹幕/字幕控制等尚待补齐。
 5. **Windows 实际运行验证**：Windows 构建配置已准备，但本机 macOS 未执行 Windows 构建/启动；未推送触发 CI。
 6. **发布工程**：代码签名、公证、自动更新、安装包类型（DMG/NSIS）未做；当前仅未签名 zip / app 目录。
 7. **Item 76 整体**：本报告只代表第一阶段（共享 Core + 核心桌面界面 + HTML5 真实播放 + Mac 构建验证），不代表整个 Item 76 完成。
