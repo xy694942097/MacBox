@@ -283,6 +283,7 @@ async function main() {
     assert(boot.selectedSiteId === siteByName(boot, '单文件 CMS 站').id, 'default selection should be first compatible site')
 
     // 4) Sidebar interactions: hide current site -> selection advances -> restore from hidden filter.
+    await page.locator('[data-testid="site-single_ok"]').hover()
     await page.click('[data-testid="site-hide-single_ok"]')
     boot = await waitForBootstrap(
       page,
@@ -304,6 +305,7 @@ async function main() {
     await page.click('[data-testid="site-filter-all"]')
     boot = await waitForBootstrap(page, (b) => b.preferences.siteFilterMode === 'all', 'all filter active')
     const localBad = siteByName(boot, '本地不支持站点')
+    await page.locator('[data-testid="site-local_bad"]').hover()
     await page.click('[data-testid="site-hide-local_bad"]')
     boot = await waitForBootstrap(
       page,
@@ -312,8 +314,11 @@ async function main() {
     )
 
     // Manual reorder in child-one: move A down so B is first.
+    await page.click('[data-testid="site-sort-manual"]')
+    boot = await waitForBootstrap(page, (b) => b.preferences.sortMode === 'manual', 'manual sort active')
     const childOneA = siteByName(boot, '子站一 CMS A')
     const childOneB = siteByName(boot, '子站一 CMS B')
+    await page.locator('[data-testid="site-child1_a"]').hover()
     await page.click('[data-testid="site-move-down-child1_a"]')
     boot = await waitForBootstrap(
       page,

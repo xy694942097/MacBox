@@ -11,6 +11,8 @@ export type SiteSortMode = 'manual' | 'name' | 'availability'
 export type SiteMoveDirection = 'up' | 'down'
 export type AppAppearanceMode = 'system' | 'light' | 'dark'
 export type AppAccentTheme = 'blue' | 'violet' | 'teal' | 'amber'
+export type SearchScopeMode = 'follow' | 'custom'
+export type SiteSelectionMode = 'single' | 'all'
 
 /** Green/OK sidebar status, shared by badge styling and availability sorting. */
 export function isSiteStatusOk(site: { compatibility: SiteCompatibility; spiderEnabled?: boolean }): boolean {
@@ -34,8 +36,12 @@ export interface SourceLibraryPreferences {
   appearanceMode: AppAppearanceMode
   accentTheme: AppAccentTheme
   siteFilterMode: SiteFilterMode
-  /** Selected source (TVBox site) IDs in the current warehouse; empty means all eligible sources. */
+  /** Follow the sidebar selection, or use the explicit source IDs below (including none). */
+  searchScopeMode: SearchScopeMode
+  /** Selected source (TVBox site) IDs used by custom search scope. */
   searchSourceIds: string[]
+  /** Sidebar selection: one source for browsing, or all eligible sources for search. */
+  siteSelectionMode: SiteSelectionMode
   /** Explicitly authorized JS Spider site IDs. Empty means no remote rule JS may execute. */
   enabledSpiderSiteIds: string[]
   /** Editable display aliases keyed by stable config ID. Empty/blank falls back to the original config name or hostname. */
@@ -55,7 +61,9 @@ export function defaultSourceLibraryPreferences(): SourceLibraryPreferences {
     appearanceMode: 'system',
     accentTheme: 'blue',
     siteFilterMode: 'available',
+    searchScopeMode: 'follow',
     searchSourceIds: [],
+    siteSelectionMode: 'single',
     enabledSpiderSiteIds: [],
     configAliases: {}
   }
@@ -65,6 +73,8 @@ const FILTER_MODES: SiteFilterMode[] = ['available', 'all', 'unsupported', 'hidd
 const SORT_MODES: SiteSortMode[] = ['manual', 'name', 'availability']
 const APPEARANCE_MODES: AppAppearanceMode[] = ['system', 'light', 'dark']
 const ACCENT_THEMES: AppAccentTheme[] = ['blue', 'violet', 'teal', 'amber']
+const SEARCH_SCOPE_MODES: SearchScopeMode[] = ['follow', 'custom']
+const SITE_SELECTION_MODES: SiteSelectionMode[] = ['single', 'all']
 
 function stringArray(value: unknown, maxItems = 5000): string[] {
   if (!Array.isArray(value)) return []
@@ -123,6 +133,8 @@ export function normalizeSourceLibraryPreferences(raw: unknown): SourceLibraryPr
   const defaults = defaultSourceLibraryPreferences()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaults
   const record = raw as Record<string, unknown>
+  const persistedSearchSourceIds = stringArray(record.searchSourceIds, 100)
+  const legacyScopeMode: SearchScopeMode = persistedSearchSourceIds.length > 0 ? 'custom' : 'follow'
   return {
     sidebarCollapsed: typeof record.sidebarCollapsed === 'boolean' ? record.sidebarCollapsed : defaults.sidebarCollapsed,
     hiddenSiteIds: stringArray(record.hiddenSiteIds),
@@ -133,7 +145,9 @@ export function normalizeSourceLibraryPreferences(raw: unknown): SourceLibraryPr
     appearanceMode: pickEnum(record.appearanceMode, APPEARANCE_MODES, defaults.appearanceMode),
     accentTheme: pickEnum(record.accentTheme, ACCENT_THEMES, defaults.accentTheme),
     siteFilterMode: pickEnum(record.siteFilterMode, FILTER_MODES, defaults.siteFilterMode),
-    searchSourceIds: stringArray(record.searchSourceIds, 100),
+    searchScopeMode: pickEnum(record.searchScopeMode, SEARCH_SCOPE_MODES, legacyScopeMode),
+    searchSourceIds: persistedSearchSourceIds,
+    siteSelectionMode: pickEnum(record.siteSelectionMode, SITE_SELECTION_MODES, defaults.siteSelectionMode),
     enabledSpiderSiteIds: stringArray(record.enabledSpiderSiteIds, 1000),
     configAliases: aliasRecord(record.configAliases)
   }
@@ -166,8 +180,16 @@ export function applySourceLibraryPreferencesPatch(
       patch.siteFilterMode !== undefined
         ? pickEnum(patch.siteFilterMode, FILTER_MODES, current.siteFilterMode)
         : current.siteFilterMode,
+    searchScopeMode:
+      patch.searchScopeMode !== undefined
+        ? pickEnum(patch.searchScopeMode, SEARCH_SCOPE_MODES, current.searchScopeMode)
+        : current.searchScopeMode,
     searchSourceIds:
       patch.searchSourceIds !== undefined ? stringArray(patch.searchSourceIds, 100) : current.searchSourceIds,
+    siteSelectionMode:
+      patch.siteSelectionMode !== undefined
+        ? pickEnum(patch.siteSelectionMode, SITE_SELECTION_MODES, current.siteSelectionMode)
+        : current.siteSelectionMode,
     enabledSpiderSiteIds:
       patch.enabledSpiderSiteIds !== undefined
         ? stringArray(patch.enabledSpiderSiteIds, 1000)

@@ -51,6 +51,25 @@ describe('SourceLibraryPreferences', () => {
     expect(normalizeSourceLibraryPreferences({ sortMode: 'name' }).sortMode).toBe('name')
   })
 
+  it('persists follow/custom scope and all-source selection, migrating legacy explicit IDs to custom', () => {
+    expect(defaultSourceLibraryPreferences().searchScopeMode).toBe('follow')
+    expect(defaultSourceLibraryPreferences().siteSelectionMode).toBe('single')
+    expect(normalizeSourceLibraryPreferences({ searchSourceIds: ['s2'] }).searchScopeMode).toBe('custom')
+    expect(normalizeSourceLibraryPreferences({ searchSourceIds: [] }).searchScopeMode).toBe('follow')
+    const normalized = normalizeSourceLibraryPreferences({
+      searchScopeMode: 'custom',
+      searchSourceIds: [],
+      siteSelectionMode: 'all'
+    })
+    expect(normalized.searchScopeMode).toBe('custom')
+    expect(normalized.searchSourceIds).toEqual([])
+    expect(normalized.siteSelectionMode).toBe('all')
+    expect(applySourceLibraryPreferencesPatch(normalized, {
+      searchScopeMode: 'follow',
+      siteSelectionMode: 'single'
+    })).toMatchObject({ searchScopeMode: 'follow', siteSelectionMode: 'single' })
+  })
+
   it('falls back to defaults for missing or invalid persisted values', () => {
     expect(normalizeSourceLibraryPreferences(undefined)).toEqual(defaultSourceLibraryPreferences())
     const normalized = normalizeSourceLibraryPreferences({

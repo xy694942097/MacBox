@@ -9,6 +9,7 @@
  */
 
 import type { CMSPage, CMSVideoSummary } from './cmsModels'
+import type { SearchScopeMode, SiteSelectionMode } from './sourceLibrary'
 
 export const SCOPED_SEARCH_CONCURRENCY = 4
 export const SCOPED_SEARCH_REPOSITORY_TIMEOUT_MS = 12_000
@@ -95,19 +96,32 @@ export function buildSearchSources(
   )
 }
 
+export interface EffectiveSearchScopeOptions {
+  mode: SearchScopeMode
+  selectedSiteId?: string
+  siteSelectionMode: SiteSelectionMode
+}
+
 /**
- * Valid selected source IDs in the current warehouse. Empty or wholly stale
- * selections fall back to every eligible source in that warehouse.
+ * Valid selected source IDs in the current warehouse. The optional UI policy
+ * distinguishes following the sidebar from an explicit custom empty selection.
+ * Legacy callers retain the original default-all behavior.
  */
 export function effectiveSearchSourceIds(
   persistedIds: string[],
   currentRepositoryConfigId: string | undefined,
   sources: SearchSourceInput[],
-  repositories: SearchRepositoryInput[]
+  repositories: SearchRepositoryInput[],
+  options?: EffectiveSearchScopeOptions
 ): string[] {
   const available = buildSearchSources(currentRepositoryConfigId, sources, repositories)
   const availableIds = new Set(available.map((repository) => repository.id))
+  if (options?.mode === 'follow') {
+    if (options.siteSelectionMode === 'all') return available.map((repository) => repository.id)
+    return options.selectedSiteId && availableIds.has(options.selectedSiteId) ? [options.selectedSiteId] : []
+  }
   const selected = [...new Set(persistedIds)].filter((id) => availableIds.has(id))
+  if (options?.mode === 'custom') return selected
   return selected.length > 0 ? selected : available.map((repository) => repository.id)
 }
 
