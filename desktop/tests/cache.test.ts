@@ -359,6 +359,19 @@ describe('CMSCache facade', () => {
     expect(stats.entries).toBe(4)
   })
 
+  it('keeps unfiltered and category pages isolated at the same page number', async () => {
+    const cacheDir = await makeTempDir()
+    const cache = new CMSCache({ cacheDir, now: () => clock })
+    await cache.init()
+    const source = 'https://cms.example.com/api/'
+
+    await cache.setVideos(source, undefined, 1, pageNamed('全部第一页'))
+    await cache.setVideos(source, '2', 1, pageNamed('分类第一页'))
+
+    expect((await cache.getVideos(source, undefined, 1))?.items[0].name).toBe('全部第一页')
+    expect((await cache.getVideos(source, '2', 1))?.items[0].name).toBe('分类第一页')
+  })
+
   it('refuses to cache details carrying cloud schemes or credential-bearing playback URLs', async () => {
     const cacheDir = await makeTempDir()
     const cache = new CMSCache({ cacheDir, now: () => clock })

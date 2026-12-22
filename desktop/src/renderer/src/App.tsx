@@ -62,6 +62,7 @@ export default function App(): JSX.Element {
 
   const [categories, setCategories] = useState<CMSCategory[]>([])
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
+  const [unsupportedCategorySiteIds, setUnsupportedCategorySiteIds] = useState<Set<string>>(() => new Set())
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
   const [page, setPage] = useState(1)
@@ -303,6 +304,16 @@ export default function App(): JSX.Element {
           const result = await api.cmsVideos({ siteId, categoryId: selectedCategoryId || undefined, page })
           if (cancelled || seq !== listSeqRef.current) return
           setListPage(result)
+          if (result.categoryFilterUnsupported) {
+            setUnsupportedCategorySiteIds((current) => {
+              if (current.has(siteId)) return current
+              const next = new Set(current)
+              next.add(siteId)
+              return next
+            })
+            setSelectedCategoryId('')
+            setPage(1)
+          }
         }
       } catch (error) {
         if (cancelled || seq !== listSeqRef.current) return
@@ -879,6 +890,7 @@ export default function App(): JSX.Element {
               site={selectedSite}
               categories={categories}
               selectedCategoryId={selectedCategoryId}
+              categoryFilterUnsupported={siteId !== undefined && unsupportedCategorySiteIds.has(siteId)}
               onSelectCategory={(categoryId) => {
                 setSelectedCategoryId(categoryId)
                 setSearchInput('')

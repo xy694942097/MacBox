@@ -51,6 +51,8 @@ export interface CMSPage<T extends CMSVideoSummary = CMSVideoSummary> {
   pageCount: number
   total?: number
   limit?: number
+  /** Main-process capability hint; never supplied by or cached as upstream data. */
+  categoryFilterUnsupported?: boolean
 }
 
 export function pageHasMore(page: CMSPage): boolean {
