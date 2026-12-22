@@ -13,7 +13,8 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...mocked, default: mocked }
 })
 
-import { StateStore } from '../src/main/store'
+import { StateStore, type PersistedState, type StoredConfig } from '../src/main/store'
+import { buildConfigDisplayInfo } from '../src/core/sourceLibrary'
 
 describe('desktop local persistence protocol', () => {
   let stateDir: string
@@ -35,6 +36,169 @@ describe('desktop local persistence protocol', () => {
     else process.env.MACBOX_DISABLE_AUTO_DEFAULTS = previousDefaults
     await rm(stateDir, { recursive: true, force: true })
     await Promise.all(migrationDirs.map((directory) => rm(directory, { recursive: true, force: true })))
+  })
+
+  async function readPersistedState(): Promise<PersistedState> {
+    return JSON.parse(await readFile(path.join(stateDir, 'desktop-state.json'), 'utf8')) as PersistedState
+  }
+
+  async function writePersistedState(state: PersistedState): Promise<void> {
+    await writeFile(path.join(stateDir, 'desktop-state.json'), JSON.stringify(state, null, 2), 'utf8')
+  }
+
+  async function seedPersistedState(): Promise<PersistedState> {
+    const store = new StateStore()
+    await store.init()
+    return readPersistedState()
+  }
+
+  function presetConfig(state: PersistedState): StoredConfig {
+    const config = state.configs.find((item) => item.id === 'preset-default')
+    if (!config) throw new Error('Missing preset-default fixture')
+    return config
+  }
+
+  it('uses 内置 for fresh built-in state and its display name', async () => {
+    const store = new StateStore()
+    await store.init()
+    const boot = store.bootstrapPayload()
+    expect(boot.configs).toHaveLength(1)
+    expect(boot.configs[0]).toMatchObject({ id: 'preset-default', name: '内置', kind: 'preset' })
+    expect(buildConfigDisplayInfo(boot.configs, boot.preferences).get('preset-default')?.displayName).toBe('内置')
+
+    const persisted = presetConfig(await readPersistedState())
+    expect(persisted.name).toBe('内置')
+    expect(JSON.parse(persisted.rawContent).name).toBe('内置')
+  })
+
+  it.each([
+    '默认真实源（2026-12-21 实测）',
+    '默认仓（2026-12-21 实测）',
+    '默认真实源',
+    '默认仓'
+  ])('migrates and persists legacy built-in name %s without touching other state', async (legacyName) => {
+    const state = await seedPersistedState()
+    const preset = presetConfig(state)
+    const originalPresetSites = preset.sites
+    const raw = JSON.parse(preset.rawContent) as Record<string, unknown>
+    raw.name = legacyName
+    raw.migrationMarker = { keep: true }
+    preset.name = legacyName
+    preset.rawContent = JSON.stringify(raw)
+
+    const otherConfig: StoredConfig = {
+      ...preset,
+      id: 'remote-other',
+      name: '其他配置',
+      kind: 'remote',
+      url: 'https://example.com/other.json',
+      rawContent: JSON.stringify({ name: '其他配置', migrationMarker: 'untouched' }),
+      sites: preset.sites.map((site) => ({ ...site, compatibility: { ...site.compatibility } })),
+      warnings: ['保留警告'],
+      fetchedAt: '2026-12-20T00:00:00.000Z'
+    }
+    state.configs.push(otherConfig)
+    state.preferences = {
+      ...state.preferences!,
+      accentTheme: 'teal',
+      hiddenRepoIds: ['remote-other'],
+      configAliases: { 'remote-other': '其他仓别名' }
+    }
+    state.playbackPreferences = { ...state.playbackPreferences, playbackRate: 1.25 }
+    state.searchHistory = [{ keyword: '保留搜索', lastUsedAt: '2026-12-20T00:00:00.000Z' }]
+    const selectedSiteId = state.selectedSiteId!
+    state.playbackHistory = [{
+      id: JSON.stringify([selectedSiteId, 'video-1', 0, 0]),
+      siteId: selectedSiteId,
+      videoId: 'video-1',
+      sourceIndex: 0,
+      episodeIndex: 0,
+      siteName: '淘片采集',
+      videoTitle: '保留播放',
+      sourceName: '主线路',
+      episodeTitle: '第 1 集',
+      positionSeconds: 12,
+      durationSeconds: 120,
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      completed: false
+    }]
+    await writePersistedState(state)
+
+    const restored = new StateStore()
+    await restored.init()
+    const persisted = await readPersistedState()
+    const migrated = presetConfig(persisted)
+    expect(migrated.name).toBe('内置')
+    expect(JSON.parse(migrated.rawContent)).toEqual({ ...raw, name: '内置' })
+    expect(migrated.sites).toEqual(originalPresetSites)
+    expect(persisted.configs.find((config) => config.id === 'remote-other')).toEqual(otherConfig)
+    expect(persisted.preferences).toEqual(state.preferences)
+    expect(persisted.playbackPreferences).toEqual(state.playbackPreferences)
+    expect(persisted.searchHistory).toEqual(state.searchHistory)
+    expect(persisted.playbackHistory).toEqual(state.playbackHistory)
+    expect(persisted.selectedSiteId).toBe(selectedSiteId)
+
+    const boot = restored.bootstrapPayload()
+    expect(buildConfigDisplayInfo(boot.configs, boot.preferences).get('preset-default')?.displayName).toBe('内置')
+    const restarted = new StateStore()
+    await restarted.init()
+    expect(restarted.bootstrapPayload().configs.find((config) => config.id === 'preset-default')?.name).toBe('内置')
+  })
+
+  it('keeps a custom alias authoritative while migrating the legacy built-in name', async () => {
+    const state = await seedPersistedState()
+    const preset = presetConfig(state)
+    const raw = JSON.parse(preset.rawContent) as Record<string, unknown>
+    raw.name = '默认真实源（2026-12-21 实测）'
+    preset.name = '默认真实源（2026-12-21 实测）'
+    preset.rawContent = JSON.stringify(raw)
+    state.preferences = {
+      ...state.preferences!,
+      configAliases: { 'preset-default': '我的默认仓' }
+    }
+    await writePersistedState(state)
+
+    const store = new StateStore()
+    await store.init()
+    const boot = store.bootstrapPayload()
+    const presetView = boot.configs.find((config) => config.id === 'preset-default')!
+    const display = buildConfigDisplayInfo(boot.configs, boot.preferences).get('preset-default')
+    expect(presetView.name).toBe('内置')
+    expect(presetView.alias).toBe('我的默认仓')
+    expect(display).toMatchObject({ displayName: '我的默认仓', originalName: '内置', alias: '我的默认仓' })
+
+    const persisted = await readPersistedState()
+    expect(persisted.preferences?.configAliases).toEqual({ 'preset-default': '我的默认仓' })
+    expect(JSON.parse(presetConfig(persisted).rawContent).name).toBe('内置')
+  })
+
+  it('does not overwrite a custom non-legacy preset name or raw content', async () => {
+    const state = await seedPersistedState()
+    const preset = presetConfig(state)
+    const rawContent = JSON.stringify({ name: '我的内容配置', custom: { keep: true } }, null, 2)
+    preset.name = '我的自定义内置仓'
+    preset.rawContent = rawContent
+    await writePersistedState(state)
+
+    const store = new StateStore()
+    await store.init()
+    const persisted = presetConfig(await readPersistedState())
+    expect(persisted.name).toBe('我的自定义内置仓')
+    expect(persisted.rawContent).toBe(rawContent)
+  })
+
+  it('leaves malformed preset raw content unchanged while migrating its legacy display name', async () => {
+    const state = await seedPersistedState()
+    const preset = presetConfig(state)
+    preset.name = '默认仓（2026-12-21 实测）'
+    preset.rawContent = '{not-json'
+    await writePersistedState(state)
+
+    const store = new StateStore()
+    await store.init()
+    const persisted = presetConfig(await readPersistedState())
+    expect(persisted.name).toBe('内置')
+    expect(persisted.rawContent).toBe('{not-json')
   })
 
   it('migrates warehouses, aliases, histories and preferences without rewriting legacy state', async () => {

@@ -89,6 +89,8 @@ export interface PersistedState {
 }
 
 const PRESET_CONFIG_ID = 'preset-default'
+const BUILTIN_CONFIG_NAME = '内置'
+const LEGACY_BUILTIN_CONFIG_NAME = /^(?:默认真实源|默认仓)(?:（.*）)?$/
 const MAX_LOCAL_CONFIG_BYTES = 8 * 1024 * 1024
 
 function emptyPersistedState(): PersistedState {
@@ -216,6 +218,23 @@ function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string }): Sto
   return stored
 }
 
+function migrateLegacyBuiltinConfigName(config: StoredConfig): void {
+  if (config.id !== PRESET_CONFIG_ID) return
+  if (LEGACY_BUILTIN_CONFIG_NAME.test(config.name)) config.name = BUILTIN_CONFIG_NAME
+  if (config.rawContent === '') return
+
+  try {
+    const raw = JSON.parse(config.rawContent) as unknown
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+    const rawConfig = raw as Record<string, unknown>
+    if (typeof rawConfig.name !== 'string' || !LEGACY_BUILTIN_CONFIG_NAME.test(rawConfig.name)) return
+    rawConfig.name = BUILTIN_CONFIG_NAME
+    config.rawContent = JSON.stringify(rawConfig, null, 2)
+  } catch {
+    // A legacy display name is still safe to migrate when raw content is not JSON.
+  }
+}
+
 export class StateStore {
   private state: PersistedState = emptyPersistedState()
   private readonly stateDir: string
@@ -289,6 +308,7 @@ export class StateStore {
           const configs = parsed.configs
             .filter(isStoredConfigCandidate)
             .map((item) => normalizeStoredConfig(item))
+          configs.forEach(migrateLegacyBuiltinConfigName)
           this.state = {
             version: 1,
             configs,
@@ -389,7 +409,7 @@ export class StateStore {
         const config = parseDefaultSources()
         const stored = this.buildConfigFromTVBox({
           id: PRESET_CONFIG_ID,
-          name: config.name ?? '默认仓',
+          name: config.name ?? BUILTIN_CONFIG_NAME,
           kind: 'preset',
           rawContent: DEFAULT_SOURCES_RAW,
           config
