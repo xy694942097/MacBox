@@ -521,7 +521,10 @@ export class StateStore {
   private resetSearchScopeOnWarehouseChange(previousWarehouseId: string | undefined): void {
     if (!this.state.preferences) return
     const nextWarehouseId = this.warehouseIdForSiteId(this.state.selectedSiteId)
-    if (nextWarehouseId !== previousWarehouseId) this.state.preferences.searchSourceIds = []
+    if (nextWarehouseId !== previousWarehouseId) {
+      this.state.preferences.searchScopeMode = 'follow'
+      this.state.preferences.searchSourceIds = []
+    }
   }
 
   getPreferences(): SourceLibraryPreferences {
@@ -739,6 +742,7 @@ export class StateStore {
     const found = this.findSite(siteId)
     if (!found) throw new Error('所选源不存在或已失效')
     this.state.selectedSiteId = siteId
+    if (this.state.preferences) this.state.preferences.siteSelectionMode = 'single'
     this.resetSearchScopeOnWarehouseChange(previousWarehouseId)
     await this.persist()
   }

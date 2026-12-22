@@ -280,6 +280,18 @@ export function registerIpcHandlers(
         allowed[key] = record[key] as string[]
       }
     }
+    if ('searchScopeMode' in record) {
+      if (record.searchScopeMode !== 'follow' && record.searchScopeMode !== 'custom') {
+        throw new Error('搜索范围模式参数无效')
+      }
+      allowed.searchScopeMode = record.searchScopeMode
+    }
+    if ('siteSelectionMode' in record) {
+      if (record.siteSelectionMode !== 'single' && record.siteSelectionMode !== 'all') {
+        throw new Error('源选择模式参数无效')
+      }
+      allowed.siteSelectionMode = record.siteSelectionMode
+    }
     if ('sortMode' in record) {
       if (typeof record.sortMode !== 'string') throw new Error('排序设置参数无效')
       allowed.sortMode = record.sortMode as SourceLibraryPreferencesPatch['sortMode']

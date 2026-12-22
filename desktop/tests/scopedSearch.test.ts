@@ -62,6 +62,28 @@ describe('warehouse-scoped source selection', () => {
     expect(targets(['repo-a-off', 'repo-a-unsupported'])).toEqual([])
   })
 
+  it('follows one sidebar source or all sources without turning a custom empty selection into all', () => {
+    expect(effectiveSearchSourceIds([], 'source-a-child', sources, repositories, {
+      mode: 'follow', selectedSiteId: 'repo-a1', siteSelectionMode: 'single'
+    })).toEqual(['repo-a1'])
+    expect(effectiveSearchSourceIds(['repo-a1'], 'source-a-child', sources, repositories, {
+      mode: 'follow', selectedSiteId: 'repo-a1', siteSelectionMode: 'all'
+    })).toEqual(['repo-a1', 'repo-a2'])
+    expect(effectiveSearchSourceIds([], 'source-a-child', sources, repositories, {
+      mode: 'custom', selectedSiteId: 'repo-a1', siteSelectionMode: 'single'
+    })).toEqual([])
+    expect(targets([])).toEqual([])
+  })
+
+  it('keeps a custom scope while the sidebar changes within one warehouse', () => {
+    expect(effectiveSearchSourceIds(['repo-a2'], 'source-a-child', sources, repositories, {
+      mode: 'custom', selectedSiteId: 'repo-a1', siteSelectionMode: 'single'
+    })).toEqual(['repo-a2'])
+    expect(effectiveSearchSourceIds(['repo-a2'], 'source-a-child', sources, repositories, {
+      mode: 'custom', selectedSiteId: 'repo-a1', siteSelectionMode: 'all'
+    })).toEqual(['repo-a2'])
+  })
+
   it('drops stale selections after switching warehouses instead of carrying them into the new warehouse', () => {
     expect(effectiveSearchSourceIds(['repo-a1', 'repo-a2'], 'source-b', sources, repositories)).toEqual(['repo-b1'])
     expect(buildSearchSources('source-b', sources, repositories).map((source) => source.id)).toEqual(['repo-b1'])

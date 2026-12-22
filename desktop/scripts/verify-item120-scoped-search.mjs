@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * Item 120 real-Electron smoke: one configuration URL is one warehouse and
- * TVBox sites[] entries are sources. Verifies current-warehouse default-all,
- * one/multiple selected sources, restart restoration, warehouse switching and
- * main-process rejection of cross-warehouse targets. Local fixtures only.
+ * TVBox sites[] entries are sources. Verifies sidebar follow-one/follow-all,
+ * custom one/multiple/empty scopes, select-all, restore-follow, restart
+ * restoration, warehouse switching and main-process rejection of
+ * cross-warehouse targets. Local fixtures only; screenshots use dark theme.
  */
 import { _electron as electron } from 'playwright-core'
 import { spawn } from 'node:child_process'
@@ -156,14 +157,14 @@ async function setScope(page, sourceIds) {
   await page.getByTestId('search-scope-popover').waitFor({ state: 'visible' })
   const checkedIds = await page.locator('[data-testid="search-scope-option"]').evaluateAll((rows) =>
     rows.filter((row) => row.querySelector('input')?.checked)
-      .map((row) => row.querySelector('.search-scope-count')?.textContent || '')
+      .map((row) => row.getAttribute('data-source-id') || '')
   )
   const change = async (id, checked) => {
-    const input = page.locator('[data-testid="search-scope-option"]').filter({ hasText: id }).locator('input')
+    const input = page.locator(`[data-testid="search-scope-option"][data-source-id="${id}"]`).locator('input')
     if ((await input.isChecked()) !== checked) await input.click()
     await page.waitForFunction(({ sourceId, expected }) => {
       const row = [...document.querySelectorAll('[data-testid="search-scope-option"]')]
-        .find((item) => item.querySelector('.search-scope-count')?.textContent === sourceId)
+        .find((item) => item.getAttribute('data-source-id') === sourceId)
       return row?.querySelector('input')?.checked === expected
     }, { sourceId: id, expected: checked })
   }
@@ -195,30 +196,50 @@ async function main() {
     await page.evaluate(async (base) => {
       await window.macbox.addRemoteConfig(`${base}/config/primary.json`, '主仓别名')
       await window.macbox.addRemoteConfig(`${base}/config/other.json`, '其他仓别名')
+      await window.macbox.updatePreferences({ appearanceMode: 'dark' })
     }, configs.base)
     await page.reload()
     await page.waitForSelector('[data-testid="site-mock_cms"]', { timeout: 15_000 })
     await page.click('[data-testid="site-mock_cms"]')
 
-    assert((await page.getByTestId('search-scope').textContent())?.includes('当前仓全部源'), 'default scope is not current-warehouse all')
+    const initial = await page.evaluate(async () => {
+      const bootstrap = await window.macbox.bootstrap()
+      const selected = bootstrap.sites.find((site) => site.id === bootstrap.selectedSiteId)
+      return {
+        mainId: bootstrap.sites.find((site) => site.key === 'mock_cms')?.id,
+        secondId: bootstrap.sites.find((site) => site.key === 'mock_cms_second')?.id,
+        otherId: bootstrap.sites.find((site) => site.key === 'mock_cms_other')?.id,
+        selectedName: selected?.name
+      }
+    })
+    const { mainId, secondId, otherId, selectedName } = initial
+    assert(mainId && secondId && otherId && selectedName, 'could not identify fixture source IDs and selected name')
+    const initialScope = await page.getByTestId('search-scope').textContent()
+    assert(initialScope?.includes(selectedName), `default scope does not follow the selected source: ${initialScope}`)
     await search(page)
+    await waitForSourceCards(page, [mainId])
     let cards = await scopedCards(page)
-    assert(cards.length === 2, `current warehouse should return two sources, got ${cards.length}`)
+    assert(cards.length === 1 && cards[0].repositoryId === mainId, 'single-source follow returned the wrong results')
+    evidence.steps.followSingleSource = { selectedName, cards }
+
+    await page.getByTestId('site-all-sources').click()
+    await page.waitForFunction(() => document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('全部源'))
+    await waitForSourceCards(page, [mainId, secondId])
+    cards = await scopedCards(page)
+    assert(cards.length === 2, `all-source selection should return two sources, got ${cards.length}`)
     assert(new Set(cards.map((card) => card.repositoryId)).size === 2, 'same video ID collided across sources')
     assert(cards.every((card) => card.title === '星海航线' && card.origin.includes('主仓别名')), 'warehouse alias/result labels are wrong')
-    assert(cards.every((card) => !card.origin.includes('其他仓别名')), 'default search crossed into another warehouse')
+    assert(cards.every((card) => !card.origin.includes('其他仓别名')), 'all-source search crossed into another warehouse')
     const partial = await page.getByTestId('search-partial-warning').textContent()
     assert(partial?.includes('2 / 4 个源搜索失败'), `wrong partial failure notice: ${partial}`)
-    const mainId = cards.find((card) => card.repositoryId?.includes('mock_cms::'))?.repositoryId
-      ?? cards.find((card) => !card.repositoryId?.includes('mock_cms_second'))?.repositoryId
-    const secondId = cards.find((card) => card.repositoryId?.includes('mock_cms_second'))?.repositoryId
-    assert(mainId && secondId, 'could not identify the two primary warehouse source IDs')
-    const otherId = await page.evaluate(async () => {
-      const bootstrap = await window.macbox.bootstrap()
-      return bootstrap.sites.find((site) => site.key === 'mock_cms_other')?.id
-    })
-    assert(otherId, 'could not identify the other warehouse source ID')
-    evidence.steps.currentWarehouseDefaultAll = { cards, partial }
+    evidence.steps.followAllSources = { cards, partial }
+
+    await page.getByTestId('search-scope').click()
+    const popoverText = await page.getByTestId('search-scope-popover').textContent()
+    assert(popoverText?.includes('本地测试第二源'), 'friendly source name is missing from scope popover')
+    assert(!popoverText?.includes(mainId) && !popoverText?.includes(secondId), 'internal source IDs leaked into scope popover')
+    await page.screenshot({ path: path.join(artifactsDir, 'item120-source-picker.png') })
+    await page.getByTestId('search-scope').click()
 
     const crossWarehouseError = await page.evaluate(async (sourceId) => {
       try {
@@ -265,11 +286,52 @@ async function main() {
     cards = await scopedCards(page)
     assert(cards.every((card) => card.origin.includes('主仓别名') && !card.origin.includes('其他仓别名')), 'multi-source search crossed warehouses')
     evidence.steps.multipleSources = { cards, sourceIds: [mainId, secondId] }
+
+    await page.getByTestId('search-scope').click()
+    await page.getByTestId('search-scope-none').click()
+    await readStateWhen(stateDir, (state) =>
+      state.preferences?.searchScopeMode === 'custom' && state.preferences.searchSourceIds.length === 0
+    )
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid="search-input"]')?.disabled &&
+      document.querySelector('[data-testid="search-button"]')?.disabled &&
+      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('未选择')
+    )
+    assert(await page.getByTestId('search-input').isDisabled(), 'empty scope did not disable search input')
+    assert(await page.getByTestId('search-button').isDisabled(), 'empty scope did not disable search button')
+    assert((await page.getByTestId('search-scope').textContent())?.includes('未选择'), 'empty scope label is wrong')
+    await page.screenshot({ path: path.join(artifactsDir, 'item120-source-picker-empty.png') })
+    await page.getByTestId('search-scope-all').click()
+    await page.getByTestId('search-scope').click()
+    await waitForSourceCards(page, [mainId, secondId])
+    await readStateWhen(stateDir, (state) =>
+      state.preferences?.searchScopeMode === 'custom' && state.preferences.searchSourceIds.length === 4
+    )
+    evidence.steps.selectNoneAndAll = { emptyDisabled: true, selectedAllCount: 4 }
+
+    await page.click('[data-testid="site-mock_cms_second"]')
+    assert((await page.getByTestId('search-scope').textContent())?.includes('4 个源'), 'sidebar switch overwrote custom scope')
+    await page.getByTestId('search-scope').click()
+    await page.getByTestId('search-scope-follow').click()
+    await page.getByTestId('search-scope').click()
+    await search(page)
+    await waitForSourceCards(page, [secondId])
+    assert((await page.getByTestId('search-scope').textContent())?.includes('本地测试第二源'), 'restore-follow did not use the selected source')
+    evidence.steps.restoreFollow = { selectedName: '本地测试第二源', cards: await scopedCards(page) }
+
+    await setScope(page, [mainId, secondId])
+    await waitForSourceCards(page, [mainId, secondId])
     await page.screenshot({ path: path.join(artifactsDir, 'item120-single-warehouse.png') })
 
     await page.click('[data-testid="site-mock_cms_other"]')
     const switched = await readStateWhen(stateDir, (state) =>
-      state.selectedSiteId === otherId && state.preferences?.searchSourceIds?.length === 0
+      state.selectedSiteId === otherId &&
+      state.preferences?.searchScopeMode === 'follow' &&
+      state.preferences.searchSourceIds.length === 0
+    )
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('其他仓测试源') &&
+      document.querySelector('[data-testid="search-input"]')?.value === ''
     )
     await search(page)
     await waitForSourceCards(page, [otherId]).catch(async (error) => {
@@ -283,7 +345,7 @@ async function main() {
     })
     cards = await scopedCards(page)
     assert(cards.length === 1 && cards.every((card) => card.origin.includes('其他仓别名')), 'warehouse switch returned stale warehouse results')
-    assert((await page.getByTestId('search-scope').textContent())?.includes('当前仓全部源'), 'warehouse switch did not reset to default-all')
+    assert((await page.getByTestId('search-scope').textContent())?.includes('其他仓测试源'), 'warehouse switch did not restore follow-selection')
     evidence.steps.afterWarehouseSwitch = {
       selectedSiteId: switched.selectedSiteId,
       searchSourceIds: switched.preferences.searchSourceIds,
@@ -308,7 +370,10 @@ async function main() {
     await fs.writeFile(path.join(artifactsDir, 'item120-scoped-search-smoke.json'), JSON.stringify(evidence, null, 2))
     console.log('[verify-item120] PASSED')
     console.log(JSON.stringify({
-      currentWarehouseDefaultAll: evidence.steps.currentWarehouseDefaultAll,
+      followSingleSource: evidence.steps.followSingleSource,
+      followAllSources: evidence.steps.followAllSources,
+      selectNoneAndAll: evidence.steps.selectNoneAndAll,
+      restoreFollow: evidence.steps.restoreFollow,
       singleSource: evidence.steps.singleSource,
       multipleSources: evidence.steps.multipleSources,
       afterWarehouseSwitch: evidence.steps.afterWarehouseSwitch,
@@ -317,6 +382,14 @@ async function main() {
   } catch (error) {
     evidence.passed = false
     evidence.error = error?.stack || String(error)
+    if (running) {
+      evidence.debug = await running.page.evaluate(async () => ({
+        bootstrap: await window.macbox.bootstrap(),
+        scope: document.querySelector('[data-testid="search-scope"]')?.textContent,
+        allSelected: document.querySelector('[data-testid="site-all-sources"]')?.className
+      })).catch((debugError) => ({ error: String(debugError) }))
+      await running.page.screenshot({ path: path.join(artifactsDir, 'item120-source-picker-failure.png') }).catch(() => undefined)
+    }
     evidence.logs = logs
     await fs.writeFile(path.join(artifactsDir, 'item120-scoped-search-smoke-failure.json'), JSON.stringify(evidence, null, 2))
     console.error(`[verify-item120] FAILED: ${error?.message || String(error)}`)

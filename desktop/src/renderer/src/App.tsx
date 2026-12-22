@@ -23,6 +23,7 @@ import { SettingsCenter } from './components/SettingsCenter'
 import { Icon } from './components/Icon'
 import type { SettingsCategory } from '../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from './utils'
+import { compatibilityBadgeText } from '../../core/tvbox'
 
 type ViewName = 'browse' | 'detail' | 'player'
 
@@ -110,22 +111,29 @@ export default function App(): JSX.Element {
     [bootstrap?.configs, searchSourceInputs, selectedSite?.configId]
   )
   const persistedSearchSourceIds = bootstrap?.preferences.searchSourceIds ?? []
+  const searchScopeMode = bootstrap?.preferences.searchScopeMode ?? 'follow'
+  const allSourcesSelected = bootstrap?.preferences.siteSelectionMode === 'all'
   const effectiveSourceIds = useMemo(
     () =>
       effectiveSearchSourceIds(
         persistedSearchSourceIds,
         selectedSite?.configId,
         bootstrap?.configs ?? [],
-        searchSourceInputs
+        searchSourceInputs,
+        {
+          mode: searchScopeMode,
+          selectedSiteId: selectedSite?.id,
+          siteSelectionMode: allSourcesSelected ? 'all' : 'single'
+        }
       ),
-    [bootstrap?.configs, persistedSearchSourceIds, searchSourceInputs, selectedSite?.configId]
+    [allSourcesSelected, bootstrap?.configs, persistedSearchSourceIds, searchScopeMode, searchSourceInputs, selectedSite?.configId, selectedSite?.id]
   )
   const effectiveSourceKey = effectiveSourceIds.join('|')
   const currentSourceId = bootstrap && selectedSite
     ? sourceIdForRepository(selectedSite.configId, bootstrap.configs)
     : undefined
   const currentSource = bootstrap?.configs.find((source) => source.id === currentSourceId)
-  const customSearchScope = effectiveSourceIds.length > 0 && effectiveSourceIds.length < searchSources.length
+  const customSearchScope = searchScopeMode === 'custom'
   const scopedRepositoryCount = effectiveSourceIds.length
   const detailSite = bootstrap?.sites.find((site) => site.id === detailSiteId)
 
@@ -275,7 +283,13 @@ export default function App(): JSX.Element {
     if (!siteId || (!isSearch && !canBrowse) || (isSearch && effectiveSourceIds.length === 0)) {
       setListPage(null)
       setListLoading(false)
-      setListError(isSearch && siteId ? '当前仓没有支持搜索的源。' : undefined)
+      setListError(
+        isSearch && siteId
+          ? searchSources.length > 0
+            ? '请至少选择一个搜索源。'
+            : '当前仓没有支持搜索的源。'
+          : undefined
+      )
       setSearchWarning(undefined)
       return
     }
@@ -345,6 +359,16 @@ export default function App(): JSX.Element {
     }
   }
 
+  const handleSelectAllSources = async () => {
+    setActionError(undefined)
+    try {
+      const next = await api.updatePreferences({ siteSelectionMode: 'all' })
+      setBootstrap(next)
+    } catch (error) {
+      setActionError(toErrorMessage(error))
+    }
+  }
+
   const handleSetSpiderEnabled = async (siteId: string, enabled: boolean) => {
     setActionError(undefined)
     if (
@@ -407,6 +431,7 @@ export default function App(): JSX.Element {
 
   const handleSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault()
+    if (effectiveSourceIds.length === 0) return
     const keyword = searchInput.trim()
     setSearchKeyword(keyword)
     setPage(1)
@@ -530,10 +555,23 @@ export default function App(): JSX.Element {
   const zeroCompatible = bootstrap.sites.length > 0 && totalSupported === 0
   const noEnabledSites = bootstrap.sites.length === 0
   const canSearch = effectiveSourceIds.length > 0
-  const searchPlaceholder = canSearch
-    ? `搜索当前仓 ${scopedRepositoryCount} 个源`
-    : '当前仓没有支持搜索的源'
-  const selectedDisplayName = selectedSite ? selectedSite.name : 'MacBox'
+  const searchPlaceholder = !canSearch
+    ? customSearchScope && searchSources.length > 0
+      ? '请至少选择一个搜索源'
+      : '当前仓没有支持搜索的源'
+    : customSearchScope
+      ? `在已选 ${scopedRepositoryCount} 个源中搜索`
+      : allSourcesSelected
+        ? `搜索当前仓 ${scopedRepositoryCount} 个源`
+        : `搜索 ${selectedSite?.name ?? '当前源'}`
+  const selectedDisplayName = allSourcesSelected ? '全部源' : selectedSite ? selectedSite.name : 'MacBox'
+  const searchScopeLabel = customSearchScope
+    ? effectiveSourceIds.length > 0
+      ? `${effectiveSourceIds.length} 个源`
+      : '未选择'
+    : allSourcesSelected
+      ? '全部源'
+      : selectedSite?.name ?? '当前源'
 
   return (
     <div className="app-shell" data-testid="app-shell">
@@ -541,6 +579,7 @@ export default function App(): JSX.Element {
         bootstrap={bootstrap}
         selectedSiteId={bootstrap.selectedSiteId}
         onSelectSite={(id) => void handleSelectSite(id)}
+        onSelectAllSources={() => void handleSelectAllSources()}
         onOpenSettings={openSettings}
         onUpdatePreferences={(patch) => {
           void handleUpdatePreferences(patch).catch(() => undefined)
@@ -551,10 +590,10 @@ export default function App(): JSX.Element {
       <main className={`main view-${view}`}>
         <header className="topbar">
           <div className="topbar-heading">
-            <div className="topbar-title" title={selectedSite?.name}>
+            <div className="topbar-title" title={allSourcesSelected ? '全部源' : selectedSite?.name}>
               {selectedDisplayName}
             </div>
-            <div className="topbar-sub">{selectedSite ? '媒体库' : 'MacBox'}</div>
+            <div className="topbar-sub">{allSourcesSelected ? '当前仓 · 聚合搜索' : selectedSite ? '媒体库' : 'MacBox'}</div>
           </div>
           <form
             className="search-form"
@@ -624,67 +663,128 @@ export default function App(): JSX.Element {
               aria-expanded={searchScopeOpen}
               data-testid="search-scope"
               title={customSearchScope
-                ? `已选择 ${effectiveSourceIds.length} 个源`
-                : currentSource
-                  ? `当前仓全部源：${sourceDisplayName(currentSource)}`
-                  : '当前仓全部源'}
+                ? effectiveSourceIds.length > 0
+                  ? `自定义搜索范围：已选择 ${effectiveSourceIds.length} 个源`
+                  : '自定义搜索范围：未选择源'
+                : allSourcesSelected
+                  ? '跟随左上角：全部源'
+                  : `跟随左上角：${selectedSite?.name ?? '当前源'}`}
             >
-              范围：{customSearchScope ? `${effectiveSourceIds.length} 个源` : '当前仓全部源'}
+              <span>范围</span>
+              <span className="search-scope-button-label">{searchScopeLabel}</span>
+              <Icon name="chevron-down" size={12} />
             </button>
             {searchScopeOpen && (
-              <div className="history-popover search-scope" data-testid="search-scope-popover">
-                <div className="history-popover-head">
-                  <span>搜索范围（当前仓）</span>
+              <div className="history-popover search-scope" data-testid="search-scope-popover" role="dialog" aria-label="选择搜索源">
+                <div className="search-scope-header">
+                  <div>
+                    <h2>选择搜索源</h2>
+                    <p>{currentSource ? sourceDisplayName(currentSource) : '当前仓'} · {searchSources.length} 个可搜索源</p>
+                  </div>
                   <button
                     type="button"
+                    className="search-scope-close"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      void handleUpdatePreferences({ searchSourceIds: [] }).catch(() => undefined)
-                    }}
-                    data-testid="search-scope-current"
+                    onClick={() => setSearchScopeOpen(false)}
+                    aria-label="关闭搜索范围"
                   >
-                    当前仓全部源
+                    <Icon name="close" size={15} />
                   </button>
                 </div>
-                <div className="search-scope-summary">
-                  {customSearchScope
-                    ? `已选 ${effectiveSourceIds.length} 个源 · 当前仓${currentSource ? `：${sourceDisplayName(currentSource)}` : ''}`
-                    : `当前仓${currentSource ? `：${sourceDisplayName(currentSource)}` : ''} · ${scopedRepositoryCount} 个可搜索源`}
+                <div className={`search-scope-mode${customSearchScope ? ' custom' : ''}`}>
+                  <span className="search-scope-mode-dot" aria-hidden="true" />
+                  <div className="search-scope-mode-copy">
+                    <strong>{customSearchScope ? '自定义范围' : '跟随左上角'}</strong>
+                    <span>
+                      {customSearchScope
+                        ? effectiveSourceIds.length > 0
+                          ? '切换左侧源时保留此范围'
+                          : '未选择源，选择后即可搜索'
+                        : allSourcesSelected
+                          ? '当前选择：全部源'
+                          : `当前选择：${selectedSite?.name ?? '未选择'}`}
+                    </span>
+                  </div>
+                  {customSearchScope && (
+                    <button
+                      type="button"
+                      className="search-scope-follow"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        void handleUpdatePreferences({ searchScopeMode: 'follow', searchSourceIds: [] }).catch(() => undefined)
+                      }}
+                      data-testid="search-scope-follow"
+                    >
+                      恢复跟随
+                    </button>
+                  )}
                 </div>
-                {searchSources.length === 0 && <div className="history-empty">当前仓没有支持搜索的源</div>}
-                {searchSources.map((source) => {
-                  const checked = effectiveSourceIds.includes(source.id)
-                  return (
-                    <label className="search-scope-row" key={source.id} data-testid="search-scope-option">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={checked && effectiveSourceIds.length === 1}
-                        onChange={() => {
-                          const next = checked
-                            ? effectiveSourceIds.filter((id) => id !== source.id)
-                            : [...effectiveSourceIds, source.id]
-                          if (next.length === 0) return
-                          void handleUpdatePreferences({ searchSourceIds: next }).catch(() => undefined)
-                        }}
-                      />
-                      <span className="search-scope-name">{source.name}</span>
-                      <span className="search-scope-count">{source.id}</span>
-                    </label>
-                  )
-                })}
-                <button
-                  type="button"
-                  className="search-scope-all"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    void handleUpdatePreferences({ searchSourceIds: searchSources.map((source) => source.id) }).catch(() => undefined)
-                  }}
-                  disabled={searchSources.length === 0}
-                  data-testid="search-scope-all"
-                >
-                  选择当前仓全部源
-                </button>
+                <div className="search-scope-toolbar">
+                  <span>已选 <strong>{effectiveSourceIds.length}</strong> / {searchSources.length}</span>
+                  <div>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        void handleUpdatePreferences({
+                          searchScopeMode: 'custom',
+                          searchSourceIds: searchSources.map((source) => source.id)
+                        }).catch(() => undefined)
+                      }}
+                      disabled={searchSources.length === 0 || effectiveSourceIds.length === searchSources.length}
+                      data-testid="search-scope-all"
+                    >
+                      全选
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        void handleUpdatePreferences({ searchScopeMode: 'custom', searchSourceIds: [] }).catch(() => undefined)
+                      }}
+                      disabled={effectiveSourceIds.length === 0}
+                      data-testid="search-scope-none"
+                    >
+                      全不选
+                    </button>
+                  </div>
+                </div>
+                <div className="search-scope-options">
+                  {searchSources.length === 0 && <div className="history-empty">当前仓没有支持搜索的源</div>}
+                  {searchSources.map((source) => {
+                    const checked = effectiveSourceIds.includes(source.id)
+                    const site = bootstrap.sites.find((item) => item.id === source.id)
+                    return (
+                      <label
+                        className={`search-scope-row${checked ? ' selected' : ''}`}
+                        key={source.id}
+                        data-testid="search-scope-option"
+                        data-source-id={source.id}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={`搜索源 ${source.name}`}
+                          onChange={() => {
+                            const next = checked
+                              ? effectiveSourceIds.filter((id) => id !== source.id)
+                              : [...effectiveSourceIds, source.id]
+                            void handleUpdatePreferences({ searchScopeMode: 'custom', searchSourceIds: next }).catch(() => undefined)
+                          }}
+                        />
+                        <span className="search-scope-name" title={source.name}>{source.name}</span>
+                        {site && <span className="search-scope-kind">{compatibilityBadgeText(site.compatibility)}</span>}
+                      </label>
+                    )
+                  })}
+                </div>
+                <div className="search-scope-footer">
+                  {effectiveSourceIds.length === 0 && searchSources.length > 0
+                    ? '至少选择一个源才能开始搜索'
+                    : customSearchScope
+                      ? '手动范围已保存，可随时恢复跟随'
+                      : '搜索范围会随左上角选择自动更新'}
+                </div>
               </div>
             )}
             {searchHistoryOpen && bootstrap.searchHistory.length > 0 && (
