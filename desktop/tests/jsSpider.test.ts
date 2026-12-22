@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -216,6 +216,43 @@ describe('JSSpiderService model mapping', () => {
     ])
   })
 
+  it('provides the TVBox joinUrl host helper used by drpy2', async () => {
+    const fixture = target(`
+      globalThis.spider = { home() {
+        return { class: [
+          { type_id: joinUrl('https://fixture.test/movies/index.html', '../detail'), type_name: 'relative' },
+          { type_id: joinUrl('https://fixture.test/movies/', '/search'), type_name: 'root' },
+          { type_id: joinUrl('https://fixture.test', 'https://other.test/video'), type_name: 'absolute' }
+        ] } }
+      }
+    `)
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts) })
+    await expect(service.categories(fixture.target)).resolves.toEqual([
+      { id: 'https://fixture.test/detail', name: 'relative' },
+      { id: 'https://fixture.test/search', name: 'root' },
+      { id: 'https://other.test/video', name: 'absolute' }
+    ])
+  })
+
+  it('provides only ephemeral per-operation TVBox local storage', async () => {
+    const fixture = target(`
+      globalThis.spider = { home() {
+        const before = local.get('rule', 'key') || 'empty';
+        local.set('rule', 'key', 'temporary');
+        const during = local.get('rule', 'key');
+        local.delete('rule', 'key');
+        return { class: [{ type_id: before, type_name: during + ':' + (local.get('rule', 'key') || 'empty') }] }
+      } }
+    `)
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts) })
+    await expect(service.categories(fixture.target)).resolves.toEqual([
+      { id: 'empty', name: 'temporary:empty' }
+    ])
+    await expect(service.categories(fixture.target)).resolves.toEqual([
+      { id: 'empty', name: 'temporary:empty' }
+    ])
+  })
+
   it('bridges common HTTP wrappers, string helpers and bounded timers', async () => {
     const fixture = target(`
       globalThis.spider = { home() {
@@ -273,10 +310,46 @@ describe('JSSpiderService model mapping', () => {
     ])
   })
 
-  it('rejects unsupported parser/sniffing playback and malformed results', async () => {
+  it('uses the Box/FongMi parse flow for web playback and playUrl prefixes', async () => {
+    const sniffing = target(`globalThis.spider = { play() {
+      return { url: 'https://media.test/watch', playUrl: 'https://parser.test/?url=', parse: 1,
+        header: { Referer: 'https://media.test/', 'User-Agent': 'Fixture UA' } }
+    } }`)
+    const sniffer = vi.fn(async () => ({
+      url: 'https://cdn.test/video/tos/fixture',
+      format: { kind: 'mp4' as const },
+      headers: { Referer: 'https://media.test/', 'User-Agent': 'Fixture UA' }
+    }))
+    const service = new JSSpiderService({ httpClient: fixtureClient(sniffing.scripts), sniffer })
+    await expect(service.play(sniffing.target, 'f', 'e')).resolves.toEqual({
+      url: 'https://cdn.test/video/tos/fixture',
+      format: { kind: 'mp4' },
+      headers: { Referer: 'https://media.test/', 'User-Agent': 'Fixture UA' }
+    })
+    expect(sniffer).toHaveBeenCalledWith({
+      url: 'https://parser.test/?url=https://media.test/watch',
+      headers: { Referer: 'https://media.test/', 'User-Agent': 'Fixture UA' }
+    })
+  })
+
+  it('uses playUrl as a direct playback prefix when parse and jx are zero', async () => {
+    const direct = target(`globalThis.spider = { play() {
+      return { url: 'video.mp4', playUrl: 'https://cdn.test/media/', parse: 0, jx: 0 }
+    } }`)
+    const sniffer = vi.fn()
+    const service = new JSSpiderService({ httpClient: fixtureClient(direct.scripts), sniffer })
+    await expect(service.play(direct.target, 'f', 'e')).resolves.toEqual({
+      url: 'https://cdn.test/media/video.mp4',
+      format: { kind: 'mp4' },
+      headers: {}
+    })
+    expect(sniffer).not.toHaveBeenCalled()
+  })
+
+  it('rejects web playback without an isolated sniffer and malformed results', async () => {
     const sniffing = target('globalThis.spider = { play() { return { url: "https://cdn.test/a.mp4", parse: 1 } } }')
     await expect(new JSSpiderService({ httpClient: fixtureClient(sniffing.scripts) }).play(sniffing.target, 'f', 'e'))
-      .rejects.toThrow('网页嗅探或外部解析')
+      .rejects.toThrow('隔离网页解析器')
     const malformed = target('globalThis.spider = { detail() { return {} } }')
     await expect(new JSSpiderService({ httpClient: fixtureClient(malformed.scripts) }).detail(malformed.target, 'missing'))
       .rejects.toThrow()

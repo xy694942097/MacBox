@@ -37,6 +37,8 @@ import { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
 import { HuyaClient, huyaCategories } from '../core/huya'
 import { JSSpiderService, type JSSpiderTarget } from './jsSpider'
+import { sniffSpiderPlayback } from './spiderSniffer'
+import { clearSpiderPlaybackHeaders, registerSpiderPlaybackHeaders } from './spiderPlaybackHeaders'
 import { StateStore } from './store'
 import { TemporaryPlaybackSessions } from './temporaryPlayback'
 
@@ -103,7 +105,7 @@ export function registerIpcHandlers(
   const danmaku = new BilibiliDanmakuProvider(createFetchHttpClient({ maxBytes: 4 * 1024 * 1024 }))
   const danmakuRequests = new Map<number, AbortController>()
   const wogg = new WoggClient(httpClient)
-  const jsSpider = new JSSpiderService()
+  const jsSpider = new JSSpiderService({ sniffer: sniffSpiderPlayback })
   const scopedSearches = new Map<number, AbortController>()
   const credentialStore = new EncryptedFileCredentialStore(
     path.join(path.dirname(store.getStatePath()), 'credentials'),
@@ -599,10 +601,12 @@ export function registerIpcHandlers(
     const siteId = requireString(record.siteId, '源 ID', 1024)
     const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
     const site = resolveSite(siteId)
+    clearSpiderPlaybackHeaders(event.sender.id)
     if (site.compatibility.kind === 'jsSpider') {
       const flag = optionalString(record.flag, 300) ?? ''
       const videoId = optionalString(record.videoId, 200)
       const playback = await jsSpider.play(resolveJSSpiderTarget(siteId), flag, rawUrl, videoId)
+      registerSpiderPlaybackHeaders(event.sender.id, playback.url, playback.headers)
       const view: ResolvedPlaybackView = {
         provider: 'jsSpider',
         url: playback.url,

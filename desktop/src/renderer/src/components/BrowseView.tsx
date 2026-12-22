@@ -66,7 +66,7 @@ export function BrowseView({
           此源需要下载并执行远程规则脚本。MacBox 仅在主进程 QuickJS/WASM 沙箱中运行，并限制执行时间、内存、请求数和响应大小。
         </div>
         <div className="banner-line">
-          脚本可通过受限 HTTP(S) 网络桥联网；没有文件系统、进程、Shell、Node、云盘凭证或系统权限。请仅启用你信任的源。
+          脚本可通过受限 HTTP(S) 网络桥联网；仅当播放规则返回 parse/jx 时，播放页才会在临时隔离网页中解析。没有文件系统、进程、Shell、Node、云盘凭证或系统权限。请仅启用你信任的源。
         </div>
         <button
           type="button"
