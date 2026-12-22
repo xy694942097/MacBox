@@ -72,6 +72,7 @@ export default function App(): JSX.Element {
   const [listError, setListError] = useState<string | undefined>()
   const [searchWarning, setSearchWarning] = useState<string | undefined>()
   const [searchScopeOpen, setSearchScopeOpen] = useState(false)
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false)
   // Single settings state: one center, one active category (null = closed).
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | null>(null)
   const [cloudAuthStatus, setCloudAuthStatus] = useState<CloudAuthStatusView | null>(null)
@@ -147,6 +148,7 @@ export default function App(): JSX.Element {
     setSearchHistoryIndex(-1)
     setPlaybackHistoryOpen(false)
     setSearchScopeOpen(false)
+    setSourcePickerOpen(false)
     setSettingsCategory(category)
   }, [])
 
@@ -579,7 +581,6 @@ export default function App(): JSX.Element {
         bootstrap={bootstrap}
         selectedSiteId={bootstrap.selectedSiteId}
         onSelectSite={(id) => void handleSelectSite(id)}
-        onSelectAllSources={() => void handleSelectAllSources()}
         onOpenSettings={openSettings}
         onUpdatePreferences={(patch) => {
           void handleUpdatePreferences(patch).catch(() => undefined)
@@ -603,9 +604,81 @@ export default function App(): JSX.Element {
                 setSearchHistoryOpen(false)
                 setSearchHistoryIndex(-1)
                 setSearchScopeOpen(false)
+                setSourcePickerOpen(false)
               }
             }}
           >
+            <button
+              type="button"
+              className="btn small ghost search-source-picker-button"
+              onClick={() => {
+                setSourcePickerOpen((open) => !open)
+                setSearchScopeOpen(false)
+                setSearchHistoryOpen(false)
+                setSearchHistoryIndex(-1)
+              }}
+              aria-label="切换搜索源"
+              aria-expanded={sourcePickerOpen}
+              data-testid="search-source-picker"
+              title={`当前源：${selectedDisplayName}`}
+            >
+              <span className="search-source-picker-prefix">源</span>
+              <span className="search-source-picker-label">{selectedDisplayName}</span>
+              <Icon name="chevron-down" size={12} />
+            </button>
+            {sourcePickerOpen && (
+              <div className="history-popover search-source-menu" data-testid="search-source-menu" role="dialog" aria-label="切换搜索源">
+                <div className="search-source-menu-header">
+                  <h2>切换源</h2>
+                  <p>{currentSource ? sourceDisplayName(currentSource) : '当前仓'} · 选择搜索与浏览使用的源</p>
+                </div>
+                <div className="search-source-menu-options">
+                  <button
+                    type="button"
+                    className={`search-source-option${allSourcesSelected ? ' selected' : ''}`}
+                    onClick={() => {
+                      setSourcePickerOpen(false)
+                      void handleSelectAllSources()
+                    }}
+                    aria-pressed={allSourcesSelected}
+                    data-testid="search-source-all"
+                  >
+                    <span className="search-source-option-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
+                    <span className="search-source-option-copy">
+                      <strong>全部源</strong>
+                      <span>聚合搜索当前仓 {searchSources.length} 个可搜索源</span>
+                    </span>
+                    <span className="search-source-option-check" aria-hidden="true">{allSourcesSelected ? '✓' : ''}</span>
+                  </button>
+                  {searchSources.length === 0 && <div className="history-empty">当前仓没有支持搜索的源</div>}
+                  {searchSources.map((source) => {
+                    const selected = !allSourcesSelected && source.id === selectedSite?.id
+                    const site = bootstrap.sites.find((item) => item.id === source.id)
+                    return (
+                      <button
+                        type="button"
+                        className={`search-source-option${selected ? ' selected' : ''}`}
+                        key={source.id}
+                        onClick={() => {
+                          setSourcePickerOpen(false)
+                          void handleSelectSite(source.id)
+                        }}
+                        aria-pressed={selected}
+                        data-testid="search-source-option"
+                        data-source-id={source.id}
+                      >
+                        <span className="search-source-option-copy">
+                          <strong title={source.name}>{source.name}</strong>
+                          <span>{site ? compatibilityBadgeText(site.compatibility) : '可搜索源'}</span>
+                        </span>
+                        <span className="search-source-option-check" aria-hidden="true">{selected ? '✓' : ''}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="search-source-menu-footer">右侧“范围”可自定义一次搜索使用哪些源</div>
+              </div>
+            )}
             <div className="search-field">
               <Icon name="search" size={15} />
               <input
@@ -616,6 +689,8 @@ export default function App(): JSX.Element {
                 onFocus={() => {
                   setSearchHistoryOpen(true)
                   setSearchHistoryIndex(-1)
+                  setSourcePickerOpen(false)
+                  setSearchScopeOpen(false)
                 }}
                 onKeyDown={(event) => {
                   const count = bootstrap.searchHistory.length
@@ -658,6 +733,7 @@ export default function App(): JSX.Element {
               className="btn small ghost search-scope-button"
               onClick={() => {
                 setSearchScopeOpen((open) => !open)
+                setSourcePickerOpen(false)
                 setSearchHistoryOpen(false)
               }}
               aria-expanded={searchScopeOpen}
@@ -667,8 +743,8 @@ export default function App(): JSX.Element {
                   ? `自定义搜索范围：已选择 ${effectiveSourceIds.length} 个源`
                   : '自定义搜索范围：未选择源'
                 : allSourcesSelected
-                  ? '跟随左上角：全部源'
-                  : `跟随左上角：${selectedSite?.name ?? '当前源'}`}
+                  ? '跟随搜索框左侧：全部源'
+                  : `跟随搜索框左侧：${selectedSite?.name ?? '当前源'}`}
             >
               <span>范围</span>
               <span className="search-scope-button-label">{searchScopeLabel}</span>
@@ -694,11 +770,11 @@ export default function App(): JSX.Element {
                 <div className={`search-scope-mode${customSearchScope ? ' custom' : ''}`}>
                   <span className="search-scope-mode-dot" aria-hidden="true" />
                   <div className="search-scope-mode-copy">
-                    <strong>{customSearchScope ? '自定义范围' : '跟随左上角'}</strong>
+                    <strong>{customSearchScope ? '自定义范围' : '跟随搜索框左侧'}</strong>
                     <span>
                       {customSearchScope
                         ? effectiveSourceIds.length > 0
-                          ? '切换左侧源时保留此范围'
+                          ? '切换源时保留此范围'
                           : '未选择源，选择后即可搜索'
                         : allSourcesSelected
                           ? '当前选择：全部源'
@@ -783,7 +859,7 @@ export default function App(): JSX.Element {
                     ? '至少选择一个源才能开始搜索'
                     : customSearchScope
                       ? '手动范围已保存，可随时恢复跟随'
-                      : '搜索范围会随左上角选择自动更新'}
+                      : '搜索范围会随搜索框左侧的源自动更新'}
                 </div>
               </div>
             )}

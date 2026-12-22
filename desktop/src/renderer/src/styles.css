@@ -567,69 +567,6 @@ button:disabled {
 }
 
 /* Sidebar site list */
-.all-sources-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  margin: 0 0 10px;
-  padding: 8px 11px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 11px;
-  background: var(--surface-control);
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-  transition: background-color 150ms ease, border-color 150ms ease;
-}
-
-.all-sources-item:hover {
-  border-color: var(--border-default);
-  background: var(--surface-hover);
-}
-
-.all-sources-item.active {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border-subtle));
-  background: var(--accent-dim);
-}
-
-.all-sources-icon {
-  display: grid;
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--surface-hover);
-  color: var(--accent);
-}
-
-.all-sources-copy {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.all-sources-copy strong {
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.all-sources-copy span {
-  color: var(--text-tertiary);
-  font-size: 10px;
-}
-
-.all-sources-check {
-  width: 16px;
-  color: var(--accent);
-  font-size: 14px;
-  font-weight: 700;
-}
-
 .site-list {
   flex: 1;
   overflow-y: auto;
@@ -1102,8 +1039,161 @@ button:disabled {
   align-items: center;
   gap: 8px;
   flex: 1;
-  max-width: 680px;
+  max-width: 760px;
   margin-left: auto;
+}
+
+.search-source-picker-button {
+  height: 34px;
+  max-width: 176px;
+  flex: 0 1 auto;
+  gap: 7px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+  background: var(--surface-control);
+}
+
+.search-source-picker-button:hover,
+.search-source-picker-button[aria-expanded='true'] {
+  border-color: var(--border-default);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.search-source-picker-prefix {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 10px;
+}
+
+.search-source-picker-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.search-source-menu {
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(330px, calc(100vw - 32px));
+  max-height: min(480px, calc(100vh - 90px));
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface-panel);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 38%), 0 2px 10px rgb(0 0 0 / 18%);
+}
+
+.search-source-menu-header {
+  padding: 18px 18px 13px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.search-source-menu-header h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.search-source-menu-header p {
+  margin: 5px 0 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-source-menu-options {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.search-source-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  margin: 2px 0;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.search-source-option:hover {
+  background: var(--surface-hover);
+}
+
+.search-source-option.selected {
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: var(--accent-dim);
+  color: var(--text-primary);
+}
+
+.search-source-option-icon {
+  display: grid;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--surface-control);
+  color: var(--accent);
+}
+
+.search-source-option-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.search-source-option-copy strong {
+  overflow: hidden;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-source-option-copy > span {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-source-option-check {
+  flex: 0 0 16px;
+  width: 16px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.search-source-menu-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .search-field {
