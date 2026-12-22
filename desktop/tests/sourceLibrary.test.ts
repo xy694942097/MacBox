@@ -45,6 +45,12 @@ function prefs(overrides: Partial<SourceLibraryPreferences> = {}): SourceLibrary
 }
 
 describe('SourceLibraryPreferences', () => {
+  it('defaults fresh preferences to availability and respects persisted sort modes', () => {
+    expect(defaultSourceLibraryPreferences().sortMode).toBe('availability')
+    expect(normalizeSourceLibraryPreferences({ sortMode: 'manual' }).sortMode).toBe('manual')
+    expect(normalizeSourceLibraryPreferences({ sortMode: 'name' }).sortMode).toBe('name')
+  })
+
   it('falls back to defaults for missing or invalid persisted values', () => {
     expect(normalizeSourceLibraryPreferences(undefined)).toEqual(defaultSourceLibraryPreferences())
     const normalized = normalizeSourceLibraryPreferences({
@@ -63,7 +69,7 @@ describe('SourceLibraryPreferences', () => {
     expect(normalized.hiddenSiteIds).toEqual(['s1'])
     expect(normalized.hiddenRepoIds).toEqual(['child-a'])
     expect(normalized.collapsedRepoIds).toEqual([])
-    expect(normalized.sortMode).toBe('manual')
+    expect(normalized.sortMode).toBe('availability')
     expect(normalized.siteOrderByRepo).toEqual({ preset: ['s2', 's1'] })
     expect(normalized.appearanceMode).toBe('system')
     expect(normalized.accentTheme).toBe('blue')
@@ -348,6 +354,20 @@ describe('SourceLibraryQuery', () => {
       prefs({ sortMode: 'availability' })
     )
     expect(byAvailability.map((site) => site.isSupported)).toEqual([true, false])
+  })
+
+  it('sorts green OK statuses before supported non-OK and unsupported sites', () => {
+    const statusSites: LibrarySiteDescriptor[] = [
+      { id: 'unsupported', configId: 'preset', configName: '预置', name: 'Unsupported', key: '', api: '', isSupported: false, statusOk: false },
+      { id: 'disabled-js', configId: 'preset', configName: '预置', name: 'Disabled JS', key: '', api: '', isSupported: true, statusOk: false },
+      { id: 'cloud', configId: 'preset', configName: '预置', name: 'Cloud', key: '', api: '', isSupported: true, statusOk: false },
+      { id: 'huya', configId: 'preset', configName: '预置', name: 'Huya', key: '', api: '', isSupported: true, statusOk: true },
+      { id: 'js', configId: 'preset', configName: '预置', name: 'JS', key: '', api: '', isSupported: true, statusOk: true },
+      { id: 'cms', configId: 'preset', configName: '预置', name: 'CMS', key: '', api: '', isSupported: true, statusOk: true }
+    ]
+    expect(
+      SourceLibraryQuery.ordered(statusSites, 'preset', prefs({ sortMode: 'availability' })).map((site) => site.id)
+    ).toEqual(['cms', 'huya', 'js', 'cloud', 'disabled-js', 'unsupported'])
   })
 
   it('moves a visible site relative to its visible neighbor without disturbing filtered sites', () => {
