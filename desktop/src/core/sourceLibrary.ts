@@ -1,3 +1,5 @@
+import type { SiteCompatibility } from './tvbox'
+
 /**
  * Pure source-library presentation helpers ported from MacBoxCore/SourceLibrary.swift.
  * This module has no Electron, React or filesystem dependencies so the same
@@ -9,6 +11,15 @@ export type SiteSortMode = 'manual' | 'name' | 'availability'
 export type SiteMoveDirection = 'up' | 'down'
 export type AppAppearanceMode = 'system' | 'light' | 'dark'
 export type AppAccentTheme = 'blue' | 'violet' | 'teal' | 'amber'
+
+/** Green/OK sidebar status, shared by badge styling and availability sorting. */
+export function isSiteStatusOk(site: { compatibility: SiteCompatibility; spiderEnabled?: boolean }): boolean {
+  return (
+    site.compatibility.kind === 'appleCMSJSON' ||
+    site.compatibility.kind === 'huyaLive' ||
+    (site.compatibility.kind === 'jsSpider' && Boolean(site.spiderEnabled))
+  )
+}
 
 export const CONFIG_ALIAS_MAX_LENGTH = 80
 
@@ -39,7 +50,7 @@ export function defaultSourceLibraryPreferences(): SourceLibraryPreferences {
     hiddenSiteIds: [],
     hiddenRepoIds: [],
     collapsedRepoIds: [],
-    sortMode: 'manual',
+    sortMode: 'availability',
     siteOrderByRepo: {},
     appearanceMode: 'system',
     accentTheme: 'blue',
@@ -189,6 +200,8 @@ export interface LibrarySiteDescriptor {
   key: string
   api: string
   isSupported: boolean
+  /** Green/OK display status; legacy descriptors without it fall back to isSupported for sorting. */
+  statusOk?: boolean
   /** False for a recognized JS Spider until the user explicitly enables that source. */
   isSelectable?: boolean
 }
@@ -477,6 +490,9 @@ function ordered(
       })
     case 'availability':
       return [...descriptors].sort((lhs, rhs) => {
+        const lhsStatusOk = lhs.statusOk ?? lhs.isSupported
+        const rhsStatusOk = rhs.statusOk ?? rhs.isSupported
+        if (lhsStatusOk !== rhsStatusOk) return lhsStatusOk ? -1 : 1
         if (lhs.isSupported !== rhs.isSupported) return lhs.isSupported ? -1 : 1
         if (lhs.name !== rhs.name) return compareNames(lhs.name, rhs.name)
         return lhs.id < rhs.id ? -1 : lhs.id > rhs.id ? 1 : 0

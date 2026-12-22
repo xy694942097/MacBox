@@ -12,6 +12,7 @@ import {
   SourceLibraryQuery,
   buildSidebarGroups,
   effectiveSiteFilter,
+  isSiteStatusOk,
   sidebarFilterCounts
 } from '../../../core/sourceLibrary'
 import { compatibilityBadgeText, compatibilitySummaryText } from '../../../core/tvbox'
@@ -42,10 +43,7 @@ const SORT_OPTIONS: Array<{ mode: SiteSortMode; label: string }> = [
 ]
 
 function siteBadgeClass(site: SiteView): string {
-  if (site.compatibility.kind === 'appleCMSJSON' || site.compatibility.kind === 'huyaLive') return 'badge ok'
-  if (site.compatibility.kind === 'woggCloud' || (site.compatibility.kind === 'jsSpider' && !site.spiderEnabled)) return 'badge warn'
-  if (site.compatibility.kind === 'jsSpider') return 'badge ok'
-  return 'badge bad'
+  return isSiteStatusOk(site) ? 'badge ok' : 'badge bad'
 }
 
 function groupVisibleKey(group: SidebarSiteGroup): string {
@@ -74,7 +72,8 @@ export function Sidebar({
         name: site.name,
         key: site.key,
         api: site.api,
-        isSupported: site.compatibility.kind !== 'unsupported'
+        isSupported: site.compatibility.kind !== 'unsupported',
+        statusOk: isSiteStatusOk(site)
       })),
     [bootstrap.sites]
   )
