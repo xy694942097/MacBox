@@ -24,11 +24,14 @@ export interface PlaybackLoadRequest {
   volume?: number
   muted?: boolean
   forwardBufferSeconds?: number
+  /** Live streams have no seekable timeline; the engine disables seek and rate. */
+  isLive?: boolean
 }
 
 export interface PlaybackSnapshot {
   engineId: string
   state: PlaybackState
+  isLive: boolean
   currentTime: number
   duration: number
   volume: number
@@ -76,8 +79,8 @@ export const PLANNED_MPV_CAPABILITIES: PlaybackEngineCapabilities = {
   available: false,
   directFormats: [],
   notes: [
-    '后续阶段通过 libmpv 原生嵌入或受控 mpv 进程支持 MKV/ASS/FLV 等格式',
-    '当前第一阶段未接入 libmpv，界面不会将 MKV/ASS 标记为可播放'
+    '后续阶段通过 libmpv 原生嵌入或受控 mpv 进程支持 MKV/ASS 等格式',
+    '当前阶段未接入 libmpv，界面不会将 MKV/ASS 标记为可播放'
   ],
-  unavailableReason: 'libmpv 引擎尚未接入，当前仅提供 HTML5 + hls.js 播放 MP4/M3U8'
+  unavailableReason: 'libmpv 引擎尚未接入，当前提供 HTML5 + hls.js + mpegts.js 播放 MP4/M3U8/FLV'
 }

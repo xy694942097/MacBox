@@ -108,13 +108,13 @@ export const PLAYBACK_CAPABILITIES: PlaybackCapabilities = {
   html5: {
     available: true,
     hlsJs: true,
-    formats: ['mp4', 'm3u8']
+    formats: ['mp4', 'm3u8', 'flv']
   },
   libmpv: {
     available: false,
     planned: true,
     reason:
-      '当前使用 HTML5 + hls.js 播放 MP4/M3U8；libmpv 原生嵌入入口已预留但尚未接入，MKV/ASS/FLV 等格式当前明确不支持。'
+      '当前使用 HTML5 + hls.js + mpegts.js 播放 MP4/M3U8/FLV；libmpv 原生嵌入入口已预留但尚未接入，MKV/ASS 等格式当前明确不支持。'
   }
 }
 
@@ -564,7 +564,9 @@ export class StateStore {
           id,
           configId: config.id,
           name: site.name,
-          searchable: site.searchable,
+          // The native Huya adapter implements public room search itself, so the
+          // rule's own `searchable` flag (the drpy2 rule has no search) does not hide it.
+          searchable: site.searchable || site.compatibility.kind === 'huyaLive',
           isSupported:
             isSupportedSite(site) &&
             (site.compatibility.kind !== 'jsSpider' || this.isSpiderEnabled(id))

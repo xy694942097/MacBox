@@ -15,7 +15,7 @@ import {
   resolveMediaURL,
   type MediaFormat
 } from '../../../core/media'
-import { huyaEpisodeRoom } from '../../../core/huya'
+import { huyaEpisodeFormat, huyaEpisodeRoom } from '../../../core/huya'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { DanmakuResult } from '../../../core/danmaku'
 import type { AliyunTransferChallengeView, ResolvedPlaybackView, SiteView } from '../../../shared/ipc'
@@ -79,6 +79,37 @@ function formatFileSize(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
   return `${Math.ceil(bytes / 1024)} KB`
+}
+
+// Live playback follows Box's live controller behavior: on failure re-resolve a
+// fresh temporary URL for the current line, switch to the next line once that
+// line keeps failing, and wrap around when the list is exhausted. The budget is
+// bounded so a dead room cannot loop forever, and it is restored once the
+// stream actually plays again.
+const MAX_LIVE_AUTO_STEPS = 6
+const SAME_LINE_RETRIES = 2
+const LIVE_RETRY_DELAY_MS = 1200
+
+interface LineRef {
+  sourceIndex: number
+  episodeIndex: number
+}
+
+function nextLiveLine(
+  detail: CMSVideoDetail,
+  sourceIndex: number,
+  episodeIndex: number
+): LineRef | undefined {
+  const flat: LineRef[] = []
+  detail.playSources.forEach((item, si) => {
+    item.episodes.forEach((_episode, ei) => flat.push({ sourceIndex: si, episodeIndex: ei }))
+  })
+  if (flat.length === 0) return undefined
+  const current = flat.findIndex(
+    (item) => item.sourceIndex === sourceIndex && item.episodeIndex === episodeIndex
+  )
+  if (current < 0) return flat[0]
+  return flat[(current + 1) % flat.length]
 }
 
 export function PlayerView({
@@ -242,7 +273,8 @@ export function PlayerView({
       playbackRate: preferences.playbackRate,
       volume: preferences.volume,
       muted: preferences.muted,
-      forwardBufferSeconds: preferences.forwardBufferSeconds
+      forwardBufferSeconds: preferences.forwardBufferSeconds,
+      isLive: info.isLive
     })
     await engine.play()
   }, [engine])
@@ -300,6 +332,52 @@ export function PlayerView({
   useEffect(() => {
     engine.setForwardBufferSeconds(playbackPreferences.forwardBufferSeconds)
   }, [engine, playbackPreferences.forwardBufferSeconds])
+
+  // Declared before the effects below: the keyboard handler closes over these,
+  // and it is registered even on renders that return early without an episode.
+  const isHuya = site.compatibility.kind === 'huyaLive'
+  const isLiveStream = Boolean(resolvedInfo?.isLive || snapshot.isLive || isHuya)
+
+  // Bounded automatic line switching for live streams.
+  const autoStepRef = useRef(0)
+  const lineFailuresRef = useRef(0)
+  const autoNavRef = useRef(false)
+  const advanceTimerRef = useRef<number | null>(null)
+  const onNavigateRef = useRef(onNavigate)
+  onNavigateRef.current = onNavigate
+  const [autoStep, setAutoStep] = useState(0)
+
+  const clearAdvanceTimer = useCallback(() => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current)
+      advanceTimerRef.current = null
+    }
+  }, [])
+
+  const scheduleLiveAdvance = useCallback(() => {
+    if (!isHuya) return
+    if (autoStepRef.current >= MAX_LIVE_AUTO_STEPS) return
+    // Measured Huya CDNs answer intermittently with 403, so re-resolving the same
+    // line usually recovers; only move on after repeated failures on that line.
+    const retrySameLine = lineFailuresRef.current < SAME_LINE_RETRIES
+    const next = retrySameLine
+      ? { sourceIndex: safeSourceIndex, episodeIndex: safeEpisodeIndex }
+      : nextLiveLine(detail, safeSourceIndex, safeEpisodeIndex)
+    if (!next) return
+    clearAdvanceTimer()
+    advanceTimerRef.current = window.setTimeout(() => {
+      advanceTimerRef.current = null
+      autoStepRef.current += 1
+      autoNavRef.current = true
+      lineFailuresRef.current = retrySameLine ? lineFailuresRef.current + 1 : 0
+      setAutoStep(autoStepRef.current)
+      if (retrySameLine) {
+        setRetryToken((value) => value + 1)
+      } else {
+        onNavigateRef.current(next.sourceIndex, next.episodeIndex)
+      }
+    }, LIVE_RETRY_DELAY_MS)
+  }, [isHuya, detail, safeSourceIndex, safeEpisodeIndex, clearAdvanceTimer])
 
   useEffect(() => {
     const host = hostRef.current
@@ -480,10 +558,40 @@ export function PlayerView({
     setResolvedInfo(null)
     setResolving(false)
     setCleanupMessage(undefined)
+    // A manual selection (or manual retry) restores the full auto-switch budget;
+    // an automatic switch keeps consuming it.
+    if (autoNavRef.current) {
+      autoNavRef.current = false
+    } else {
+      autoStepRef.current = 0
+      lineFailuresRef.current = 0
+      setAutoStep(0)
+    }
     const needsResolution =
       isWoggEpisode(episode.rawURL) ||
       site.compatibility.kind === 'huyaLive' ||
       site.compatibility.kind === 'jsSpider'
+    // Watch this attempt only: `armed` skips the snapshot replayed on subscribe,
+    // and `cancelled` drops events that arrive after the selection changed.
+    // A live stream that reaches `ended` is also a failure: public live URLs are
+    // temporary, so the line must be re-resolved instead of staying stopped.
+    let armed = false
+    const unsubscribe = engine.subscribe((next) => {
+      if (cancelled) return
+      if (!armed) {
+        armed = true
+        return
+      }
+      if (next.state === 'playing') {
+        // A stream that plays again restores the full recovery budget.
+        autoStepRef.current = 0
+        lineFailuresRef.current = 0
+        return
+      }
+      if (next.state === 'error' || (isHuya && next.state === 'ended')) {
+        scheduleLiveAdvance()
+      }
+    })
     const run = async () => {
       try {
         if (needsResolution) {
@@ -540,7 +648,10 @@ export function PlayerView({
             message = `${message}；临时副本清理失败：${toErrorMessage(cleanupError)}`
           }
         }
-        if (!cancelled && generation === playbackGenerationRef.current) setLocalError(message)
+        if (!cancelled && generation === playbackGenerationRef.current) {
+          setLocalError(message)
+          scheduleLiveAdvance()
+        }
       } finally {
         if (!cancelled && generation === playbackGenerationRef.current) setResolving(false)
       }
@@ -552,6 +663,8 @@ export function PlayerView({
       const pending = transferChallengeRef.current
       transferChallengeRef.current = null
       if (pending) void window.macbox.cloudCancelAliyunTransfer(pending.challengeID).catch(() => undefined)
+      unsubscribe()
+      clearAdvanceTimer()
     }
   }, [
     engine,
@@ -817,12 +930,16 @@ export function PlayerView({
           togglePlay()
           break
         case 'ArrowLeft':
-          event.preventDefault()
-          engine.seekBy(-10)
+          if (!isLiveStream) {
+            event.preventDefault()
+            engine.seekBy(-10)
+          }
           break
         case 'ArrowRight':
-          event.preventDefault()
-          engine.seekBy(10)
+          if (!isLiveStream) {
+            event.preventDefault()
+            engine.seekBy(10)
+          }
           break
         case 'ArrowUp':
           event.preventDefault()
@@ -880,10 +997,14 @@ export function PlayerView({
     )
   }
 
-  const isHuya = site.compatibility.kind === 'huyaLive'
   const isWogg = isWoggEpisode(episode.rawURL)
   const format: MediaFormat =
-    resolvedInfo?.format ?? (isHuya ? { kind: 'm3u8' } : isWogg ? { kind: 'httpOther' } : classifyMediaURL(episode.rawURL))
+    resolvedInfo?.format ??
+    (isHuya
+      ? (huyaEpisodeFormat(episode.rawURL) ?? { kind: 'flv' })
+      : isWogg
+        ? { kind: 'httpOther' }
+        : classifyMediaURL(episode.rawURL))
   const errorText = snapshot.error ?? localError
   const statusText =
     errorText ?? (transferChallenge ? '等待你确认是否创建临时副本' : resolving ? '正在准备播放…' : STATE_LABELS[snapshot.state])
@@ -957,8 +1078,11 @@ export function PlayerView({
       )}
 
       {isHuya && errorText && (
-        <div className="banner warn">
-          应用内直播未能播放。<a href={`https://www.huya.com/${detail.summary.id}`} target="_blank" rel="noreferrer">在虎牙官网观看</a>
+        <div className="banner warn" data-testid="huya-live-error">
+          {autoStep >= MAX_LIVE_AUTO_STEPS
+            ? `已自动重试 ${autoStep} 次仍未播放成功，可手动切换线路后重试。`
+            : '当前直播线路播放失败，正在自动重新解析地址并切换线路…'}{' '}
+          <a href={`https://www.huya.com/${detail.summary.id}`} target="_blank" rel="noreferrer">在虎牙官网观看</a>
         </div>
       )}
 
@@ -1012,29 +1136,40 @@ export function PlayerView({
             onFocus={handleControlsFocus}
             onBlur={handleControlsBlur}
           >
-            <div className="seek-row">
-              <span className="time-label" data-testid="current-time">
-                {formatTime(snapshot.currentTime)}
-              </span>
-              <div className="seek-slider-wrap" style={seekStyle}>
-                <div className="seek-track" aria-hidden="true" data-testid="seek-track">
-                  {bufferedRanges.map((range) => (
-                    <span
-                      key={`${range.startPercent}-${range.endPercent}`}
-                      className="seek-buffered-range"
-                      style={{
-                        left: `${range.startPercent}%`,
-                        width: `${range.endPercent - range.startPercent}%`
-                      }}
-                      data-testid="seek-buffered-range"
-                      data-start-percent={range.startPercent}
-                      data-end-percent={range.endPercent}
-                    />
-                  ))}
-                  <span className="seek-played" data-testid="seek-played" />
-                </div>
-                <input
-                  className="seek-slider"
+            {isLiveStream ? (
+              <div className="live-row" data-testid="live-row">
+                <span className="live-pill" data-testid="live-badge">
+                  <span className="live-dot" aria-hidden="true" />
+                  直播
+                </span>
+                <span className="time-label" data-testid="current-time">
+                  {formatTime(snapshot.currentTime)}
+                </span>
+              </div>
+            ) : (
+              <div className="seek-row">
+                <span className="time-label" data-testid="current-time">
+                  {formatTime(snapshot.currentTime)}
+                </span>
+                <div className="seek-slider-wrap" style={seekStyle}>
+                  <div className="seek-track" aria-hidden="true" data-testid="seek-track">
+                    {bufferedRanges.map((range) => (
+                      <span
+                        key={`${range.startPercent}-${range.endPercent}`}
+                        className="seek-buffered-range"
+                        style={{
+                          left: `${range.startPercent}%`,
+                          width: `${range.endPercent - range.startPercent}%`
+                        }}
+                        data-testid="seek-buffered-range"
+                        data-start-percent={range.startPercent}
+                        data-end-percent={range.endPercent}
+                      />
+                    ))}
+                    <span className="seek-played" data-testid="seek-played" />
+                  </div>
+                  <input
+                    className="seek-slider"
                   type="range"
                   min={0}
                   max={duration}
@@ -1044,9 +1179,10 @@ export function PlayerView({
                   aria-label="播放进度"
                   data-testid="seek-slider"
                 />
+                </div>
+                <span className="time-label time-duration">{formatTime(snapshot.duration)}</span>
               </div>
-              <span className="time-label time-duration">{formatTime(snapshot.duration)}</span>
-            </div>
+            )}
             <div className="controls-row">
               <div className="transport-controls">
                 <button
@@ -1054,22 +1190,24 @@ export function PlayerView({
                   className="player-btn"
                   disabled={safeEpisodeIndex <= 0}
                   onClick={() => changeEpisode(-1)}
-                  title="上一集（[）"
-                  aria-label="上一集"
+                  title={isHuya ? '上一条线路（[）' : '上一集（[）'}
+                  aria-label={isHuya ? '上一条线路' : '上一集'}
                   data-testid="prev-episode"
                 >
                   <Icon name="chevron-left" size={17} />
                 </button>
-                <button
-                  type="button"
-                  className="player-btn"
-                  onClick={() => engine.seekBy(-10)}
-                  title="快退 10 秒（←）"
-                  aria-label="快退 10 秒"
-                  data-testid="seek-back"
-                >
-                  <Icon name="skip-back" size={15} />
-                </button>
+                {!isLiveStream && (
+                  <button
+                    type="button"
+                    className="player-btn"
+                    onClick={() => engine.seekBy(-10)}
+                    title="快退 10 秒（←）"
+                    aria-label="快退 10 秒"
+                    data-testid="seek-back"
+                  >
+                    <Icon name="skip-back" size={15} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="player-btn primary-icon"
@@ -1080,23 +1218,25 @@ export function PlayerView({
                 >
                   <Icon name={playing ? 'pause' : 'play'} size={18} />
                 </button>
-                <button
-                  type="button"
-                  className="player-btn"
-                  onClick={() => engine.seekBy(10)}
-                  title="快进 10 秒（→）"
-                  aria-label="快进 10 秒"
-                  data-testid="seek-forward"
-                >
-                  <Icon name="skip-forward" size={15} />
-                </button>
+                {!isLiveStream && (
+                  <button
+                    type="button"
+                    className="player-btn"
+                    onClick={() => engine.seekBy(10)}
+                    title="快进 10 秒（→）"
+                    aria-label="快进 10 秒"
+                    data-testid="seek-forward"
+                  >
+                    <Icon name="skip-forward" size={15} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="player-btn"
                   disabled={safeEpisodeIndex >= source.episodes.length - 1}
                   onClick={() => changeEpisode(1)}
-                  title="下一集（]）"
-                  aria-label="下一集"
+                  title={isHuya ? '下一条线路（]）' : '下一集（]）'}
+                  aria-label={isHuya ? '下一条线路' : '下一集'}
                   data-testid="next-episode"
                 >
                   <Icon name="chevron-right" size={17} />
@@ -1105,7 +1245,7 @@ export function PlayerView({
                   type="button"
                   className="player-btn subtle"
                   onClick={() => setRetryToken((value) => value + 1)}
-                  title="重新加载"
+                  title={isLiveStream ? '刷新直播流' : '重新加载'}
                   aria-label="重试"
                   data-testid="retry"
                 >
@@ -1160,24 +1300,26 @@ export function PlayerView({
                 >
                   +
                 </button>
-                <select
-                  className="rate-select"
-                  value={snapshot.playbackRate}
-                  onChange={(event) => {
-                    const playbackRate = Number(event.target.value)
-                    engine.setRate(playbackRate)
-                    onUpdatePlaybackPreferences({ playbackRate })
-                  }}
-                  aria-label="倍速"
-                  title="播放速度"
-                  data-testid="rate-select"
-                >
-                  {PLAYBACK_RATE_OPTIONS.map((rate) => (
-                    <option key={rate} value={rate}>
-                      {rate}x
-                    </option>
-                  ))}
-                </select>
+                {!isLiveStream && (
+                  <select
+                    className="rate-select"
+                    value={snapshot.playbackRate}
+                    onChange={(event) => {
+                      const playbackRate = Number(event.target.value)
+                      engine.setRate(playbackRate)
+                      onUpdatePlaybackPreferences({ playbackRate })
+                    }}
+                    aria-label="倍速"
+                    title="播放速度"
+                    data-testid="rate-select"
+                  >
+                    {PLAYBACK_RATE_OPTIONS.map((rate) => (
+                      <option key={rate} value={rate}>
+                        {rate}x
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   className={`player-btn danmaku-toggle${playbackPreferences.danmakuEnabled ? ' active' : ''}`}
@@ -1205,10 +1347,12 @@ export function PlayerView({
               <span>
                 <kbd>空格</kbd> 播放/暂停
               </span>
-              <span>
-                <kbd>←</kbd>
-                <kbd>→</kbd> 快退/快进 10s
-              </span>
+              {!isLiveStream && (
+                <span>
+                  <kbd>←</kbd>
+                  <kbd>→</kbd> 快退/快进 10s
+                </span>
+              )}
               <span>
                 <kbd>↑</kbd>
                 <kbd>↓</kbd> 音量
@@ -1218,7 +1362,7 @@ export function PlayerView({
               </span>
               <span>
                 <kbd>[</kbd>
-                <kbd>]</kbd> 选集
+                <kbd>]</kbd> {isHuya ? '切换线路' : '选集'}
               </span>
               <span>
                 <kbd>D</kbd> 弹幕
@@ -1253,7 +1397,7 @@ export function PlayerView({
 
           <div className="player-info-row">
             <div className="player-info-label-row">
-              <span className="player-info-label">选集</span>
+              <span className="player-info-label">{isHuya ? 'CDN 线路' : '选集'}</span>
               <span className="player-info-count">{source.episodes.length}</span>
             </div>
             <EpisodeGrid
@@ -1262,7 +1406,9 @@ export function PlayerView({
               selectedEpisodeIndex={safeEpisodeIndex}
               getPresentation={(item) => {
                 const itemWogg = isWoggEpisode(item.rawURL)
-                const itemFormat: MediaFormat = isHuya ? { kind: 'm3u8' } : classifyMediaURL(item.rawURL)
+                const itemFormat: MediaFormat = isHuya
+                  ? (huyaEpisodeFormat(item.rawURL) ?? { kind: 'flv' })
+                  : classifyMediaURL(item.rawURL)
                 const playable = itemWogg || itemFormat.kind !== 'unsupported'
                 return {
                   playable,

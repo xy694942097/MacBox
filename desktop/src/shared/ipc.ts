@@ -211,6 +211,7 @@ export interface ResolvedPlaybackView {
   url: string
   format: MediaFormat
   qualityLabel: string
+  isLive?: boolean
   resolution?: string
   width?: number
   height?: number

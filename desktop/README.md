@@ -20,17 +20,42 @@ Electron + React + TypeScript 桌面版：在原有 SwiftUI 原型基础上迁�
 
 ## 虎牙直播
 
-已有配置中 `type=3`、`api=./libs/js/drpy2.min.js`、`ext=./libs/js/虎牙直播.js` 的站点使用内置 TypeScript 适配器。启动时会重新识别旧条目。它与预置的「虎牙采集」点播站分开，不执行远程 JS 或 JAR。
+已有配置中 `type=3`、`api` 指向 `drpy2.min.js`、`ext` 指向 `虎牙直播.js` / `虎牙.js` 的站点使用内置 TypeScript 适配器，启动时会重新识别旧条目。它与预置的「虎牙采集」点播站分开，不执行远程 JS 或 JAR。
 
-支持热门房间、六个分类、分页、详情与「在虎牙官网观看」。仅对免费开播房间提供可选的应用内 HLS 尝试。列表使用虎牙网页 LiveList，详情和点击播放时分别读取 profileRoom。只使用响应自带的虎牙 HLS 地址并升级为 HTTPS，原样保留查询串。临时地址不进入详情或应用缓存。无 HLS、访问受限或仅有 FLV 时请使用[官方观看方式](https://help.huya.com/153)。
+详情页保留「在虎牙官网观看」外链入口，应用内播放失败时也会提示该入口。
 
-2026-12-21 的隔离 Electron 实测中，英雄联盟分类返回 120 个房间，房间 518518 的主清单返回 200，下游 CDN 返回 403，未成功起播。网页接口可能调整。参考了 [Simple Live 的虎牙适配器](https://github.com/xiaoyaocz/dart_simple_live/blob/master/simple_live_core/lib/src/huya_site.dart)（[GPL-3.0](https://github.com/xiaoyaocz/dart_simple_live/blob/master/LICENSE)）的分类和房间模型，独立实现，未移植其播放授权逻辑或引入依赖。
+技术路线与 Box 一致：源负责找流，点击播放时才动态解析地址，再按协议交给播放层。
+
+- 列表：虎牙网页 LiveList，11 个分类 + 分页；搜索走虎牙公开搜索接口。原生适配器自带搜索，因此不受规则自身 `searchable` 标记影响。
+- 详情：`profileRoom`，仅保留免费且开播中的房间；付费/一起看 VIP 房间直接拒绝。
+- 线路：把 `stream.hls.multiLine` 与 `stream.flv.multiLine` 的每条 CDN 线路各映射为一个「选集」，地址原样保留查询串并升级 HTTPS，不进入详情或缓存。HLS 线路排在前面，非 TX 的 HLS 优先。
+- 播放：HLS 走 `hls.js`，HTTP-FLV 走 `mpegts.js`（Apache-2.0）转封装到 MSE。
+- 直播控制：隐藏进度条、快进快退与倍速，只保留播放/暂停、音量、全屏、换线与刷新。
+- 失败恢复：出错或直播流提前结束时，先重新解析当前线路的临时地址，连续失败再换下一条线路，线路耗尽回到第一条；总次数有上限，实际播放恢复后重置预算。
+
+不实现签名：不重算 `wsSecret`/`wsTime`，不把 FLV 地址改写成 HLS，也不绕过登录、付费、地域或防盗链。
+
+2026-12-22 隔离 Electron 实测（真实虎牙房间，短时起播，未下载或再分发内容）：
+
+| 项目 | 结果 |
+|---|---|
+| 列表 / 分类 | 英雄联盟分类返回 120 个房间，11 个分类可用 |
+| 搜索「姿态」 | 返回 6 个房间，全部命中关键词 |
+| HLS 起播 | 火山线路 1280×720，12 秒内 11 个采样在播，最长连续解码推进 5 秒 |
+| HLS 间歇 403 | 阿里线路首次 403，自动重新解析并切到火山线路后恢复 |
+| FLV 起播 | 阿里线路 2560×1440 可解码，但约 2.5 秒后服务端结束响应 |
+| 直播 UI | 直播标记存在，无进度条、无倍速 |
+
+已知限制：虎牙接口返回的 FLV 直链不是可持续直播流——服务端在约 0.4–0.5 秒内发完 0.5–2.3 MB 后结束 chunked 响应，所以 FLV 线路只能起播约 2 秒；可持续观看请用 HLS 线路。CDN 会间歇性返回 403（HLS 清单、level 与 FLV 均有），依赖上面的自动重试与换线恢复。网页接口可能调整。
+
+参考了 [Simple Live 的虎牙适配器](https://github.com/xiaoyaocz/dart_simple_live/blob/master/simple_live_core/lib/src/huya_site.dart)（[GPL-3.0](https://github.com/xiaoyaocz/dart_simple_live/blob/master/LICENSE)）的分类和房间模型，独立实现，未移植其播放授权逻辑或引入依赖。
 
 ## 技术选型
 
 - Electron `45.8.2`（`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`）
 - `electron-vite 6` + Vite 8 + React 19 + TypeScript 5.9
 - `hls.js 1.7.4`（HTML5 Video 播放 HLS）
+- `mpegts.js 1.8.2`（HTTP-FLV 转封装到 MSE，Apache-2.0）
 - `qrcode 1.5.4`（MIT，renderer 本地把瞬时官方登录 URL 渲染为 PNG data URL 二维码；不落盘、不展示原始内容）
 - `quickjs-emscripten 0.31.0`（MIT，main 进程独立 QuickJS/WASM runtime；承载逐源授权的 type=3 JS Spider）
 - `electron-builder 26`（macOS zip / Windows x64 zip 配置）
@@ -133,8 +158,8 @@ desktop/
 
 当前选用 **HTML5 `<video>` + hls.js**，通过 `PlaybackEngine` 接口与界面隔离：
 
-- 支持：直链 MP4/M4V/MOV、HLS（M3U8 via hls.js / 原生 HLS）。
-- 明确不支持且不伪装：MKV、FLV、AVI、TS、WebM 等容器；ASS/SSA 等字幕渲染；iframe/HTML 播放页；网页线路在详情页禁用并显示原因。
+- 支持：直链 MP4/M4V/MOV、HLS（M3U8 via hls.js / 原生 HLS）、HTTP-FLV（mpegts.js 转封装到 MSE）。
+- 明确不支持且不伪装：MKV、AVI、TS、WebM 等容器；ASS/SSA 等字幕渲染；iframe/HTML 播放页；网页线路在详情页禁用并显示原因。
 - 云盘公开分享的可播放时长以实际返回的播放列表为准；Item 105 对“不灭钻石”同一集的 `quick_video` 与 `live_transcoding` 实测均为 120 秒，但这不表示所有公开分享都有固定两分钟上限。匿名公开预览不宣称完整正片播放；登录后的单文件临时原画/转存路线按上述独立流程处理。
 - 阿里云盘真实消费者扫码、重启后 safeStorage 恢复和只读身份/根目录列表已验证。登录后解析会先只读尝试 `get_share_link_download_url`；该资源在 Web/Android 请求头及是否携带 `drive_id` 的组合下均返回 HTTP 410，因此当前选集会先进入逐文件临时副本确认，不先加载公开预览。历史 AList 客户端已返回 `AppNotExists`，现按当前维护的 AList QR 工具更新授权入口、应用标识、回调和换票服务。第 01 集真实验收已自然播放至 121.02 秒，120 秒后收到 603000 字节媒体数据，原画总大小三次均为 559741579 字节，实际时长 1424.21 秒、解码 1920×1080（不是 4K）；本轮新副本已回读 `notFound`，根目录/回收站无匹配残留。33 项聚焦测试与 typecheck/build 通过。
 - libmpv 后续接口与路线调研、实际验证结果见 [`docs/playback-engine.md`](docs/playback-engine.md)。
@@ -191,7 +216,7 @@ CI：`.github/workflows/desktop-build.yml` 配置了 `macos-latest` 与 `windows
 - Wogg 源站可能按网络环境返回 Cloudflare 访问校验，MacBox 不绕过；Item 95 已在当前正常网络下完成“不灭钻石”真实搜索、阿里云盘 39 集列表和 HTML5 官方试看起播。夸克公开分享预览时长限制登录不会绕过。
 - 夸克真实扫码、`safeStorage` 跨重启与只读列表已在 Item 89 的隔离环境验证；统一设置中心的云盘面板复用实现。正式安装后仍需用户重新扫码建立本机会话。
 - 不实现持久化、后台或任意文件转存授权；逐文件确认的原画路线只处理当前文件，每次清理只针对本会话新副本。早期版本同款 Open/AList 原画链路已完成真实超过两分钟、后续媒体数据、原文件总字节、实际宽高及新副本删除验收；当时本集实际为 1080p，新逐文件确认实现需对授权 4K 文件另行验收。源码同款 Open/AList 原画链路已完成真实超过两分钟、后续媒体数据、原文件总字节、实际宽高及新副本删除验收；本集实际为 1080p，4K 仍需以其他 4K 文件的真实解码宽高单独验证。
-- 未接入 libmpv，MKV/ASS/FLV 等格式当前明确不支持；无外挂字幕/音轨切换 UI。
+- 未接入 libmpv，MKV/ASS 等格式当前明确不支持；无外挂字幕/音轨切换 UI。
 - 未实现完整真实源兼容矩阵页面等剩余边缘交互；上一集/下一集在本次真实单集主流程中仅验证了单集禁用状态。
 - Windows 尚未在本机实际运行验证；CI 构建配置已准备但未推送触发。
 - 仅做本机 ad-hoc 签名；未做 Developer ID 签名、公证与自动发布；旧版 SwiftUI 与 `MacBox.xcodeproj` 保持原样。

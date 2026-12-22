@@ -7,11 +7,11 @@
 export type MediaFormat =
   | { kind: 'mp4' }
   | { kind: 'm3u8' }
+  | { kind: 'flv' }
   | { kind: 'httpOther' }
   | { kind: 'unsupported'; reason: string }
 
 const UNSUPPORTED_EXTENSIONS = new Set([
-  'flv',
   'avi',
   'mkv',
   'rmvb',
@@ -36,6 +36,8 @@ export function mediaFormatBadge(format: MediaFormat): string {
       return 'MP4'
     case 'm3u8':
       return 'M3U8'
+    case 'flv':
+      return 'FLV'
     case 'httpOther':
       return 'HTTP'
     case 'unsupported':
@@ -92,13 +94,14 @@ function classifyUrl(url: URL): MediaFormat {
   const ext = pathExtension(url.pathname)
   if (ext === 'mp4' || ext === 'm4v' || ext === 'mov') return { kind: 'mp4' }
   if (ext === 'm3u8') return { kind: 'm3u8' }
+  if (ext === 'flv') return { kind: 'flv' }
   if (UNSUPPORTED_EXTENSIONS.has(ext)) {
-    return { kind: 'unsupported', reason: `当前版本仅支持 MP4 与 M3U8，暂不支持 .${ext} 格式` }
+    return { kind: 'unsupported', reason: `当前版本仅支持 MP4、M3U8 与 FLV，暂不支持 .${ext} 格式` }
   }
   if (ext === 'html' || ext === 'htm') {
     return {
       kind: 'unsupported',
-      reason: '该线路是网页/iframe 播放页，而不是直链视频；当前版本仅支持直链 MP4 与 M3U8，请切换其他线路'
+      reason: '该线路是网页/iframe 播放页，而不是直链视频；当前版本仅支持直链 MP4、M3U8 与 FLV，请切换其他线路'
     }
   }
   return { kind: 'httpOther' }

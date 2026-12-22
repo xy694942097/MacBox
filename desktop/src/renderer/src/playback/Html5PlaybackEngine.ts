@@ -1,18 +1,20 @@
 /**
- * HTML5 <video> + hls.js PlaybackEngine implementation for phase 1.
+ * HTML5 <video> + hls.js + mpegts.js PlaybackEngine implementation.
  *
- * Supported in phase 1:
+ * Supported:
  *  - direct MP4/MOV/M4V over HTTP(S)
  *  - HLS (.m3u8) through hls.js (Chromium MSE) or native HLS when available
+ *  - HTTP-FLV (.flv) through mpegts.js (Chromium MSE transmuxing)
  *
- * Explicitly unsupported in phase 1 (shown as errors, never faked):
- *  - MKV, FLV, AVI, TS, WebM etc. containers
+ * Explicitly unsupported (shown as errors, never faked):
+ *  - MKV, AVI, TS, WebM etc. containers
  *  - ASS/SSA bitmap/styled subtitle rendering (no subtitle layer yet)
  *  - iframe/HTML player pages
  */
 
 import Hls, { ErrorData as HlsErrorData, Events as HlsEvents } from 'hls.js'
 import { readBufferedRanges } from '../../../core/bufferedRanges'
+import mpegts from 'mpegts.js'
 import type { MediaFormat } from '../../../core/media'
 import { clampForwardBufferSeconds } from '../../../core/playbackHistory'
 import {
@@ -24,6 +26,21 @@ import {
 } from './PlaybackEngine'
 
 const LOAD_TIMEOUT_MS = 20_000
+
+function describeFlvError(errorType: string, errorDetail: string, info?: unknown): string {
+  const code =
+    info && typeof info === 'object' && 'code' in info && typeof (info as { code?: unknown }).code === 'number'
+      ? (info as { code: number }).code
+      : undefined
+  const statusSuffix = code ? ` (HTTP ${code})` : ''
+  if (errorType === mpegts.ErrorTypes.NETWORK_ERROR) {
+    return `FLV 网络错误：${errorDetail || '连接中断'}${statusSuffix}`
+  }
+  if (errorType === mpegts.ErrorTypes.MEDIA_ERROR) {
+    return `FLV 解码错误：${errorDetail || '不支持的视频或音频编码'}`
+  }
+  return `FLV 播放错误：${errorDetail || errorType || '未知错误'}${statusSuffix}`
+}
 
 function describeMediaError(mediaError: MediaError | null): string {
   if (!mediaError) return '播放失败：未知媒体错误'
@@ -57,11 +74,12 @@ function describeHlsError(data: HlsErrorData): string {
 
 export class Html5PlaybackEngine implements PlaybackEngine {
   readonly id = 'html5'
-  readonly label = 'HTML5 + hls.js'
+  readonly label = 'HTML5 + hls.js + mpegts.js'
 
   private host: HTMLElement | null = null
   private video: HTMLVideoElement | null = null
   private hls: Hls | null = null
+  private flvPlayer: mpegts.Player | null = null
   private listeners = new Set<(snapshot: PlaybackSnapshot) => void>()
   private currentRequest: PlaybackLoadRequest | null = null
   private pendingSeek: number | null = null
@@ -78,6 +96,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   private snapshotValue: PlaybackSnapshot = {
     engineId: 'html5',
     state: 'idle',
+    isLive: false,
     currentTime: 0,
     duration: 0,
     volume: 1,
@@ -97,10 +116,10 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       engineId: this.id,
       label: this.label,
       available: true,
-      directFormats: ['MP4', 'M4V', 'MOV', 'M3U8'],
+      directFormats: ['MP4', 'M4V', 'MOV', 'M3U8', 'FLV'],
       notes: [
-        '仅支持 Chromium 可解码的 MP4 与 HLS（M3U8）流',
-        'MKV/ASS/FLV/AVI 等容器与字幕渲染不在当前引擎能力内，后续由 libmpv 引擎承载',
+        '支持 Chromium 可解码的 MP4、HLS（M3U8）与 HTTP-FLV 直播/点播流',
+        'MKV/ASS/AVI 等容器与字幕渲染不在当前引擎能力内，后续由 libmpv 引擎承载',
         'iframe/HTML 播放页不支持'
       ]
     }
@@ -157,7 +176,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     video.addEventListener('ratechange', update)
     video.addEventListener('volumechange', update)
     video.addEventListener('error', () => {
-      if (this.hls) return // hls.js reports through its own error event
+      if (this.hls || this.flvPlayer) return // hls.js / mpegts.js report through their own error events
       this.fail(describeMediaError(video.error))
     })
 
@@ -186,11 +205,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     }
   }
 
-  private detachVisual(): void {
-    if (this.visibilityListener) {
-      document.removeEventListener('visibilitychange', this.visibilityListener)
-      this.visibilityListener = null
-    }
+  private destroyTransports(): void {
     if (this.hls) {
       try {
         this.hls.destroy()
@@ -199,6 +214,25 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       }
       this.hls = null
     }
+    if (this.flvPlayer) {
+      try {
+        this.flvPlayer.pause()
+        this.flvPlayer.unload()
+        this.flvPlayer.detachMediaElement()
+        this.flvPlayer.destroy()
+      } catch {
+        // ignore
+      }
+      this.flvPlayer = null
+    }
+  }
+
+  private detachVisual(): void {
+    if (this.visibilityListener) {
+      document.removeEventListener('visibilitychange', this.visibilityListener)
+      this.visibilityListener = null
+    }
+    this.destroyTransports()
     if (this.video) {
       try {
         this.video.pause()
@@ -232,14 +266,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     const video = this.video
     if (!video) throw new Error('播放器尚未挂载')
     // Tear down previous transport.
-    if (this.hls) {
-      try {
-        this.hls.destroy()
-      } catch {
-        // ignore
-      }
-      this.hls = null
-    }
+    this.destroyTransports()
     this.settleLoad(false, new Error('已切换播放地址'))
     this.currentRequest = request
     this.errorMessage = undefined
@@ -270,6 +297,74 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       video.load()
     } catch {
       // ignore
+    }
+
+    if (format.kind === 'flv') {
+      if (!mpegts.isSupported()) {
+        const message = '当前 Chromium 环境不支持 HTTP-FLV 播放（MSE 不可用）'
+        this.fail(message)
+        throw new Error(message)
+      }
+      const isLive = request.isLive ?? true
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (this.flvPlayer === player) {
+            this.destroyTransports()
+            this.fail('FLV 直播流加载超时，请检查网络或切换线路')
+          }
+        }, LOAD_TIMEOUT_MS)
+        this.loadSettle = {
+          resolve: () => resolve(),
+          reject: (error: Error) => reject(error),
+          timer,
+          settled: false
+        }
+        const player = mpegts.createPlayer(
+          {
+            type: 'flv',
+            isLive,
+            cors: true,
+            url: request.url
+          },
+          {
+            enableWorker: false,
+            enableStashBuffer: false,
+            stashInitialSize: 128,
+            liveBufferLatencyChasing: isLive,
+            liveBufferLatencyMaxLatency: 3.5,
+            liveBufferLatencyMinRemain: 0.8
+          }
+        )
+        this.flvPlayer = player
+
+        const cleanupReady = () => {
+          video.removeEventListener('loadedmetadata', onReady)
+          video.removeEventListener('canplay', onReady)
+        }
+        const onReady = () => {
+          if (this.flvPlayer !== player) return
+          cleanupReady()
+          if (this.state === 'loading' || this.state === 'buffering') {
+            this.state = 'ready'
+            this.emit()
+          }
+          this.settleLoad(true)
+        }
+        video.addEventListener('loadedmetadata', onReady)
+        video.addEventListener('canplay', onReady)
+
+        player.on(mpegts.Events.ERROR, (errorType: string, errorDetail: string, info?: unknown) => {
+          if (this.flvPlayer !== player) return
+          cleanupReady()
+          const message = describeFlvError(errorType, errorDetail, info)
+          this.destroyTransports()
+          this.fail(message)
+        })
+
+        player.attachMediaElement(video)
+        player.load()
+      })
+      return
     }
 
     if (format.kind === 'm3u8') {
@@ -392,10 +487,16 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     this.video?.pause()
   }
 
+  private isCurrentStreamLive(video: HTMLVideoElement | null): boolean {
+    if (this.currentRequest?.isLive) return true
+    if (video && video.readyState >= 1 && !Number.isFinite(video.duration)) return true
+    return false
+  }
+
   seek(seconds: number): void {
     this.pendingSeek = null
     const video = this.video
-    if (!video) return
+    if (!video || this.isCurrentStreamLive(video)) return
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined
     let target = Math.max(0, seconds)
     if (duration !== undefined) target = Math.min(duration, target)
@@ -409,7 +510,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
 
   seekBy(deltaSeconds: number): void {
     const video = this.video
-    if (!video) return
+    if (!video || this.isCurrentStreamLive(video)) return
     this.seek((video.currentTime || 0) + deltaSeconds)
   }
 
@@ -431,7 +532,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   }
 
   setRate(rate: number): void {
-    if (!this.video) return
+    if (!this.video || this.isCurrentStreamLive(this.video)) return
     const clamped = Math.min(4, Math.max(0.25, rate))
     this.video.playbackRate = clamped
     this.emit()
@@ -457,6 +558,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       const snapshot: PlaybackSnapshot = {
         engineId: this.id,
         state,
+        isLive: this.isCurrentStreamLive(video),
         currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
         duration: Number.isFinite(video.duration) ? video.duration : 0,
         volume: video.volume,

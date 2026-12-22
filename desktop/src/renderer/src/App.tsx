@@ -95,7 +95,9 @@ export default function App(): JSX.Element {
         id: site.id,
         configId: site.configId,
         name: site.name,
-        searchable: site.searchable,
+        // The native Huya adapter implements public room search itself, so the
+        // rule's own `searchable` flag (the drpy2 rule has no search) does not hide it.
+        searchable: site.searchable || site.compatibility.kind === 'huyaLive',
         isSupported:
           site.compatibility.kind !== 'unsupported' &&
           (site.compatibility.kind !== 'jsSpider' || site.spiderEnabled === true)

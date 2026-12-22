@@ -152,7 +152,7 @@ export function compatibilitySummaryText(compatibility: SiteCompatibility): stri
     case 'appleCMSJSON':
       return `苹果 CMS JSON · ${urlHost(compatibility.baseURL)}`
     case 'huyaLive':
-      return '虎牙公开直播 · HLS'
+      return '虎牙公开直播 · FLV / HLS'
     case 'woggCloud':
       return `玩偶哥哥网页 + 云盘 · ${urlHost(compatibility.baseURL)}`
     case 'jsSpider':
@@ -386,7 +386,10 @@ export function classifySite(
 
   // The native Huya adapter predates JS Spider support. Keep using it even
   // when a warehouse declares a shared root JAR for its other sources.
-  if (lowerType === '3' && !jar && api === './libs/js/drpy2.min.js' && ext === './libs/js/虎牙直播.js') {
+  // The rule entry is only a descriptor: remote JS is never fetched or evaluated.
+  const isDrpy2 = /(?:^|\/)drpy2(?:\.min)?\.js$/i.test(api.trim())
+  const isHuyaExt = !!ext && /(?:^|\/)(?:虎牙直播|虎牙)\.js$/i.test(ext.trim())
+  if (lowerType === '3' && !jar && isDrpy2 && isHuyaExt) {
     return { kind: 'huyaLive', baseURL: 'https://www.huya.com/' }
   }
 

@@ -170,7 +170,7 @@ export function DetailView({
           {detail && detail.playSources.length === 0 && (
             <div className="banner warn">
               {site.compatibility.kind === 'huyaLive'
-                ? '该房间没有公开 HLS 线路，当前播放器不支持 FLV。'
+                ? '该直播间当前没有可用的公开直播线路。'
                 : '接口没有返回可识别的播放线路。'}
             </div>
           )}
@@ -195,7 +195,7 @@ export function DetailView({
               </div>
 
               <div className="detail-block">
-                <h3>{site.compatibility.kind === 'huyaLive' ? '直播' : '选集'}</h3>
+                <h3>{site.compatibility.kind === 'huyaLive' ? '直播线路' : '选集'}</h3>
                 {source && (
                   <EpisodeGrid
                     episodes={source.episodes}

@@ -62,6 +62,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## mpegts.js（Apache-2.0，HTTP-FLV 播放）
+
+- npm 包：`mpegts.js` 1.8.2（<https://github.com/xqq/mpegts.js>）。
+- 许可证：Apache License 2.0。
+- 用途：`desktop/src/renderer/src/playback/Html5PlaybackEngine.ts` 在 renderer 里把站点接口直接返回的公开 HTTP-FLV 直播流转封装到 Chromium MSE；未修改其源码。
+- 只播放公开地址，不绕过登录、签名、付费、地域或防盗链控制。
+
 ## 未引入的接口/内容
 
 - 未使用任何第三方影视内容、受版权保护的封面、台标或商标；播放验证只通过公开 CMS 接口返回的公开 HLS 地址进行短时在线播放。

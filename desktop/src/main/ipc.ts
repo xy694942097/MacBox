@@ -477,6 +477,10 @@ export function registerIpcHandlers(
     const siteId = requireString(record.siteId, '源 ID', 1024)
     const site = resolveSite(siteId)
     const keyword = requireString(record.keyword, '搜索关键词', 200)
+    const page = requirePage(record.page)
+    if (site.compatibility.kind === 'huyaLive') {
+      return huya.search(keyword, page)
+    }
     if (site.compatibility.kind === 'woggCloud') {
       return wogg.search(keyword)
     }
@@ -490,7 +494,6 @@ export function registerIpcHandlers(
       )
     }
     const baseURL = resolveAppleCMSBaseURL(siteId)
-    const page = requirePage(record.page)
     return cacheThenLoad(
       () => cache.getSearch(baseURL, keyword, page),
       (value) => cache.setSearch(baseURL, keyword, page, value),
@@ -531,6 +534,8 @@ export function registerIpcHandlers(
         search: async (target, signal) => {
           const site = resolveSite(target.repositoryId)
           if (site.compatibility.kind === 'woggCloud') return wogg.search(keyword, signal)
+          // Public Huya room search; results are not cached because rooms change constantly.
+          if (site.compatibility.kind === 'huyaLive') return huya.search(keyword, page)
           if (site.compatibility.kind === 'jsSpider') {
             const key = spiderCacheKey(target.repositoryId)
             return cacheThenLoad(
@@ -604,9 +609,15 @@ export function registerIpcHandlers(
       return { type: 'playback' as const, playback: view }
     }
     if (site.compatibility.kind === 'huyaLive') {
+      // The temporary line URL is resolved here and only kept in renderer memory.
+      const resolved = await huya.resolvePlayback(rawUrl)
       const view: ResolvedPlaybackView = {
-        provider: 'huya', url: await huya.resolvePlayback(rawUrl), format: { kind: 'm3u8' },
-        qualityLabel: '直播', officialPreviewNotice: ''
+        provider: 'huya',
+        url: resolved.url,
+        format: resolved.format,
+        qualityLabel: resolved.qualityLabel,
+        isLive: resolved.isLive,
+        officialPreviewNotice: ''
       }
       return { type: 'playback' as const, playback: view }
     }

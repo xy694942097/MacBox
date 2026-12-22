@@ -11,12 +11,15 @@ import {
 } from '../src/core'
 
 describe('MediaURLResolver', () => {
-  it('classifies direct MP4/M3U8 and extension-less HTTP URLs', () => {
+  it('classifies direct MP4/M3U8/FLV and extension-less HTTP URLs', () => {
     expect(classifyMediaURL('https://cdn.example.com/a.mp4')).toEqual({ kind: 'mp4' })
     expect(classifyMediaURL('https://cdn.example.com/a.m3u8?token=1')).toEqual({ kind: 'm3u8' })
+    expect(classifyMediaURL('https://cdn.example.com/live.flv?token=1')).toEqual({ kind: 'flv' })
     expect(classifyMediaURL('https://cdn.example.com/redirect')).toEqual({ kind: 'httpOther' })
     expect(mediaFormatBadge({ kind: 'mp4' })).toBe('MP4')
+    expect(mediaFormatBadge({ kind: 'flv' })).toBe('FLV')
     expect(isPlayableFormat({ kind: 'm3u8' })).toBe(true)
+    expect(isPlayableFormat({ kind: 'flv' })).toBe(true)
   })
 
   it('rejects MKV, iframe HTML pages and non-HTTP protocols upfront', () => {
