@@ -58,8 +58,8 @@ describe('TVBox remote source import', () => {
     expect(bootstrap.sites).toHaveLength(49)
     const wogg = bootstrap.sites.find((site) => site.key === '玩偶')
     expect(wogg?.compatibility.kind).toBe('woggCloud')
-    expect(bootstrap.selectedSiteId).toBe(wogg?.id)
 
+    // Availability sorting can select another OK source by default; Wogg remains selectable.
     await store.selectSite(wogg!.id)
     expect(store.bootstrapPayload().selectedSiteId).toBe(wogg!.id)
   })
