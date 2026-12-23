@@ -98,6 +98,9 @@ function validateAuditInput(input) {
   if (typeof input.seed !== 'string' || !input.seed || typeof input.stateDir !== 'string') {
     throw new Error('Missing sampling seed or stateDir')
   }
+  if (input.isolatedAuditAuthorization !== undefined && input.isolatedAuditAuthorization !== true) {
+    throw new Error('isolatedAuditAuthorization must be true when provided')
+  }
   const ids = new Set()
   const sources = new Set()
   for (const entry of input.auditEntries) {
@@ -236,6 +239,7 @@ function emptyResult(entry, run, startedAt) {
     configId: entry.configId,
     name: sanitizeDiagnostic(entry.name, 160),
     inputKind: entry.kind,
+    isolatedAuditAuthorization: run.isolatedAuditAuthorization === true,
     startedAt,
     finishedAt: undefined,
     durationMs: 0,
@@ -804,6 +808,7 @@ async function main() {
     inputSha256,
     extraInputs: extraInputs.map((extra) => ({ file: extra.file, sha256: extra.sha256, entryCount: extra.input.entries.length })),
     mainAtSampling: input.mainAtSampling,
+    isolatedAuditAuthorization: input.isolatedAuditAuthorization === true,
     selection: selectedIds.size > 0 ? { sampleIds: [...selectedIds] } : { allAuditEntries: true },
     concurrency: options.concurrency,
     requestTimeoutMs: options.requestTimeoutMs,
@@ -857,6 +862,7 @@ async function main() {
   if (stateDigestAfter !== stateDigestBefore) throw new Error('Input state changed during the audit; refusing to certify isolation')
   const summary = summarizeAuditResults(results, {
     run,
+    isolatedAuditAuthorization: run.isolatedAuditAuthorization,
     resultCount: results.length,
     inputStateSha256: stateDigestBefore,
     inputStateUnchanged: true,

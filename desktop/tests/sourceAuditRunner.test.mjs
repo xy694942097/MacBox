@@ -101,6 +101,16 @@ describe('source audit summary', () => {
     expect(summary.cohorts.authorizedSupplement.checks.playbackStarted).toBe(0)
   })
 
+  it('records isolated audit authorization without mixing cohorts', () => {
+    const summary = summarizeAuditResults([
+      result({ sampleId: 'S008', cohort: 'random100' }),
+      result({ sampleId: 'X002', cohort: 'supplement' })
+    ], { isolatedAuditAuthorization: true })
+    expect(summary.isolatedAuditAuthorization).toBe(true)
+    expect(summary.cohorts.random100.execution.total).toBe(1)
+    expect(summary.cohorts.supplement.execution.total).toBe(1)
+  })
+
   it('separates empty upstream content, resolve failure and engine failure', () => {
     const summary = summarizeAuditResults([
       result({
