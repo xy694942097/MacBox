@@ -87,7 +87,7 @@
           "license": "MIT"
         }
       ],
-      "sha256": "314366de07b29084add9c197ec299ff20a9a2965cc38d5c93c9d492d554c0e4e"
+      "sha256": "8f74d817aca1c7dc76c61112380dc0c228fba07f6f05036821fb3c4ad8f804b4"
     },
     "crypto-js": {
       "package": "crypto-js",

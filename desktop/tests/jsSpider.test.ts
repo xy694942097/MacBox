@@ -351,6 +351,26 @@ describe('JSSpiderService model mapping', () => {
     expect(requests.map((request) => request.url)).toEqual(['https://fixture.test/rule.js'])
   })
 
+  it('exposes builtin cheerio as the default import that drpy2 rules extend', async () => {
+    // drpy2.min.js does `import cheerio from ...` and then uses cheerio.jp / cheerio.jinja2,
+    // helpers it attaches to that same object.
+    const fixture = target(`
+      import cheerio from 'assets://js/lib/cheerio.min.js'
+      export default { home() {
+        cheerio.jp = (selector, value) => (selector === '$.name' ? value.name : undefined)
+        const $ = cheerio.load('<p>first</p>')
+        return { class: [{
+          type_id: $('p').text(),
+          type_name: String(cheerio.jp('$.name', { name: 'extended' }) === 'extended')
+        }] }
+      } }
+    `)
+    const requests: HttpRequestInit[] = []
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts, requests) })
+    await expect(service.categories(fixture.target)).resolves.toEqual([{ id: 'first', name: 'true' }])
+    expect(requests.map((request) => request.url)).toEqual(['https://fixture.test/rule.js'])
+  })
+
   it('rejects unknown builtin assets without resolving them against the configuration host', async () => {
     const fixture = target("import 'assets://js/lib/unknown.js'; export default { home() { return {} } }")
     fixture.target.configURL = 'https://fixture.test/config.json'
