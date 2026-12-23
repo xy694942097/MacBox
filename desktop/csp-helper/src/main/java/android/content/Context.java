@@ -10,8 +10,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class Context {
     private final Map<String, SharedPreferences> preferences = new ConcurrentHashMap<>();
     private final ContentResolver contentResolver = new ContentResolver();
+    private final android.content.pm.PackageManager packageManager = new android.content.pm.PackageManager();
     public Context getApplicationContext() { return this; }
     public ContentResolver getContentResolver() { return contentResolver; }
+    public android.content.pm.PackageManager getPackageManager() { return packageManager; }
     public String getPackageName() { return "com.macbox.csp.helper"; }
     /** A process-local logical path; converted code still has no filesystem permission. */
     public java.io.File getCacheDir() { return new java.io.File("cache"); }

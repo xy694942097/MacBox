@@ -1,7 +1,8 @@
 import * as readline from 'node:readline'
 
 const output = (message) => process.stdout.write(JSON.stringify(message) + '\n')
-let pendingOperation = null
+const pending = new Map()
+const MANY_REQUESTS = 20
 
 const resultFor = (operation, content) => {
   const method = operation.method
@@ -28,30 +29,48 @@ const resultFor = (operation, content) => {
   return '{}'
 }
 
+const singleRequest = (message, id, method, url, extra = {}) => {
+  pending.set(id, message)
+  output({ type: 'httpRequest', id, method, url, headers: { Accept: 'text/plain' }, ...extra })
+}
+
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const message = JSON.parse(line)
   if (message.type === 'invoke') {
     if (message.ext === 'hang') continue
+    if (message.ext === 'many-requests') {
+      for (let index = 0; index < MANY_REQUESTS; index += 1) {
+        singleRequest(message, `many-${index}`, 'GET', `https://example.com/page${index}.txt`)
+      }
+      continue
+    }
     if (message.ext === 'network' || message.ext === 'private-network' || message.ext === 'redirect-post') {
-      pendingOperation = message
-      output({
-        type: 'httpRequest',
-        id: 'network-1',
-        method: message.ext === 'redirect-post' ? 'POST' : 'GET',
-        url: message.ext === 'private-network' ? 'http://127.0.0.1/private' : `https://example.com/${message.ext === 'redirect-post' ? 'start' : 'category.txt'}`,
-        headers: { Accept: 'text/plain', ...(message.ext === 'redirect-post' ? { 'Content-Type': 'text/plain' } : {}) },
-        ...(message.ext === 'redirect-post' ? { bodyBase64: Buffer.from('fixture-body').toString('base64') } : {})
-      })
+      singleRequest(
+        message,
+        'network-1',
+        message.ext === 'redirect-post' ? 'POST' : 'GET',
+        message.ext === 'private-network' ? 'http://127.0.0.1/private' : `https://example.com/${message.ext === 'redirect-post' ? 'start' : 'category.txt'}`,
+        message.ext === 'redirect-post' ? { 'Content-Type': 'text/plain', bodyBase64: Buffer.from('fixture-body').toString('base64') } : {}
+      )
       continue
     }
     output({ type: 'result', id: 'operation', value: resultFor(message, '') })
-  } else if (message.type === 'httpResponse' && pendingOperation) {
+  } else if (message.type === 'httpResponse') {
+    const operation = pending.get(message.id)
+    pending.delete(message.id)
+    if (!operation) continue
     if (!message.ok) {
       output({ type: 'result', id: 'operation', error: message.error })
-    } else {
-      const content = Buffer.from(message.bodyBase64, 'base64').toString('utf8')
-      output({ type: 'result', id: 'operation', value: resultFor(pendingOperation, content) })
+      continue
     }
-    pendingOperation = null
+    const content = Buffer.from(message.bodyBase64, 'base64').toString('utf8')
+    if (operation.ext === 'many-requests') {
+      const remaining = pending.size
+      if (remaining === 0) {
+        output({ type: 'result', id: 'operation', value: resultFor(operation, 'many-requests-complete') })
+      }
+    } else {
+      output({ type: 'result', id: 'operation', value: resultFor(operation, content) })
+    }
   }
 }

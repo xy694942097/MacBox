@@ -7,6 +7,7 @@ import type { HttpClient, HttpRequestInit, HttpResponse } from '../src/core'
 import { createPinnedSpiderHttpClient, createPinnedSpiderLookup, resolvePublicSpiderAddresses } from '../src/main/spiderNetwork'
 import {
   CspSpiderService,
+  CSP_HELPER_MAX_HEAP,
   parseCspJarDescriptor,
   validateCspAPI,
   type CspHelperCommandContext,
@@ -119,6 +120,30 @@ describe('CspSpiderService', () => {
     const service = new CspSpiderService({ command: fixtureCommand })
     await expect(service.categories(target)).rejects.toThrow('MD5 不一致')
   })
+
+  it('keeps the helper heap cap high enough for DEX conversion', () => {
+    // Regression: -Xmx128m overflowed on common CatVod jars (OOM during dex2jar
+    // plus ASM stack-map recomputation). The cap is a resource bound, not a
+    // security boundary, and must not be silently lowered back.
+    expect(CSP_HELPER_MAX_HEAP).toBe('256m')
+  })
+
+  it('allows episode pagination beyond the old 16-request bridge cap', async () => {
+    // Regression: a single 800-episode show pages 50 episodes per request across
+    // every play source and needs far more than 16 bridge requests; the old cap
+    // made detailContent return empty. Default limits must permit this.
+    const requests: string[] = []
+    const httpClient: HttpClient = {
+      send: async (request) => {
+        requests.push(request.url)
+        return { status: 200, headers: {}, body: new TextEncoder().encode('page') }
+      }
+    }
+    const service = new CspSpiderService({ command: fixtureCommand, httpClient })
+    expect(await service.categories(await fixtureTarget('many-requests'))).toEqual([{ id: 'movie', name: 'many-requests-complete' }])
+    expect(requests.length).toBe(20)
+  })
+
   it('rejects DNS results containing private addresses before opening a socket', async () => {
     const lookup = async () => [{ address: '8.8.8.8', family: 4 }, { address: '127.0.0.1', family: 4 }]
     await expect(resolvePublicSpiderAddresses('rebind.test', lookup)).rejects.toThrow('私网')
@@ -208,6 +233,24 @@ describe.skipIf(!existsSync(dexFixture))('real repository-owned DEX fixture', ()
     const service = new CspSpiderService({ httpClient })
     expect(await service.categories(await realTarget('okhttp-network'))).toEqual([{ id: 'movie', name: 'OkHttp 外观宿主网络' }])
     expect(requests).toEqual(['https://example.com/category.txt'])
+  }, 20_000)
+
+  it('links a Spider calling context.getPackageManager() early', async () => {
+    // Regression: several CatVod spiders call getPackageManager() in init/home and
+    // crashed with NoSuchMethodError because the Context shim lacked the method.
+    const service = new CspSpiderService()
+    expect(await service.categories(await realTarget('package-manager-method'))).toEqual([
+      { id: 'movie', name: '0:com.macbox.csp.helper' }
+    ])
+  }, 20_000)
+
+  it('exposes an empty PackageInfo.signatures so signature checks link without fabrication', async () => {
+    // Regression: spiders that read PackageInfo.signatures for an anti-tamper check
+    // hit NoSuchFieldError. The sandbox returns an empty array, never a fake identity.
+    const service = new CspSpiderService()
+    expect(await service.categories(await realTarget('package-manager-signature'))).toEqual([
+      { id: 'movie', name: 'signatures:0' }
+    ])
   }, 20_000)
 
   it('keeps Android shared preferences in process memory only', async () => {

@@ -12,6 +12,24 @@ const SAFE_HEADER_NAMES: Record<string, string> = {
   pragma: 'Pragma'
 }
 
+// Credential-like header names a rule must never smuggle into playback. Only
+// these fail loudly; every other unknown field is silently dropped, so common
+// browser fetch-metadata headers (Sec-Fetch-*, Upgrade-Insecure-Requests, …)
+// from a real Spider do not abort an otherwise playable URL.
+const CREDENTIAL_HEADER_NAMES = new Set([
+  'cookie',
+  'set-cookie',
+  'set-cookie2',
+  'authorization',
+  'proxy-authorization',
+  'www-authenticate'
+])
+
+function isCredentialHeaderName(name: string): boolean {
+  if (CREDENTIAL_HEADER_NAMES.has(name)) return true
+  return /(?:token|api[_-]?key|secret|pass(?:word|wd|code)|credential)/i.test(name)
+}
+
 function validHeaderValue(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 8192 && !/[\r\n]/.test(value)
 }
@@ -32,11 +50,13 @@ export function filterSpiderPlaybackHeaders(input: unknown): SpiderPlaybackHeade
 export function sanitizeSpiderPlaybackHeaders(input: unknown): SpiderPlaybackHeaders {
   if (input === undefined || input === null || input === false || input === '') return {}
   if (typeof input === 'string') {
+    let parsed: unknown
     try {
-      return sanitizeSpiderPlaybackHeaders(JSON.parse(input))
+      parsed = JSON.parse(input)
     } catch {
       throw new Error('Spider 播放请求头不是有效 JSON')
     }
+    return sanitizeSpiderPlaybackHeaders(parsed)
   }
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Spider 播放请求头必须是对象')
@@ -44,7 +64,7 @@ export function sanitizeSpiderPlaybackHeaders(input: unknown): SpiderPlaybackHea
   const output = filterSpiderPlaybackHeaders(input)
   for (const [rawName, rawValue] of Object.entries(input as Record<string, unknown>)) {
     const name = rawName.trim().toLowerCase()
-    if (!(name in SAFE_HEADER_NAMES) && rawValue !== undefined && rawValue !== null && rawValue !== false && rawValue !== '') {
+    if (!(name in SAFE_HEADER_NAMES) && rawValue !== undefined && rawValue !== null && rawValue !== false && rawValue !== '' && isCredentialHeaderName(name)) {
       throw new Error(`Spider 播放请求头不允许字段 ${rawName.trim().slice(0, 80)}`)
     }
   }

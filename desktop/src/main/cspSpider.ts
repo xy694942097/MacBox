@@ -32,6 +32,14 @@ const execFileAsync = promisify(execFile)
 const MAX_JAR_BYTES = 20 * 1024 * 1024
 const MAX_PROTOCOL_LINE_BYTES = 8 * 1024 * 1024
 const MAX_RESULT_BYTES = 5 * 1024 * 1024
+/**
+ * Helper JVM heap cap. dex2jar conversion plus ASM stack-map recomputation over
+ * the converted JAR's class hierarchy needs more than 128 MiB for common CatVod
+ * jars (observed ~240 MiB resident for an 888 KiB DEX jar); 256 MiB stays a hard
+ * resource bound while covering real-world spiders. This is a resource limit, not
+ * a security boundary.
+ */
+export const CSP_HELPER_MAX_HEAP = '256m'
 
 function parseSpiderList(input: string, baseURL?: string): CMSPage {
   const result = parseCMSList(input, baseURL)
@@ -101,7 +109,12 @@ interface ProtocolMessage {
 const DEFAULT_LIMITS: CspSpiderLimits = {
   operationTimeoutMs: 35_000,
   maxJarBytes: MAX_JAR_BYTES,
-  maxRequests: 16,
+  // Real CatVod spiders page through episode lists (50 per request) across every
+  // play source; a single 800-episode show observed 65+ bridge requests. 128 stays
+  // a hard bound while the 35 s operation deadline remains the real cap; the
+  // security boundary (private-network rejection, size limits, redirect checks) is
+  // unchanged.
+  maxRequests: 128,
   maxResponseBytes: 2 * 1024 * 1024,
   maxTotalResponseBytes: 10 * 1024 * 1024,
   maxResultBytes: MAX_RESULT_BYTES
@@ -336,7 +349,9 @@ export class CspSpiderService {
     return {
       executable,
       args: [
-        '-Xmx128m',
+        // See CSP_HELPER_MAX_HEAP: dex2jar + ASM stack-map recomputation needs
+        // more than 128 MiB for common CatVod jars.
+        `-Xmx${CSP_HELPER_MAX_HEAP}`,
         '-Xss1m',
         `-Djava.io.tmpdir=${context.tempDir}`,
         '-Djava.security.manager=allow',

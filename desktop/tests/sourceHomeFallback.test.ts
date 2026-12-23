@@ -3,6 +3,7 @@ import type { HttpClient, HttpRequestInit, HttpResponse } from '../src/core'
 import type { TVBoxSite } from '../src/core'
 import type { CatalogPage } from '../src/core/catalog'
 import { JSSpiderService, type JSSpiderTarget } from '../src/main/jsSpider'
+import type { CspSpiderTarget } from '../src/main/cspSpider'
 import type { CMSCache } from '../src/main/cmsCache'
 import { SourceGateway } from '../src/main/sourceGateway'
 import { SourceLocator, type SourceLocatorStore } from '../src/main/sourceLocator'
@@ -239,6 +240,72 @@ describe('JS Spider home list fallback', () => {
     expect(page.items).toHaveLength(1)
     expect(page.fallbackCategory).toEqual({ id: '1', name: '电影' })
     expect(videos.mock.calls.map((call) => call[1])).toEqual(['1'])
+  })
+})
+
+function androidSite(): TVBoxSite {
+  return {
+    key: 'fixture',
+    name: 'Fixture',
+    type: 3,
+    api: 'csp_Dm84',
+    compatibility: { kind: 'androidSpider' }
+  } as unknown as TVBoxSite
+}
+
+function androidGatewayWith(
+  videos: ReturnType<typeof vi.fn>,
+  sourceCategories = categories
+): { gateway: SourceGateway; videos: ReturnType<typeof vi.fn> } {
+  const locator = new SourceLocator({
+    findSite: () => ({
+      site: androidSite(),
+      index: 0,
+      config: { url: 'https://config.example.test/tv.json', sourcePath: '/fixtures/tv.json' }
+    }),
+    isSpiderEnabled: () => true
+  } as unknown as SourceLocatorStore)
+  const services = {
+    cspSpider: {
+      videos,
+      categories: vi.fn().mockResolvedValue(sourceCategories)
+    }
+  } as unknown as SourceRuntimeServices
+  return { gateway: new SourceGateway(locator, memoryCache(), services), videos }
+}
+
+describe('Android Spider home list fallback', () => {
+  it('opens on page 1 of the first real category when the home list is empty', async () => {
+    const categoryPage = { items: [{ id: 'c1', name: '分类影片' }], page: 1, pageCount: 3 }
+    const videos = vi.fn(async (_target: CspSpiderTarget, categoryId?: string): Promise<CatalogPage> =>
+      categoryId ? categoryPage : homePage(0))
+    const { gateway } = androidGatewayWith(videos)
+
+    const page = await gateway.videos({ siteId: 'csp-source', categoryId: undefined, page: 1 })
+
+    expect(page.items).toEqual(categoryPage.items)
+    expect(page.fallbackCategory).toEqual({ id: '1', name: '电影' })
+    expect(videos.mock.calls.map((call) => call[1])).toEqual([undefined, '1'])
+  })
+
+  it('returns an empty page without a category hint when the source has no categories either', async () => {
+    const videos = vi.fn().mockResolvedValue(homePage(0))
+    const { gateway } = androidGatewayWith(videos, [])
+
+    const page = await gateway.videos({ siteId: 'csp-source', categoryId: undefined, page: 1 })
+
+    expect(page).toEqual(homePage(0))
+    expect(videos).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a home list that has content and never asks for a category then', async () => {
+    const videos = vi.fn().mockResolvedValue(homePage(2))
+    const { gateway } = androidGatewayWith(videos)
+
+    const page = await gateway.videos({ siteId: 'csp-source', categoryId: undefined, page: 1 })
+
+    expect(page).toEqual(homePage(2))
+    expect(videos).toHaveBeenCalledTimes(1)
   })
 })
 
