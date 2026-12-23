@@ -35,6 +35,23 @@ describe('Spider playback compatibility helpers', () => {
     expect(() => sanitizeSpiderPlaybackHeaders('not-json')).toThrow('有效 JSON')
   })
 
+  it('drops non-credential browser metadata headers instead of failing playback', () => {
+    // Regression: real spiders return a full browser header set including
+    // Sec-Fetch-* metadata; those are not credentials and must not abort an
+    // otherwise playable URL.
+    expect(sanitizeSpiderPlaybackHeaders({
+      'User-Agent': 'Mozilla/5.0',
+      Accept: '*/*',
+      'Sec-Fetch-Dest': 'document',
+      'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-User': '?1',
+      'Upgrade-Insecure-Requests': '1'
+    })).toEqual({ 'User-Agent': 'Mozilla/5.0', Accept: '*/*' })
+    expect(() => sanitizeSpiderPlaybackHeaders({ 'X-Api-Key': 'must-not-cross' })).toThrow('不允许字段')
+    expect(() => sanitizeSpiderPlaybackHeaders({ 'X-Auth-Token': 'must-not-cross' })).toThrow('不允许字段')
+  })
+
   it('matches the Box/FongMi media URL shapes without treating HTML as video', () => {
     expect(isSpiderMediaCandidate('https://cdn.test/a/b.mp4?sign=redacted')).toBe(true)
     expect(isSpiderMediaCandidate('https://cdn.test/a/b.m3u8')).toBe(true)
