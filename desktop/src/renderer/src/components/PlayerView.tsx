@@ -388,14 +388,16 @@ export function PlayerView({
       opacity: playbackPreferences.danmakuOpacity,
       fontScale: playbackPreferences.danmakuFontScale,
       speed: playbackPreferences.danmakuSpeed,
-      displayArea: playbackPreferences.danmakuDisplayArea
+      displayArea: playbackPreferences.danmakuDisplayArea,
+      position: playbackPreferences.danmakuPosition
     })
   }, [
     playbackPreferences.danmakuEnabled,
     playbackPreferences.danmakuOpacity,
     playbackPreferences.danmakuFontScale,
     playbackPreferences.danmakuSpeed,
-    playbackPreferences.danmakuDisplayArea
+    playbackPreferences.danmakuDisplayArea,
+    playbackPreferences.danmakuPosition
   ])
 
   useEffect(() => {

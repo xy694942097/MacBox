@@ -86,6 +86,28 @@ describe('playback preferences', () => {
       danmakuOpacity: 0.85,
       danmakuFontScale: 1,
       danmakuSpeed: 1,
+      danmakuDisplayArea: 0.5,
+      danmakuPosition: 'top'
+    })
+  })
+
+  it('migrates old danmaku areas and validates the display position', () => {
+    expect(normalizePlaybackPreferences({ danmakuDisplayArea: 0.25 })).toMatchObject({
+      danmakuDisplayArea: 0.2
+    })
+    expect(normalizePlaybackPreferences({ danmakuDisplayArea: 1 })).toMatchObject({
+      danmakuDisplayArea: 0.5
+    })
+    expect(normalizePlaybackPreferences({ danmakuDisplayArea: 0.1, danmakuPosition: 'bottom' })).toMatchObject({
+      danmakuDisplayArea: 0.1,
+      danmakuPosition: 'bottom'
+    })
+    expect(normalizePlaybackPreferences({ danmakuDisplayArea: 0.25, danmakuPosition: 'middle' })).toMatchObject({
+      danmakuDisplayArea: 0.2,
+      danmakuPosition: 'top'
+    })
+    expect(applyPlaybackPreferencesPatch(defaultPlaybackPreferences(), { danmakuPosition: 'bottom' })).toMatchObject({
+      danmakuPosition: 'bottom',
       danmakuDisplayArea: 0.5
     })
   })

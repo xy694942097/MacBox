@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import type { AppBootstrap, CacheStatsView, CloudAuthStatusView } from '../../../shared/ipc'
+import type { DanmakuPosition } from '../../../core/danmaku'
 import type { SourceLibraryPreferencesPatch } from '../../../core/sourceLibrary'
 import {
   DEFAULT_FORWARD_BUFFER_SECONDS,
@@ -209,7 +210,7 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
       <div className="settings-row">
         <label className="settings-row-copy" htmlFor="settings-danmaku-area">
           <span className="settings-row-title">弹幕显示区域</span>
-          <span className="settings-row-meta">从视频顶部计算</span>
+          <span className="settings-row-meta">弹幕可使用的画面高度</span>
         </label>
         <select
           id="settings-danmaku-area"
@@ -218,9 +219,26 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
           onChange={(event) => onUpdate({ danmakuDisplayArea: Number(event.target.value) })}
           data-testid="settings-danmaku-area"
         >
-          <option value={0.25}>1/4 屏</option>
-          <option value={0.5}>半屏</option>
-          <option value={1}>全屏</option>
+          <option value={0.1}>10%</option>
+          <option value={0.2}>20%</option>
+          <option value={0.5}>50%</option>
+        </select>
+      </div>
+
+      <div className="settings-row">
+        <label className="settings-row-copy" htmlFor="settings-danmaku-position">
+          <span className="settings-row-title">弹幕显示位置</span>
+          <span className="settings-row-meta">所有弹幕显示在所选画面区域内</span>
+        </label>
+        <select
+          id="settings-danmaku-position"
+          className="settings-select"
+          value={preferences.danmakuPosition}
+          onChange={(event) => onUpdate({ danmakuPosition: event.target.value as DanmakuPosition })}
+          data-testid="settings-danmaku-position"
+        >
+          <option value="top">上半屏</option>
+          <option value="bottom">下半屏</option>
         </select>
       </div>
 
@@ -242,7 +260,8 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
               danmakuOpacity: 0.85,
               danmakuFontScale: 1,
               danmakuSpeed: 1,
-              danmakuDisplayArea: 0.5
+              danmakuDisplayArea: 0.5,
+              danmakuPosition: 'top'
             })
           }
           data-testid="settings-playback-reset"

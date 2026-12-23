@@ -4,6 +4,8 @@ import {
   BoundedDanmakuCache,
   cleanDanmakuText,
   cleanMediaTitle,
+  danmakuCommentY,
+  danmakuRegion,
   danmakuStartIndex,
   extractEpisodeNumber,
   extractSeasonNumber,
@@ -41,6 +43,26 @@ describe('danmaku text and XML sanitization', () => {
       { time: 2, text: '底部', color: '#000000', mode: 'bottom' },
       { time: 12.5, text: 'A <tag> & B', color: '#ffffff', mode: 'scroll' }
     ])
+  })
+})
+
+describe('danmaku display region', () => {
+  it('uses 10, 20 and 50 percent of the video height', () => {
+    expect(danmakuRegion(1000, 0.1, 'top')).toEqual({ top: 0, height: 100 })
+    expect(danmakuRegion(1000, 0.2, 'top')).toEqual({ top: 0, height: 200 })
+    expect(danmakuRegion(1000, 0.5, 'top')).toEqual({ top: 0, height: 500 })
+  })
+
+  it('attaches the selected region to the bottom without changing its height', () => {
+    expect(danmakuRegion(1000, 0.1, 'bottom')).toEqual({ top: 900, height: 100 })
+    expect(danmakuRegion(1000, 0.5, 'bottom')).toEqual({ top: 500, height: 500 })
+  })
+
+  it('keeps scrolling, top-fixed and bottom-fixed comments inside the region', () => {
+    const region = danmakuRegion(1000, 0.2, 'bottom')
+    expect(danmakuCommentY(region, 0, 20, 'scroll')).toBe(810)
+    expect(danmakuCommentY(region, 0, 20, 'top')).toBe(810)
+    expect(danmakuCommentY(region, 0, 20, 'bottom')).toBe(990)
   })
 })
 

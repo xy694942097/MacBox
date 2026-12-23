@@ -1,8 +1,11 @@
 import {
+  danmakuCommentY,
+  danmakuRegion,
   danmakuStartIndex,
   isDanmakuTimelineJump,
   type DanmakuItem,
-  type DanmakuMode
+  type DanmakuMode,
+  type DanmakuPosition
 } from '../../../core/danmaku'
 
 export interface DanmakuCanvasOptions {
@@ -11,6 +14,7 @@ export interface DanmakuCanvasOptions {
   fontScale: number
   speed: number
   displayArea: number
+  position: DanmakuPosition
 }
 
 interface ActiveComment {
@@ -48,7 +52,8 @@ export class DanmakuCanvasRenderer {
     opacity: 0.85,
     fontScale: 1,
     speed: 1,
-    displayArea: 0.5
+    displayArea: 0.5,
+    position: 'top'
   }
 
   attach(video: HTMLVideoElement, canvas: HTMLCanvasElement): void {
@@ -72,7 +77,8 @@ export class DanmakuCanvasRenderer {
     const layoutChanged =
       options.fontScale !== this.options.fontScale ||
       options.speed !== this.options.speed ||
-      options.displayArea !== this.options.displayArea
+      options.displayArea !== this.options.displayArea ||
+      options.position !== this.options.position
     this.options = { ...options }
     if (layoutChanged) this.resetTimeline()
     if (!options.enabled) this.clear()
@@ -117,7 +123,8 @@ export class DanmakuCanvasRenderer {
   }
 
   private laneCount(lineHeight: number): number {
-    return Math.max(1, Math.floor((this.height * this.options.displayArea) / lineHeight))
+    const region = danmakuRegion(this.height, this.options.displayArea, this.options.position)
+    return Math.max(1, Math.floor(region.height / lineHeight))
   }
 
   private measure(text: string): number {
@@ -207,6 +214,7 @@ export class DanmakuCanvasRenderer {
 
     const fontSize = this.fontSize()
     const lineHeight = Math.ceil(fontSize * 1.45)
+    const region = danmakuRegion(this.height, this.options.displayArea, this.options.position)
     const laneCount = this.laneCount(lineHeight)
     this.context.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
     this.context.textBaseline = 'middle'
@@ -217,7 +225,7 @@ export class DanmakuCanvasRenderer {
       const elapsed = Math.max(0, current - comment.item.time)
       const x = this.width - elapsed * velocity
       if (x + comment.width < -4) return false
-      const y = comment.lane * lineHeight + lineHeight / 2
+      const y = danmakuCommentY(region, comment.lane, lineHeight, 'scroll')
       this.paintComment(comment, x, y)
       return true
     })
@@ -227,9 +235,7 @@ export class DanmakuCanvasRenderer {
       this.fixed.set(mode, kept)
       for (const comment of kept) {
         const x = Math.max(0, (this.width - comment.width) / 2)
-        const y = mode === 'bottom'
-          ? this.height * this.options.displayArea - (comment.lane + 0.5) * lineHeight
-          : comment.lane * lineHeight + lineHeight / 2
+        const y = danmakuCommentY(region, comment.lane, lineHeight, mode)
         this.paintComment(comment, x, y)
       }
     }

@@ -5,6 +5,12 @@
  * cloud credentials and temporary signed responses are deliberately absent.
  */
 
+import {
+  DANMAKU_DISPLAY_AREAS,
+  DANMAKU_POSITIONS,
+  type DanmakuPosition
+} from './danmaku'
+
 export const SEARCH_HISTORY_LIMIT = 20
 export const PLAYBACK_HISTORY_LIMIT = 50
 export const DEFAULT_FORWARD_BUFFER_SECONDS = 30
@@ -20,8 +26,10 @@ export interface PlaybackPreferences {
   danmakuOpacity: number
   danmakuFontScale: number
   danmakuSpeed: number
-  /** Fraction of the upper video area occupied by comments. */
+  /** Fraction of the video height occupied by comments. */
   danmakuDisplayArea: number
+  /** The selected band is attached to the top or bottom of the video. */
+  danmakuPosition: DanmakuPosition
 }
 
 export type PlaybackPreferencesPatch = Partial<PlaybackPreferences>
@@ -105,8 +113,23 @@ export function defaultPlaybackPreferences(): PlaybackPreferences {
     danmakuOpacity: 0.85,
     danmakuFontScale: 1,
     danmakuSpeed: 1,
-    danmakuDisplayArea: 0.5
+    danmakuDisplayArea: 0.5,
+    danmakuPosition: 'top'
   }
+}
+
+function normalizeDanmakuDisplayArea(value: unknown, fallback: number): number {
+  // Older releases offered 1/4 screen and full screen. Move them to the
+  // nearest new option instead of resetting the whole preference set.
+  if (value === 0.25) return 0.2
+  if (value === 1) return 0.5
+  return (DANMAKU_DISPLAY_AREAS as readonly number[]).includes(value as number)
+    ? value as number
+    : fallback
+}
+
+function normalizeDanmakuPosition(value: unknown, fallback: DanmakuPosition): DanmakuPosition {
+  return DANMAKU_POSITIONS.includes(value as DanmakuPosition) ? value as DanmakuPosition : fallback
 }
 
 export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences {
@@ -122,9 +145,8 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
     danmakuOpacity: clamp(finiteNumber(record.danmakuOpacity, defaults.danmakuOpacity), 0.1, 1),
     danmakuFontScale: clamp(finiteNumber(record.danmakuFontScale, defaults.danmakuFontScale), 0.7, 1.6),
     danmakuSpeed: clamp(finiteNumber(record.danmakuSpeed, defaults.danmakuSpeed), 0.5, 2),
-    danmakuDisplayArea: [0.25, 0.5, 1].includes(record.danmakuDisplayArea as number)
-      ? record.danmakuDisplayArea as number
-      : defaults.danmakuDisplayArea
+    danmakuDisplayArea: normalizeDanmakuDisplayArea(record.danmakuDisplayArea, defaults.danmakuDisplayArea),
+    danmakuPosition: normalizeDanmakuPosition(record.danmakuPosition, defaults.danmakuPosition)
   }
 }
 
@@ -142,7 +164,8 @@ export function applyPlaybackPreferencesPatch(
     danmakuOpacity: patch.danmakuOpacity ?? current.danmakuOpacity,
     danmakuFontScale: patch.danmakuFontScale ?? current.danmakuFontScale,
     danmakuSpeed: patch.danmakuSpeed ?? current.danmakuSpeed,
-    danmakuDisplayArea: patch.danmakuDisplayArea ?? current.danmakuDisplayArea
+    danmakuDisplayArea: patch.danmakuDisplayArea ?? current.danmakuDisplayArea,
+    danmakuPosition: patch.danmakuPosition ?? current.danmakuPosition
   })
 }
 
