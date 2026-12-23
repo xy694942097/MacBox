@@ -28,7 +28,14 @@ export function useBrowseContent({
   onSearchCommitted
 }: BrowseContentOptions) {
   const [categories, setCategories] = useState<CMSCategory[]>([])
+  const [categoriesError, setCategoriesError] = useState<string | undefined>()
+  const [categoriesAttempt, setCategoriesAttempt] = useState(0)
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
+  // True once main answered the home request with a real category because the
+  // source has no home list. The category row then hides "全部".
+  const [homeListUnavailable, setHomeListUnavailable] = useState(false)
+  // Learned at runtime for Spider sources, whose home list depends on the rule.
+  const [homeListLoaded, setHomeListLoaded] = useState(false)
   const [unsupportedCategorySiteIds, setUnsupportedCategorySiteIds] = useState<Set<string>>(() => new Set())
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
@@ -38,6 +45,7 @@ export function useBrowseContent({
   >(null)
   const [listLoading, setListLoading] = useState(false)
   const [listError, setListError] = useState<string | undefined>()
+  const [listAttempt, setListAttempt] = useState(0)
   const listSeqRef = useRef(0)
 
   const siteId = selectedSite?.id
@@ -50,10 +58,25 @@ export function useBrowseContent({
       selectedSite.capabilities.operations.browse,
       selectedSite.spiderEnabled === true
     )
+  const categoriesSupported = selectedSite !== undefined && selectedSite.capabilities.operations.categories !== 'unsupported'
+  const canSearchCurrentSite =
+    selectedSite !== undefined &&
+    effectiveSourceIds.includes(selectedSite.id) &&
+    sourceOperationAvailable(
+      selectedSite.capabilities.operations.search,
+      selectedSite.spiderEnabled === true
+    )
+  // "最新内容" is offered only where it really exists: native adapters always
+  // have an unfiltered list, Spider sources only after their home list loaded.
+  const latestSupported =
+    (selectedSite !== undefined && selectedSite.capabilities.operations.browse === 'supported') || homeListLoaded
 
   useEffect(() => {
     setCategories([])
+    setCategoriesError(undefined)
     setSelectedCategoryId('')
+    setHomeListUnavailable(false)
+    setHomeListLoaded(false)
     setSearchInput('')
     setSearchKeyword('')
     setPage(1)
@@ -75,23 +98,30 @@ export function useBrowseContent({
   }, [searchInput, searchKeyword, onShowBrowse, onSearchCommitted])
 
   useEffect(() => {
-    if (!siteId || !canBrowse) {
+    if (!siteId || !canBrowse || !categoriesSupported) {
       setCategories([])
+      setCategoriesError(undefined)
       return
     }
     let cancelled = false
+    setCategoriesError(undefined)
     api
       .cmsCategories(siteId)
       .then((items) => {
         if (!cancelled) setCategories(items)
       })
-      .catch(() => {
-        if (!cancelled) setCategories([])
+      .catch((error) => {
+        // A failed request is not "this source has no categories": keep the
+        // reason so BrowseView can offer a retry.
+        if (!cancelled) {
+          setCategories([])
+          setCategoriesError(toErrorMessage(error))
+        }
       })
     return () => {
       cancelled = true
     }
-  }, [siteId, canBrowse, siteBaseURL, reloadKey])
+  }, [siteId, canBrowse, categoriesSupported, siteBaseURL, reloadKey, categoriesAttempt])
 
   useEffect(() => {
     const isSearch = searchKeyword !== ''
@@ -128,7 +158,17 @@ export function useBrowseContent({
         } else {
           const result = await api.cmsVideos({ siteId, categoryId: selectedCategoryId || undefined, page })
           if (cancelled || seq !== listSeqRef.current) return
+          if (result.fallbackCategory) {
+            // Main answered with a real category because this source has no home
+            // list. Open that category, so the title, paging and category row
+            // all describe the content that is actually shown.
+            setHomeListUnavailable(true)
+            setSelectedCategoryId(result.fallbackCategory.id)
+            setPage(1)
+            return
+          }
           setListPage(result)
+          if (!selectedCategoryId) setHomeListLoaded(result.items.length > 0)
           if (result.categoryFilterUnsupported) {
             setUnsupportedCategorySiteIds((current) => {
               if (current.has(siteId)) return current
@@ -153,7 +193,7 @@ export function useBrowseContent({
       cancelled = true
       if (isSearch) void api.cancelScopedSearch().catch(() => undefined)
     }
-  }, [siteId, siteKind, canBrowse, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey, effectiveSourceKey])
+  }, [siteId, siteKind, canBrowse, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey, effectiveSourceKey, listAttempt])
 
   useEffect(() => {
     setSelectedCategoryId('')
@@ -182,6 +222,11 @@ export function useBrowseContent({
 
   return {
     categories,
+    categoriesError,
+    categoriesSupported,
+    homeListUnavailable,
+    latestSupported,
+    canSearchCurrentSite,
     selectedCategoryId,
     categoryFilterUnsupported: siteId !== undefined && unsupportedCategorySiteIds.has(siteId),
     searchInput,
@@ -193,6 +238,8 @@ export function useBrowseContent({
     selectKeyword,
     commitSearch,
     selectCategory,
-    changePage: setPage
+    changePage: setPage,
+    retryCategories: () => setCategoriesAttempt((attempt) => attempt + 1),
+    retryList: () => setListAttempt((attempt) => attempt + 1)
   }
 }

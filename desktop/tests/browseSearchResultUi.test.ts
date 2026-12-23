@@ -50,6 +50,15 @@ function render(page: ScopedSearchResult, error?: string): string {
   return renderToStaticMarkup(createElement(BrowseView, {
     site,
     categories: [],
+      categoriesError: undefined,
+      categoriesSupported: true,
+      onRetryCategories: () => undefined,
+      homeListUnavailable: false,
+      latestSupported: true,
+      canSearchCurrentSite: true,
+      searchHistory: [],
+      onFocusSearch: () => undefined,
+      onSearch: () => undefined,
     selectedCategoryId: '',
     categoryFilterUnsupported: false,
     onSelectCategory: () => undefined,
@@ -57,6 +66,7 @@ function render(page: ScopedSearchResult, error?: string): string {
     keyword: '影片',
     loading: false,
     error,
+    onRetryList: () => undefined,
     onOpenDetail: () => undefined,
     onPageChange: () => undefined,
     onSetSpiderEnabled: () => undefined

@@ -10,6 +10,7 @@ Electron + React + TypeScript 桌面版：共享 TypeScript Core 支持真实 CM
 
 - **逐源明确授权**：导入后所有 JS Spider 默认停用，不参与默认源、聚合搜索或仓内勾选搜索。侧栏「启」和浏览页「明确启用此源」会展示远程代码风险提示；只有授权后 main 才允许下载该源脚本。停用同时撤销选择与搜索资格，授权状态跨重启保存。
 - **当前协议子集**：普通全局脚本与 ES module；同步 `init` / `home` / `homeVod` / `category` / `search` / `detail` / `play`，并复用现有 CMS 分类、列表、详情、选集与缓存模型。提供有界 `req`、文本 `fetch`、`http.get/post(...).json()/text()`、基础 drpy2 Cheerio `pdfh/pdfa/pd`、字符串和同步定时器兼容层。异步 Promise 方法、完整浏览器事件循环和全部 drpy2 扩展 API 尚不支持。
+- **首页与空页面**：JS Spider 源没有 `homeVod()`、`homeVod()` 返回 `{}` 或首页列表为空时，main 自动改取第一个真实分类的第一页，并在结果上附带 `fallbackCategory` 导航提示（仅 main 进程生成，不写入上游条目或缓存）；浏览页选中该分类、隐藏「全部」、翻页停留在同一分类，并显示「该源没有首页列表」。分类或列表请求失败显示原因和重试按钮，不会被当作空列表；分类、搜索为空时只提供真实可用的下一步（查看最新内容、搜索此源、本机搜索历史与当前分类名），不生成推荐或热词，不跨源填充。真实 Electron 隔离验收：`npm run verify:discovery`。
 - **依赖边界**：支持远程 HTTP(S) 相对模块、配置根下的 `assets://` 和限制在已导入配置目录内的本地依赖。不会静默改下第三方脚本，也不内置 TVBox 的 `assets://js/lib/*` 副本；配置缺少这些依赖时会明确失败。本地 realpath 与路径包含校验共同阻止目录逃逸。
 - **资源限制**：每次操作使用全新 runtime/context，默认 25 秒、64 MiB QuickJS 堆、1 MiB 栈；另有独立 WASM 内存硬上限，覆盖 QuickJS 不计入堆限制的 `ArrayBuffer` 后备存储。单次最多 16 个请求，单响应 2 MiB、聚合响应 10 MiB；脚本数量/大小和返回值也有上限。HTTP 流达到上限即取消，不先分配完整响应。
 - **能力与播放边界**：guest 没有 Node、process、Buffer、文件系统、Shell、IPC 或云盘凭据对象；console 仅是无输出兼容层。网络桥和模块下载只允许公网 HTTP(S) 地址，拒绝 localhost、`.local`、回环、私网、链路本地、保留地址及 IPv4-mapped 私网地址；重定向最多 5 跳并逐跳重新校验。网络桥仅允许 GET/POST，拒绝 URL 凭据和危险请求头，响应不向 guest 暴露 `Set-Cookie`。播放仅接受可校验的公开 MP4/HLS 直链；外部解析、嗅探和自定义媒体请求头明确报错，不绕过登录、DRM、Cloudflare、付费或访问控制。

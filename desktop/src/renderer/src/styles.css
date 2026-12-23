@@ -2200,6 +2200,50 @@ button:disabled {
   font-size: 11.5px;
 }
 
+/* Empty browse page: only real next steps (search again, latest list, search this source) */
+.browse-empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.browse-empty-hint {
+  margin-top: 6px;
+}
+
+.browse-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.browse-empty-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  margin-top: 14px;
+}
+
+.browse-empty-suggestions > span {
+  margin-right: 6px;
+  font-size: 12px;
+}
+
+.browse-empty-suggestions .category-pill {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-hover);
+  font-weight: 400;
+}
+
+.banner-retry {
+  margin-left: 10px;
+}
+
 /* Detail */
 .detail-view {
   max-width: 1120px;

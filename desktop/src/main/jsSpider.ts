@@ -345,6 +345,19 @@ export async function resolveSpiderPlaybackResult(raw: string, sniffer?: JSSpide
   return { url: resolved.url, format: resolved.format, headers }
 }
 
+const EMPTY_LIST_RESULT = '{}'
+
+/**
+ * drpy2 rules answer "{}" when they have nothing for a list call, for example
+ * no 推荐 for homeVod or no searchUrl for search. Box and FongMi/TV read that as
+ * an empty list, so MacBox does too instead of reporting a broken response.
+ */
+function parseSpiderList(raw: string, baseURL?: string): CMSPage {
+  return raw.trim() === EMPTY_LIST_RESULT
+    ? { items: [], page: 1, pageCount: 1 }
+    : parseCMSList(raw, baseURL)
+}
+
 /**
  * One fresh runtime per operation deliberately prevents one source's rule
  * state, prototypes or failures from leaking into another source or request.
@@ -378,12 +391,12 @@ export class JSSpiderService {
     const raw = categoryId
       ? await this.invoke(target, 'category', [categoryId, page, false, {}], signal)
       : await this.invokeHomeList(target, page, signal)
-    return parseCMSList(raw, target.configURL)
+    return parseSpiderList(raw, target.configURL)
   }
 
   async search(target: JSSpiderTarget, keyword: string, page: number, signal?: AbortSignal): Promise<CMSPage> {
     const raw = await this.invoke(target, 'search', [keyword, false, page], signal)
-    return parseCMSList(raw, target.configURL)
+    return parseSpiderList(raw, target.configURL)
   }
 
   async detail(target: JSSpiderTarget, videoId: string, signal?: AbortSignal): Promise<CMSVideoDetail> {
@@ -857,6 +870,16 @@ export class JSSpiderService {
       }
 
       const argsJSON = JSON.stringify(args)
+      // homeVod is optional. Box and FongMi/TV show an empty home when a spider
+      // has no home video list, so a missing method is an empty list, not an error.
+      if (method === 'homeVod') {
+        const present = await evalJs(
+          `typeof globalThis.__macboxSpider[${JSON.stringify(method)}] === 'function'`,
+          'macbox:has-homeVod'
+        )
+        const hasHomeVod = present.consume((handle) => Boolean(context!.dump(handle)))
+        if (!hasHomeVod) return EMPTY_LIST_RESULT
+      }
       const result = await evalJs(
         `__macboxCall(${JSON.stringify(method)}, ${JSON.stringify(argsJSON)})`,
         `macbox:call-${method}`
@@ -881,8 +904,6 @@ export class JSSpiderService {
 
   private async invokeHomeList(target: JSSpiderTarget, page: number, signal?: AbortSignal): Promise<string> {
     if (page > 1) return this.invoke(target, 'category', ['', page, false, {}], signal)
-    // Most drpy2 rules expose homeVod. Plain rules that only expose category
-    // get a clear missing-method error instead of silently fabricating data.
     return this.invoke(target, 'homeVod', [], signal)
   }
 

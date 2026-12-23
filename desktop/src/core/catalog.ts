@@ -27,6 +27,11 @@ export interface CatalogPage<T extends CatalogResourceSummary = CatalogResourceS
   limit?: number
   /** Main-process capability hint; never supplied by or cached as upstream data. */
   categoryFilterUnsupported?: boolean
+  /**
+   * Main-process hint: the source has no home list, so page 1 of this real
+   * category was returned instead. Never supplied by or cached as upstream data.
+   */
+  fallbackCategory?: SourceCategory
 }
 
 export function catalogPageHasMore(page: Pick<CatalogPage, 'page' | 'pageCount'>): boolean {
