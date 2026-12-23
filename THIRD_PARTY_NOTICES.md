@@ -8,7 +8,7 @@ MacBox 是一个基于 Electron + React + TypeScript 的桌面应用；本文件
 - 许可证：GNU General Public License v3.0（全文见本项目根目录 `LICENSE`，复制自该仓库 `LICENSE.md`）
 - 本次只读参考的提交：`0ca6ecea74d8030b679c84434242509e42729e6d`（2026-12-21，`Optimize XMLTV programme grouping`）
 - 本项目对其内容的适配（TypeScript 重写，不是复制 Java 源码文件）：
-  - `desktop/src/core/tvbox.ts`：参考 `catvod/src/main/java/com/github/catvod/utils/Decoder.java` 的 `verify` 思路，实现去除 BOM、检测 `[A-Za-z0-9]{8}**` 标记后的 base64 JSON 负载（饭太硬等图片包裹配置）以及字符串外的 JSON 注释清理。未实现该文件中的 AES `2423` 解密分支。
+  - `desktop/src/core/tvbox.ts`：参考 `catvod/src/main/java/com/github/catvod/utils/Decoder.java` 的 `verify` 思路，实现去除 BOM、检测 `[A-Za-z0-9]{8}**` 标记后的 base64 JSON 负载（饭太硬等图片包裹配置）以及字符串外的 JSON 注释清理。AES `2423` 分支自 2026-12-24 起已实现：对照 `fongmi` 分支提交 `9dfad58084acdb91f70ae00c2af5e6b3a867dade` 的 `Decoder.cbc` 与 Box 分支线（`ApiConfig.FindResult`）只读核实了格式（十六进制正文解码为 `"$#" + key + "#$" + AES-128-CBC 密文 + 13 字节 IV 种子`，key 右补 `0` 到 16 字节，IV 为种子加 `"000"`），用 TypeScript 调用运行时自带的 Web Crypto 实现，没有复制源码，也没有引入第三方加密库。
   - `desktop/src/core/cmsClient.ts` 中的 `RemoteConfigService.fetchConfig`：在解析前调用上述兼容解码，使远程配置和应用内抓取路径与 FongMi 的解码行为一致。
   - `desktop/src/core/cmsParsing.ts`：参考 FongMi/TV 的 `Flag.setEpisodes` 拆分 `vod_play_from` / `vod_play_url` 线路与选集，以及 CMS 结果 `page` / `pagecount` 的读取习惯。
   - `desktop/src/renderer` 的浏览/主题样式：参考其电视端分类文字标签/下划线和暗色中性配色布局；只借鉴交互与视觉结构，没有复制其图标、图片或品牌资源。

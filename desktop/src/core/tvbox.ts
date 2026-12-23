@@ -81,6 +81,7 @@ export type TVBoxConfigErrorCode =
   | 'invalidRoot'
   | 'missingSites'
   | 'invalidSites'
+  | 'encryptedConfig'
 
 export class TVBoxConfigError extends Error {
   readonly code: TVBoxConfigErrorCode
@@ -110,6 +111,8 @@ export function formatTVBoxConfigError(code: TVBoxConfigErrorCode, detail?: stri
       return '配置缺少 sites 数组，不是可识别的 TVBox 风格配置'
     case 'invalidSites':
       return '配置中的 sites 字段必须是数组'
+    case 'encryptedConfig':
+      return detail ?? '配置使用 2423 加密格式，但无法解密'
   }
 }
 
@@ -231,6 +234,108 @@ export function unwrapBase64Payload(text: string): string | undefined {
 }
 
 /**
+ * Recognises the public "2423" encoding of shared TVBox configs. It is a wrapper
+ * around the whole document, not a user credential: the body is hex text that
+ * decodes to `"$#" + key + "#$" + AES cipher + 13 seed bytes` (FongMi/TV
+ * `Decoder.cbc`, Box line `ApiConfig.FindResult`). Only the first bytes are
+ * inspected here, so this is cheap for ordinary configs.
+ */
+export function hasEncryptedConfigMarker(bytes: Uint8Array): boolean {
+  // "2423" in ASCII
+  return (
+    bytes.length > 44 &&
+    bytes[0] === 0x32 && bytes[1] === 0x34 && bytes[2] === 0x32 && bytes[3] === 0x33
+  )
+}
+
+function hexToBytes(hex: string): Uint8Array | undefined {
+  if (hex.length % 2 !== 0 || hex.length === 0) return undefined
+  const bytes = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < bytes.length; i += 1) {
+    const value = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+    if (Number.isNaN(value)) return undefined
+    bytes[i] = value
+  }
+  return bytes
+}
+
+function printableAscii(bytes: Uint8Array): string | undefined {
+  let text = ''
+  for (const byte of bytes) {
+    if (byte < 0x20 || byte > 0x7e) return undefined
+    text += String.fromCharCode(byte)
+  }
+  return text
+}
+
+async function decryptAes128Cbc(cipher: Uint8Array, key: Uint8Array, iv: Uint8Array): Promise<string | undefined> {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle || cipher.length === 0 || cipher.length % 16 !== 0) return undefined
+  try {
+    // Copies give plain buffers; views over a larger document are not accepted as input.
+    const keyBytes = Uint8Array.from(key)
+    const ivBytes = Uint8Array.from(iv)
+    const cipherBytes = Uint8Array.from(cipher)
+    const cryptoKey = await subtle.importKey('raw', keyBytes, 'AES-CBC', false, ['decrypt'])
+    const clear = new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv: ivBytes }, cryptoKey, cipherBytes))
+    // Runtimes differ: Node removes and checks the PKCS#7 padding itself, others can
+    // leave it in place. Remove it only when the text really ends with a valid padding,
+    // so that a damaged or wrongly decrypted text is not accepted by accident.
+    const padding = clear[clear.length - 1]
+    const hasPadding =
+      padding >= 1 && padding <= 16 && padding <= clear.length &&
+      clear.subarray(clear.length - padding).every((byte) => byte === padding)
+    return new TextDecoder('utf-8', { fatal: true }).decode(hasPadding ? clear.subarray(0, clear.length - padding) : clear)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Decrypts a "2423" encoded config and returns its normalized JSON text. Key and IV
+ * follow the two reference clients: the key is right-padded with "0" to 16 bytes,
+ * the IV is the 13 seed bytes followed by "000". FongMi/TV lower-cases the decoded
+ * header, the Box line keeps its case, so both spellings are tried; a spelling is
+ * accepted only when the result parses as JSON. A wrong seed changes just the first
+ * 16 bytes, so looking at the start of the text is not enough. The key is only used
+ * for this call; it is never returned, shown or stored.
+ * Anything unexpected (not hex, no header, wrong key, bad padding, not UTF-8, not a
+ * JSON document) is reported as a real error.
+ */
+export async function unwrapEncryptedConfigText(text: string): Promise<string> {
+  const fail = () => new TVBoxConfigError(
+    'encryptedConfig',
+    '配置使用 2423 加密格式，但解密后没有得到有效内容（编码、密钥或填充不匹配）'
+  )
+  const bytes = hexToBytes(text.replace(/\s+/g, ''))
+  if (!bytes) throw fail()
+  const headerEnd = bytes.findIndex((byte, index) => index >= 3 && byte === 0x23 && bytes[index + 1] === 0x24)
+  if (bytes[0] !== 0x24 || bytes[1] !== 0x23 || headerEnd < 0 || headerEnd > 18) throw fail()
+  const key = printableAscii(bytes.subarray(2, headerEnd))
+  const seed = printableAscii(bytes.subarray(bytes.length - 13))
+  if (key === undefined || seed === undefined) throw fail()
+  const cipher = bytes.subarray(headerEnd + 2, bytes.length - 13)
+  const keySpellings = key === key.toLowerCase() ? [key] : [key, key.toLowerCase()]
+  const seedSpellings = seed === seed.toLowerCase() ? [seed] : [seed, seed.toLowerCase()]
+  for (const keySpelling of keySpellings) {
+    const paddedKey = new TextEncoder().encode(keySpelling.padEnd(16, '0'))
+    for (const seedSpelling of seedSpellings) {
+      const iv = new TextEncoder().encode(seedSpelling + '000')
+      const decrypted = await decryptAes128Cbc(cipher, paddedKey, iv)
+      if (decrypted === undefined) continue
+      const normalized = normalizeConfigText(decrypted)
+      try {
+        parseConfigJSONValue(normalized)
+        return normalized
+      } catch {
+        // Not JSON: try the next spelling.
+      }
+    }
+  }
+  throw fail()
+}
+
+/**
  * Removes JSON `//` and `/* *\/` comments outside string literals while
  * preserving CRLF, emoji and variation selectors. Scans UTF-16 code units,
  * which are safe because comment markers are all BMP ASCII characters.
@@ -329,6 +434,20 @@ export function decodeConfigTextFromBytes(bytes: Uint8Array): string {
     throw new TVBoxConfigError('invalidEncoding')
   }
   return normalizeConfigText(decoded)
+}
+
+/**
+ * Decodes a downloaded config. Same as decodeConfigTextFromBytes(), plus the
+ * "2423" encoding, whose decryption is asynchronous (Web Crypto).
+ */
+export async function decodeConfigDocumentBytes(bytes: Uint8Array): Promise<string> {
+  if (!bytes || bytes.length === 0) {
+    throw new TVBoxConfigError('emptyContent')
+  }
+  if (hasEncryptedConfigMarker(bytes)) {
+    return unwrapEncryptedConfigText(decodeUtf8(bytes))
+  }
+  return decodeConfigTextFromBytes(bytes)
 }
 
 export function decodeConfigTextFromString(text: string): string {
@@ -738,6 +857,7 @@ export function parseConfigJSONValue(cleanedText: string): JsonValue {
   }
 }
 
+/** Synchronous; "2423" encoded configs are decoded by decodeConfigDocumentBytes(). */
 export function parseTVBoxConfigBytes(bytes: Uint8Array): TVBoxConfig {
   const text = decodeConfigTextFromBytes(bytes)
   return parseTVBoxConfigText(text)

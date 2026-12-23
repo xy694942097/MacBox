@@ -11,7 +11,9 @@ import { JsonObject, JsonValue, asArray, asObject, getNonEmptyString, looseStrin
 import {
   TVBoxConfig,
   TVBoxConfigError,
+  decodeConfigDocumentBytes,
   decodeConfigTextFromBytes,
+  hasEncryptedConfigMarker,
   normalizeConfigText,
   parseConfigJSONValue,
   parseTVBoxConfigJSON
@@ -375,7 +377,15 @@ export function parseConfigDocumentText(jsonString: string, baseURL?: string): C
   return parseConfigDocumentJSON(parseConfigJSONValue(normalizeConfigText(jsonString)), baseURL)
 }
 
+/**
+ * Synchronous parsing of config bytes. "2423" encoded configs need the
+ * asynchronous decryption in decodeConfigDocumentBytes(), which every network
+ * loader uses, so they are reported here instead of being parsed as plain JSON.
+ */
 export function parseConfigDocumentBytes(bytes: Uint8Array, baseURL?: string): ConfigDocument {
+  if (hasEncryptedConfigMarker(bytes)) {
+    throw new TVBoxConfigError('encryptedConfig', '2423 加密配置需要通过异步解码路径加载（decodeConfigDocumentBytes）')
+  }
   return parseConfigDocumentText(decodeConfigTextFromBytes(bytes), baseURL)
 }
 
@@ -523,7 +533,7 @@ export class MultiRepoLoader {
       throw new MultiRepoConfigError('httpStatus', response.status)
     }
     if (response.body.length === 0) throw new MultiRepoConfigError('missingContent')
-    const raw = decodeConfigTextFromBytes(response.body)
+    const raw = await decodeConfigDocumentBytes(response.body)
     const finalURL = responseBaseURL(url.toString(), response.finalUrl)
     const document = parseConfigDocumentText(raw, finalURL)
     return { rawContent: raw, document }
@@ -614,7 +624,7 @@ class LoaderSession {
       try {
         const bytes = await readFileURL(parsedURL)
         if (bytes.length === 0) throw new MultiRepoConfigError('missingContent')
-        const raw = decodeConfigTextFromBytes(bytes)
+        const raw = await decodeConfigDocumentBytes(bytes)
         const document = parseConfigDocumentText(raw, url)
         return await this.buildLoadedNode(displayName, url, depth, normalized, raw, document)
       } catch (error) {
@@ -640,7 +650,7 @@ class LoaderSession {
       responseURL = responseBaseURL(url, response.finalUrl)
       const finalNormalized = normalizedURLString(responseURL) ?? normalized
       this.seen.add(finalNormalized)
-      const raw = decodeConfigTextFromBytes(response.body)
+      const raw = await decodeConfigDocumentBytes(response.body)
       const document = parseConfigDocumentText(raw, responseURL)
       return await this.buildLoadedNode(displayName, responseURL, depth, finalNormalized, raw, document)
     } catch (error) {
