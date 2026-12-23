@@ -10,7 +10,12 @@ const assetRoot = path.join(desktopRoot, 'src/main/spiderAssets')
 const generatedDir = path.join(assetRoot, 'generated')
 
 const assets = [
-  { name: 'cheerio', packageName: 'cheerio', entry: 'cheerio-entry.mjs', output: 'cheerio.min.js', license: 'LICENSE.cheerio.txt', notices: 'THIRD-PARTY-NOTICES.cheerio.txt' },
+  {
+    name: 'cheerio', packageName: 'cheerio', entry: 'cheerio-entry.mjs', output: 'cheerio.min.js',
+    license: 'LICENSE.cheerio.txt', notices: 'THIRD-PARTY-NOTICES.cheerio.txt',
+    // drpy2 rules call JSONPath and Jinja template helpers through the cheerio module.
+    withPackages: ['jsonpath-plus', 'nunjucks']
+  },
   { name: 'crypto-js', packageName: 'crypto-js', entry: 'crypto-entry.mjs', output: 'crypto-js.js', license: 'LICENSE.crypto-js.txt', notices: 'THIRD-PARTY-NOTICES.crypto-js.txt' }
 ]
 const allowedLicenses = new Set(['MIT', 'BSD-2-Clause', 'ISC'])
@@ -30,7 +35,7 @@ async function resolvePackageDir(name, fromDir) {
   throw new Error(`Cannot resolve ${name} from ${fromDir}`)
 }
 
-async function bundledPackages(packageName) {
+async function bundledPackages(packageName, withPackages = []) {
   const packages = new Map()
   async function visit(packageDir) {
     const packageJson = JSON.parse(await fs.readFile(path.join(packageDir, 'package.json'), 'utf8'))
@@ -61,6 +66,7 @@ async function bundledPackages(packageName) {
     }
   }
   await visit(await resolvePackageDir(packageName, desktopRoot))
+  for (const extra of withPackages) await visit(await resolvePackageDir(extra, desktopRoot))
   return [...packages.values()].sort((left, right) => left.name.localeCompare(right.name))
 }
 
@@ -90,7 +96,7 @@ for (const asset of assets) {
   if (desktopPackage.devDependencies[asset.packageName] !== packageJson.version) {
     throw new Error(`${asset.packageName} must be pinned exactly in devDependencies`)
   }
-  const packages = await bundledPackages(asset.packageName)
+  const packages = await bundledPackages(asset.packageName, asset.withPackages ?? [])
   const rootLicense = packages.find((item) => item.name === asset.packageName)
   await fs.writeFile(path.join(assetRoot, asset.license), rootLicense.notice)
   const notices = packages.map((item) => [
