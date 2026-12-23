@@ -1,10 +1,10 @@
 import type { JSX } from 'react'
+import { pageHasMore } from '../../../core/cmsModels'
 import type { CMSCategory, CMSPage, CMSVideoSummary } from '../../../core/cmsModels'
-import type { ScopedSearchVideo } from '../../../core/scopedSearch'
+import type { ScopedSearchResult, ScopedSearchVideo } from '../../../core/scopedSearch'
 import type { SiteView } from '../../../shared/ipc'
 import { requiresSpiderAuthorization } from '../../../core/tvbox'
-import { CachedPoster } from './CachedPoster'
-import { Icon } from './Icon'
+import { VideoGrid } from './VideoGrid'
 
 interface BrowseViewProps {
   site: SiteView
@@ -12,35 +12,13 @@ interface BrowseViewProps {
   selectedCategoryId: string
   categoryFilterUnsupported: boolean
   onSelectCategory: (categoryId: string) => void
-  page: CMSPage<CMSVideoSummary | ScopedSearchVideo> | null
+  page: CMSPage<CMSVideoSummary | ScopedSearchVideo> | ScopedSearchResult | null
   keyword: string
   loading: boolean
   error?: string
-  searchWarning?: string
   onOpenDetail: (summary: CMSVideoSummary, repositoryId?: string) => void
   onPageChange: (page: number) => void
   onSetSpiderEnabled: (siteId: string, enabled: boolean) => void
-}
-
-function Poster({
-  siteId,
-  direct,
-  summary
-}: {
-  siteId: string
-  direct: boolean
-  summary: CMSVideoSummary
-}): JSX.Element {
-  return (
-    <CachedPoster
-      siteId={siteId}
-      direct={direct}
-      summary={summary}
-      className="poster"
-      fallbackClassName="poster-fallback"
-      lazy
-    />
-  )
 }
 
 export function BrowseView({
@@ -53,13 +31,17 @@ export function BrowseView({
   keyword,
   loading,
   error,
-  searchWarning,
   onOpenDetail,
   onPageChange,
   onSetSpiderEnabled
 }: BrowseViewProps): JSX.Element {
   const isSearch = keyword !== ''
   const isAndroidSpider = site.compatibility.kind === 'androidSpider'
+  const searchWarning =
+    page && 'failures' in page && !loading && !error &&
+    page.failures.length > 0 && page.failures.length < page.searchedRepositoryCount
+      ? `${page.failures.length} / ${page.searchedRepositoryCount} 个源搜索失败，已显示其他源的结果。`
+      : undefined
   if (requiresSpiderAuthorization(site.compatibility) && site.spiderEnabled !== true && !isSearch) {
     return (
       <div className="banner warn" data-testid="spider-enable-banner">
@@ -211,47 +193,7 @@ export function BrowseView({
 
       {page && page.items.length > 0 && (
         <>
-          <div className="video-grid">
-            {page.items.map((summary) => {
-              const scoped = 'repositoryId' in summary ? summary : undefined
-              const repositoryId = scoped?.repositoryId ?? site.id
-              return (
-              <button
-                key={scoped?.searchKey ?? JSON.stringify([repositoryId, summary.id, summary.name])}
-                type="button"
-                className="video-card"
-                onClick={() => onOpenDetail(summary, repositoryId)}
-                data-testid="video-card"
-                data-repository-id={repositoryId}
-                title={summary.name}
-              >
-                <div className="poster-frame">
-                  <Poster
-                    siteId={repositoryId}
-                    direct={!scoped && site.compatibility.kind === 'huyaLive'}
-                    summary={summary}
-                  />
-                  <span className="poster-play" aria-hidden="true">
-                    <Icon name="play" size={16} />
-                  </span>
-                </div>
-                <div className="video-card-body">
-                  <div className="video-card-title">{summary.name}</div>
-                  <div className="video-card-sub">
-                    {[summary.typeName, summary.year, summary.remarks].filter(Boolean).join(' · ') || summary.id}
-                  </div>
-                  {scoped && (
-                    <div className="video-card-origin">
-                      <span>{scoped.sourceName}</span>
-                      <span aria-hidden="true">/</span>
-                      <span>{scoped.repositoryName}</span>
-                    </div>
-                  )}
-                </div>
-              </button>
-              )
-            })}
-          </div>
+          <VideoGrid site={site} items={page.items} onOpenDetail={onOpenDetail} />
 
           {(!isWogg || isSearch) && (
           <div className="pagination">
@@ -269,7 +211,7 @@ export function BrowseView({
             <button
               type="button"
               className="btn small"
-              disabled={page.page >= page.pageCount || loading}
+              disabled={!pageHasMore(page) || loading}
               onClick={() => onPageChange(page.page + 1)}
             >
               下一页

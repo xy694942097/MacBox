@@ -55,7 +55,7 @@ export interface CMSPage<T extends CMSVideoSummary = CMSVideoSummary> {
   categoryFilterUnsupported?: boolean
 }
 
-export function pageHasMore(page: CMSPage): boolean {
+export function pageHasMore(page: Pick<CMSPage, 'page' | 'pageCount'>): boolean {
   return page.page < page.pageCount
 }
 

@@ -27,6 +27,7 @@
   "exclude": [
     "tests/episodeGrid.test.ts",
     "tests/categoryFilterFallbackUi.test.ts",
-    "tests/danmakuSettingsPanel.test.ts"
+    "tests/danmakuSettingsPanel.test.ts",
+    "tests/browseSearchResultUi.test.ts"
   ]
 }
