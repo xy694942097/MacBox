@@ -41,6 +41,7 @@ import {
 import { PLAYBACK_RATE_OPTIONS } from '../../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from '../utils'
 import { DanmakuSettingsPanel } from './DanmakuSettingsPanel'
+import { DanmakuMatchSection } from './DanmakuMatchSection'
 import { EpisodeDrawer } from './EpisodeDrawer'
 import type { EpisodePresentation } from './EpisodeGrid'
 import { Icon } from './Icon'
@@ -985,6 +986,8 @@ export function PlayerView({
         ? { kind: 'httpOther' }
         : classifyMediaURL(episode.rawURL))
   const errorText = snapshot.error ?? localError
+  // A failed match is the one danmaku state worth pointing at while the panel is closed.
+  const danmakuFailed = playbackPreferences.danmakuEnabled && danmakuStatus === 'error'
   // Loading and buffering show a spinner; other states are already clear from
   // the picture and the play button, so only errors get a label.
   const busy =
@@ -1281,10 +1284,12 @@ export function PlayerView({
                 </button>
                 <button
                   type="button"
-                  className={`player-btn danmaku-settings-btn${overlay === 'danmaku' ? ' active' : ''}`}
+                  className={`player-btn danmaku-settings-btn${overlay === 'danmaku' ? ' active' : ''}${
+                    danmakuFailed ? ' attention' : ''
+                  }`}
                   onClick={() => setOverlay(overlay === 'danmaku' ? 'none' : 'danmaku')}
-                  title="弹幕设置"
-                  aria-label="弹幕设置"
+                  title={danmakuFailed ? '弹幕匹配失败，点击处理' : '弹幕设置'}
+                  aria-label={danmakuFailed ? '弹幕设置，弹幕匹配失败' : '弹幕设置'}
                   aria-expanded={overlay === 'danmaku'}
                   aria-haspopup="dialog"
                   data-testid="danmaku-settings-toggle"
@@ -1295,6 +1300,21 @@ export function PlayerView({
                   <DanmakuSettingsPanel
                     preferences={playbackPreferences}
                     onUpdate={onUpdatePlaybackPreferences}
+                    matchSection={
+                      <DanmakuMatchSection
+                        status={danmakuStatus}
+                        error={danmakuError}
+                        result={danmakuResult}
+                        enabled={playbackPreferences.danmakuEnabled}
+                        keywordDraft={danmakuKeywordDraft}
+                        onKeywordDraftChange={setDanmakuKeywordDraft}
+                        onMatch={(keyword) => {
+                          setDanmakuKeyword(keyword)
+                          // The same keyword needs a nudge to run the match again.
+                          if (keyword === danmakuKeyword) setDanmakuRetryToken((value) => value + 1)
+                        }}
+                      />
+                    }
                   />
                 )}
                 <button
@@ -1379,89 +1399,27 @@ export function PlayerView({
       </div>
 
       <div className="player-below">
-          <div className="danmaku-match-panel" data-testid="danmaku-match-panel">
-            <div className="player-info-label-row">
-              <span
-                className="player-info-label"
-                title="按片名和选集自动匹配 Bilibili 公开弹幕，无需源地址或登录。匹配不准时输入片名重新匹配，不影响视频播放。"
-              >
-                内置弹幕
-              </span>
-              <span className={`danmaku-status ${danmakuStatus}`} data-testid="danmaku-status">
-                {!playbackPreferences.danmakuEnabled
-                  ? '已关闭'
-                  : danmakuStatus === 'loading'
-                    ? '正在匹配…'
-                    : danmakuStatus === 'ready'
-                      ? `${danmakuResult?.comments.length ?? 0} 条`
-                      : danmakuStatus === 'error'
-                        ? '匹配失败'
-                        : '待匹配'}
-              </span>
-            </div>
-            {danmakuResult && playbackPreferences.danmakuEnabled && (
-              <div className="danmaku-match-copy" data-testid="danmaku-match-copy">
-                <strong>{danmakuResult.sourceName}</strong>
-                <span>{danmakuResult.matchedTitle} · {danmakuResult.matchedEpisodeTitle}</span>
-              </div>
-            )}
-            {danmakuError && danmakuStatus === 'error' && (
-              <div className="danmaku-error" role="status">{danmakuError}</div>
-            )}
-            <form
-              className="danmaku-keyword-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const keyword = danmakuKeywordDraft.trim()
-                setDanmakuKeyword(keyword)
-                if (keyword === danmakuKeyword) setDanmakuRetryToken((value) => value + 1)
-              }}
-            >
-              <input
-                value={danmakuKeywordDraft}
-                onChange={(event) => setDanmakuKeywordDraft(event.target.value)}
-                maxLength={100}
-                placeholder="自动匹配不准？输入片名"
-                aria-label="弹幕匹配关键词"
-                data-testid="danmaku-keyword"
-              />
-              <button type="submit" className="btn small" disabled={!playbackPreferences.danmakuEnabled}>
-                匹配
-              </button>
-              {danmakuStatus === 'error' && (
-                <button
-                  type="button"
-                  className="btn small ghost"
-                  onClick={() => setDanmakuRetryToken((value) => value + 1)}
-                  data-testid="danmaku-retry"
-                >
-                  重试
-                </button>
-              )}
-            </form>
-          </div>
-
-          <div className="player-format-row">
-            <span className="player-info-label">格式</span>
-            <span className={`format-badge${format.kind === 'unsupported' ? ' bad' : ''}`}>
-              {isWogg && !resolvedInfo
-                ? resolving
-                  ? '云盘解析中'
-                  : '云盘'
-                : mediaFormatBadge(format)}
-              {format.kind === 'unsupported' && (resolvedInfo || !isWogg)
-                ? ` · ${format.reason}`
-                : ''}
-            </span>
-            {resolvedInfo && (
-              <span className="format-provider">
-                {resolvedInfo.qualityLabel} · {PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider}
-              </span>
-            )}
-          </div>
-
           <details className="player-tech">
-            <summary>播放信息与技术细节</summary>
+            <summary>
+              <span className="player-tech-heading">
+                <span>播放信息与技术细节</span>
+                <span className={`format-badge${format.kind === 'unsupported' ? ' bad' : ''}`}>
+                  {isWogg && !resolvedInfo
+                    ? resolving
+                      ? '云盘解析中'
+                      : '云盘'
+                    : mediaFormatBadge(format)}
+                  {format.kind === 'unsupported' && (resolvedInfo || !isWogg)
+                    ? ` · ${format.reason}`
+                    : ''}
+                </span>
+                {resolvedInfo && (
+                  <span className="format-provider">
+                    {resolvedInfo.qualityLabel} · {PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider}
+                  </span>
+                )}
+              </span>
+            </summary>
             <div className="player-tech-body">
               <div className="player-info-row">
                 <span className="player-info-label">播放地址</span>

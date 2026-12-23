@@ -272,8 +272,12 @@ export function registerIpcHandlers(
       allowed.danmakuPosition = record.danmakuPosition as DanmakuPosition
     }
     if ('danmakuBlockedModes' in record) {
+      // Incoming patches must name known types only; loading older stored data is more lenient.
       const modes = danmakuModesFrom(record.danmakuBlockedModes)
-      if (!modes) throw new Error('弹幕类型参数无效')
+      const requested = record.danmakuBlockedModes
+      if (!modes || !Array.isArray(requested) || modes.length !== requested.length) {
+        throw new Error('弹幕类型参数无效')
+      }
       allowed.danmakuBlockedModes = modes
     }
     await store.updatePlaybackPreferences(allowed)

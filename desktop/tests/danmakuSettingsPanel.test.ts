@@ -3,6 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { defaultPlaybackPreferences } from '../src/core/playbackHistory'
 import { DanmakuSettingsPanel } from '../src/renderer/src/components/DanmakuSettingsPanel'
+import {
+  DanmakuMatchSection,
+  danmakuMatchStatusText
+} from '../src/renderer/src/components/DanmakuMatchSection'
 
 function render(overrides: Partial<ReturnType<typeof defaultPlaybackPreferences>> = {}): string {
   return renderToStaticMarkup(
@@ -49,5 +53,64 @@ describe('DanmakuSettingsPanel', () => {
   it('mirrors the danmaku switch state', () => {
     expect(render()).toContain('aria-checked="true"')
     expect(render({ danmakuEnabled: false })).toContain('aria-checked="false"')
+  })
+})
+
+describe('DanmakuMatchSection', () => {
+  const result = {
+    source: 'bilibili' as const,
+    sourceName: 'Bilibili 公开弹幕',
+    matchedTitle: '凡人修仙传',
+    matchedEpisodeTitle: '凡人风起天南1重制版',
+    episodeNumber: 1,
+    comments: [
+      { time: 1, text: 'a', color: '#fff', mode: 'scroll' as const },
+      { time: 2, text: 'b', color: '#fff', mode: 'top' as const }
+    ]
+  }
+  const renderMatch = (props: Partial<Parameters<typeof DanmakuMatchSection>[0]> = {}) =>
+    renderToStaticMarkup(
+      createElement(DanmakuMatchSection, {
+        status: 'ready',
+        result,
+        enabled: true,
+        keywordDraft: '',
+        onKeywordDraftChange: () => undefined,
+        onMatch: () => undefined,
+        ...props
+      })
+    )
+
+  it('describes each match state in words', () => {
+    expect(danmakuMatchStatusText('idle', null, true)).toBe('待匹配')
+    expect(danmakuMatchStatusText('loading', null, true)).toBe('正在匹配…')
+    expect(danmakuMatchStatusText('ready', result, true)).toBe('2 条')
+    expect(danmakuMatchStatusText('error', result, true)).toBe('匹配失败')
+    expect(danmakuMatchStatusText('ready', result, false)).toBe('已关闭')
+  })
+
+  it('offers a retry only after a failed match', () => {
+    expect(renderMatch()).not.toContain('data-testid="danmaku-retry"')
+    expect(renderMatch({ status: 'error', error: '暂时限流' })).toContain('data-testid="danmaku-retry"')
+    expect(renderMatch({ status: 'error', error: '暂时限流' })).toContain('暂时限流')
+  })
+
+  it('is rendered inside the danmaku settings popover', () => {
+    const html = renderToStaticMarkup(
+      createElement(DanmakuSettingsPanel, {
+        preferences: defaultPlaybackPreferences(),
+        onUpdate: () => undefined,
+        matchSection: createElement(DanmakuMatchSection, {
+          status: 'ready',
+          result,
+          enabled: true,
+          keywordDraft: '',
+          onKeywordDraftChange: () => undefined,
+          onMatch: () => undefined
+        })
+      })
+    )
+    expect(html.indexOf('data-testid="danmaku-match-panel"')).toBeLessThan(html.indexOf('弹幕类型'))
+    expect(html).toContain('凡人修仙传 · 凡人风起天南1重制版')
   })
 })

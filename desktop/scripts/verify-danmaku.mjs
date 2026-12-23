@@ -48,6 +48,9 @@ try {
     const video = document.querySelector('video[data-engine="html5"]')
     return video && !video.paused && video.readyState >= 2 && video.currentTime > 0.5
   }, null, { timeout: 60_000 })
+  // The match status and source live in the danmaku settings popover.
+  await page.click('[data-testid="danmaku-settings-toggle"]')
+  await page.waitForSelector('[data-testid="danmaku-settings-panel"]')
   await page.waitForFunction(() => {
     const status = document.querySelector('[data-testid="danmaku-status"]')
     const copy = document.querySelector('[data-testid="danmaku-match-copy"]')
@@ -151,7 +154,8 @@ try {
 } catch (error) {
   const diagnostic = await page.evaluate(() => ({
     player: document.querySelector('[data-testid="player-status"]')?.textContent,
-    danmaku: document.querySelector('[data-testid="danmaku-match-panel"]')?.textContent,
+    // The popover may be closed by then; the button carries the same failure.
+    danmaku: document.querySelector('[data-testid="danmaku-settings-toggle"]')?.getAttribute('title'),
     title: document.querySelector('.detail-title')?.textContent
   })).catch(() => null)
   console.error('[verify:danmaku] diagnostics:', JSON.stringify(diagnostic))

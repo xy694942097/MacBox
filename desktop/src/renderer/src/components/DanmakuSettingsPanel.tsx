@@ -45,13 +45,19 @@ function fillStyle(min: number, max: number, value: number): CSSProperties {
 interface DanmakuSettingsPanelProps {
   preferences: PlaybackPreferences
   onUpdate: (patch: PlaybackPreferencesPatch) => void
+  /** Where the comments come from and how to match another title. */
+  matchSection?: JSX.Element
 }
 
 /**
  * Danmaku display settings, opened from the player control bar the way
  * Bilibili keeps them next to its danmaku switch.
  */
-export function DanmakuSettingsPanel({ preferences, onUpdate }: DanmakuSettingsPanelProps): JSX.Element {
+export function DanmakuSettingsPanel({
+  preferences,
+  onUpdate,
+  matchSection
+}: DanmakuSettingsPanelProps): JSX.Element {
   const enabled = preferences.danmakuEnabled
   const defaults = defaultPlaybackPreferences()
 
@@ -71,6 +77,13 @@ export function DanmakuSettingsPanel({ preferences, onUpdate }: DanmakuSettingsP
           <span className="danmaku-switch-knob" />
         </button>
       </div>
+
+      {matchSection && (
+        <>
+          {matchSection}
+          <div className="danmaku-panel-divider" />
+        </>
+      )}
 
       <div className="danmaku-panel-row">
         <span className="danmaku-panel-label">显示区域</span>
