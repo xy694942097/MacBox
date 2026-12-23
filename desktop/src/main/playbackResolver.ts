@@ -86,6 +86,24 @@ export class PlaybackResolver {
         officialPreviewNotice: ''
       }
     }
+    if (resource.kind === 'pythonSpider') {
+      const flag = optionalString(query.flag, 300) ?? ''
+      const videoId = optionalString(query.videoId, 200)
+      const playback = await this.deps.services.pythonSpider.play(
+        this.deps.locator.resolvePythonSpiderTarget(siteId),
+        flag,
+        rawUrl,
+        videoId
+      )
+      registerSpiderPlaybackHeaders(sender.id, playbackGeneration, playback.url, playback.headers)
+      return {
+        provider: 'pythonSpider',
+        url: await resolveSpiderPlaybackProxyURL(sender.id, playbackGeneration),
+        format: playback.format,
+        qualityLabel: 'Python Spider 解析',
+        officialPreviewNotice: ''
+      }
+    }
     if (resource.kind === 'huyaLive') {
       // The temporary line URL is resolved here and only kept in renderer memory.
       const resolved = await this.deps.services.huya.resolvePlayback(rawUrl)

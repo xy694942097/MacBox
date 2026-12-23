@@ -60,6 +60,7 @@ export function deriveSourceCapabilities(site: SourceCapabilityInput): SourceCap
       }
     case 'jsSpider':
     case 'androidSpider':
+    case 'pythonSpider':
       return {
         operations: {
           categories: 'runtime-dependent',

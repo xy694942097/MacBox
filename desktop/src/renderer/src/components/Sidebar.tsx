@@ -581,18 +581,26 @@ export function Sidebar({
                               title={siteStatusLabel(site)}
                               aria-label={siteStatusLabel(site)}
                             >
-                              {site.compatibility.kind === 'jsSpider' && !site.spiderEnabled ? 'JS 待启用' : compatibilityBadgeText(site.compatibility)}
+                              {site.compatibility.kind === 'jsSpider' && !site.spiderEnabled
+                                ? 'JS 待启用'
+                                : site.compatibility.kind === 'pythonSpider' && !site.spiderEnabled
+                                  ? 'Python 待启用'
+                                  : compatibilityBadgeText(site.compatibility)}
                             </span>
                           </button>
                           <SiteKindHelp site={site} />
                           <div className="site-row-actions">
-                            {site.compatibility.kind === 'jsSpider' && (
+                            {(site.compatibility.kind === 'jsSpider' || site.compatibility.kind === 'pythonSpider') && (
                               <button
                                 type="button"
                                 className="site-action"
                                 onClick={() => onSetSpiderEnabled(site.id, !site.spiderEnabled)}
-                                title={site.spiderEnabled ? '停用此源的远程 JS' : '明确启用此源的远程 JS'}
-                                aria-label={`${site.spiderEnabled ? '停用' : '启用'} JS Spider ${displayName}`}
+                                title={
+                                  site.compatibility.kind === 'pythonSpider'
+                                    ? site.spiderEnabled ? '停用此源的远程 Python 脚本' : '明确启用此源的远程 Python 脚本'
+                                    : site.spiderEnabled ? '停用此源的远程 JS' : '明确启用此源的远程 JS'
+                                }
+                                aria-label={`${site.spiderEnabled ? '停用' : '启用'} ${site.compatibility.kind === 'pythonSpider' ? 'Python' : 'JS'} Spider ${displayName}`}
                                 data-testid={`site-spider-toggle-${site.key || site.name}`}
                                 style={{ fontSize: 11, fontWeight: 650 }}
                               >

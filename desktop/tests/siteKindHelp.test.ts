@@ -9,7 +9,8 @@ const supportedKinds: Array<[SiteCompatibility, string, string]> = [
   [{ kind: 'huyaLive', baseURL: 'https://www.huya.com' }, '直播', '虎牙公开直播 · FLV / HLS'],
   [{ kind: 'woggCloud', baseURL: 'https://wogg.example.test' }, '云盘聚合', '玩偶哥哥网页 + 云盘 · wogg.example.test'],
   [{ kind: 'jsSpider' }, 'JS Spider', 'JS/drpy2 Spider · 沙箱隔离 · 需逐源启用'],
-  [{ kind: 'androidSpider' }, 'Android Spider', 'Android/DEX Spider · 独立 Java 17 进程 · 需逐源启用']
+  [{ kind: 'androidSpider' }, 'Android Spider', 'Android/DEX Spider · 独立 Java 17 进程 · 需逐源启用'],
+  [{ kind: 'pythonSpider' }, 'Python Spider', 'Python Spider · 独立沙箱进程 · 需逐源启用']
 ]
 
 function renderKindHelp(compatibility: SiteCompatibility): string {

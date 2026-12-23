@@ -37,6 +37,31 @@ export interface BrowseViewProps {
   onSetSpiderEnabled: (siteId: string, enabled: boolean) => void
 }
 
+/** What each remote-rule kind needs from the user before its code may run. */
+const SPIDER_BANNERS = {
+  jsSpider: {
+    title: 'JS Spider',
+    lines: [
+      '此源需要下载并执行远程规则脚本。MacBox 仅在主进程 QuickJS/WASM 沙箱中运行，并限制执行时间、内存、请求数和响应大小。',
+      '脚本可通过受限 HTTP(S) 网络桥联网；仅当播放规则返回 parse/jx 时，播放页才会在临时隔离网页中解析。没有文件系统、进程、Shell、Node、云盘凭证或系统权限。请仅启用你信任的源。'
+    ]
+  },
+  androidSpider: {
+    title: 'Android Spider',
+    lines: [
+      '此源需要下载并执行远程 JAR/DEX 扩展。MacBox 仅在独立 Java 17 helper 中转换和加载，并限制执行时间、内存、请求数和响应大小。',
+      '扩展不能直接使用网络、用户文件、Shell、Node、云盘凭证或系统权限；HTTP(S) 请求由 MacBox 受限网络桥执行。原生 .so、Android 界面和 DRM 不在支持范围内。请仅启用你信任的源。'
+    ]
+  },
+  pythonSpider: {
+    title: 'Python Spider',
+    lines: [
+      '此源需要下载并执行远程 Python 脚本。MacBox 仅在独立的 macOS 沙箱进程中运行它，并限制执行时间、内存、请求数和响应大小。',
+      '脚本没有文件系统、进程、Shell、Node、云盘凭证或系统权限；HTTP(S) 请求由 MacBox 受限网络桥执行，TLS 始终校验。本地代理、直播和弹幕不在支持范围内。请仅启用你信任的源。'
+    ]
+  }
+} as const
+
 export function BrowseView({
   site,
   categories,
@@ -62,7 +87,10 @@ export function BrowseView({
   onSetSpiderEnabled
 }: BrowseViewProps): JSX.Element {
   const isSearch = keyword !== ''
-  const isAndroidSpider = site.compatibility.kind === 'androidSpider'
+  const spiderKind = site.compatibility.kind === 'androidSpider' || site.compatibility.kind === 'pythonSpider'
+    ? site.compatibility.kind
+    : 'jsSpider'
+  const spiderBanner = SPIDER_BANNERS[spiderKind]
   const searchWarning =
     page && 'failures' in page && !loading && !error &&
     page.failures.length > 0 && page.failures.length < page.searchedRepositoryCount
@@ -71,26 +99,12 @@ export function BrowseView({
   if (requiresSpiderAuthorization(site.compatibility) && site.spiderEnabled !== true && !isSearch) {
     return (
       <div className="banner warn" data-testid="spider-enable-banner">
-        <strong>启用“{site.name}”的 {isAndroidSpider ? 'Android Spider' : 'JS Spider'}</strong>
-        {isAndroidSpider ? (
-          <>
-            <div className="banner-line">
-              此源需要下载并执行远程 JAR/DEX 扩展。MacBox 仅在独立 Java 17 helper 中转换和加载，并限制执行时间、内存、请求数和响应大小。
-            </div>
-            <div className="banner-line">
-              扩展不能直接使用网络、用户文件、Shell、Node、云盘凭证或系统权限；HTTP(S) 请求由 MacBox 受限网络桥执行。原生 .so、Android 界面和 DRM 不在支持范围内。请仅启用你信任的源。
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="banner-line">
-              此源需要下载并执行远程规则脚本。MacBox 仅在主进程 QuickJS/WASM 沙箱中运行，并限制执行时间、内存、请求数和响应大小。
-            </div>
-            <div className="banner-line">
-              脚本可通过受限 HTTP(S) 网络桥联网；仅当播放规则返回 parse/jx 时，播放页才会在临时隔离网页中解析。没有文件系统、进程、Shell、Node、云盘凭证或系统权限。请仅启用你信任的源。
-            </div>
-          </>
-        )}
+        <strong>启用“{site.name}”的 {spiderBanner.title}</strong>
+        {spiderBanner.lines.map((line) => (
+          <div className="banner-line" key={line}>
+            {line}
+          </div>
+        ))}
         <button
           type="button"
           className="btn primary"

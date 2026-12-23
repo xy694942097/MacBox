@@ -12,8 +12,9 @@ export class PosterLoader {
   ) {}
 
   async load(siteId: string, rawURLValue: unknown) {
+    const siteKind = this.locator.resolveSite(siteId).compatibility.kind
     const baseURL =
-      this.locator.resolveSite(siteId).compatibility.kind === 'jsSpider'
+      siteKind === 'jsSpider' || siteKind === 'pythonSpider'
         ? spiderCacheKey(siteId)
         : this.locator.resolveAppleCMSBaseURL(siteId)
     const rawURL = requireString(rawURLValue, '海报地址', 4096)

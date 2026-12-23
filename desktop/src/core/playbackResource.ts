@@ -14,7 +14,7 @@ export interface ReadyPlaybackResource {
 
 export interface DeferredPlaybackResource {
   resolution: 'deferred'
-  kind: 'cloudDrive' | 'huyaLive' | 'jsSpider' | 'androidSpider'
+  kind: 'cloudDrive' | 'huyaLive' | 'jsSpider' | 'androidSpider' | 'pythonSpider'
   rawURL: string
 }
 
@@ -55,7 +55,12 @@ export function describePlaybackResource(
   rawURL: string,
   sourceKind: SiteCompatibility['kind']
 ): PlaybackResource {
-  if (sourceKind === 'jsSpider' || sourceKind === 'androidSpider' || sourceKind === 'huyaLive') {
+  if (
+    sourceKind === 'jsSpider' ||
+    sourceKind === 'androidSpider' ||
+    sourceKind === 'pythonSpider' ||
+    sourceKind === 'huyaLive'
+  ) {
     return { resolution: 'deferred', kind: sourceKind, rawURL }
   }
   if (WoggEpisodeURL.parse(rawURL) !== undefined) {

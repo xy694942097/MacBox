@@ -75,6 +75,7 @@ const STATE_LABELS: Record<PlaybackSnapshot['state'], string> = {
 const PROVIDER_LABELS: Record<string, string> = {
   jsSpider: 'JS Spider',
   androidSpider: 'Android Spider',
+  pythonSpider: 'Python Spider',
   huya: '虎牙',
   quark: '夸克网盘',
   aliyun: '阿里云盘',

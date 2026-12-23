@@ -1,6 +1,7 @@
 import type { TVBoxSite } from '../core'
 import type { CspSpiderTarget } from './cspSpider'
 import type { JSSpiderTarget } from './jsSpider'
+import type { PythonSpiderTarget } from './pythonSpider'
 import type { StateStore } from './store'
 
 export interface SourceLocatorStore {
@@ -33,6 +34,7 @@ export class SourceLocator {
     if (site.compatibility.kind === 'huyaLive') throw new Error('虎牙直播仅支持分类浏览和房间播放')
     if (site.compatibility.kind === 'jsSpider') throw new Error('JS Spider 请使用隔离 Spider 接口')
     if (site.compatibility.kind === 'androidSpider') throw new Error('Android Spider 请使用独立 helper 接口')
+    if (site.compatibility.kind === 'pythonSpider') throw new Error('Python Spider 请使用独立沙箱接口')
     throw new Error(site.compatibility.reason.message)
   }
 
@@ -77,6 +79,25 @@ export class SourceLocator {
       api: found.site.api,
       jar: found.site.jar,
       spider: found.site.spider,
+      ext: found.site.ext
+    }
+    if (found.config.url) target.configURL = found.config.url
+    if (found.config.sourcePath) target.configPath = found.config.sourcePath
+    return target
+  }
+
+  resolvePythonSpiderTarget(siteId: string): PythonSpiderTarget {
+    const found = this.store.findSite(siteId)
+    if (!found || found.site.compatibility.kind !== 'pythonSpider') {
+      throw new Error('当前源不是 Python Spider')
+    }
+    if (!this.store.isSpiderEnabled(siteId)) {
+      throw new Error('该 Python Spider 尚未启用；请明确授权后才会下载或执行远程脚本')
+    }
+    const target: PythonSpiderTarget = {
+      siteId,
+      name: found.site.name,
+      api: found.site.api,
       ext: found.site.ext
     }
     if (found.config.url) target.configURL = found.config.url

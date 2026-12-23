@@ -16,6 +16,7 @@ function site(kind: SiteCompatibility['kind'], searchable = true): SourceCapabil
       break
     case 'jsSpider':
     case 'androidSpider':
+    case 'pythonSpider':
       compatibility = { kind }
       break
     case 'unsupported':
@@ -56,7 +57,7 @@ describe('per-site source capabilities', () => {
     })
   })
 
-  it.each(['jsSpider', 'androidSpider'] as const)(
+  it.each(['jsSpider', 'androidSpider', 'pythonSpider'] as const)(
     'requires per-site authorization before treating %s runtime operations as available',
     (kind) => {
       const capabilities = deriveSourceCapabilities(site(kind))

@@ -36,9 +36,13 @@ describe('sidebar status classification', () => {
     }
   })
 
-  it('marks JS and Android Spider sources yellow whether enabled, disabled or unset', () => {
+  it('marks JS, Android and Python Spider sources yellow whether enabled, disabled or unset', () => {
     for (const enabled of [undefined, false, true]) {
-      for (const current of [site({ kind: 'jsSpider' }, enabled), site({ kind: 'androidSpider' }, enabled)]) {
+      for (const current of [
+        site({ kind: 'jsSpider' }, enabled),
+        site({ kind: 'androidSpider' }, enabled),
+        site({ kind: 'pythonSpider' }, enabled)
+      ]) {
         expect(siteStatus(current)).toBe('testing')
         expect(isSiteStatusOk(current)).toBe(false)
         expect(siteBadgeClass(current)).toBe('badge warn')

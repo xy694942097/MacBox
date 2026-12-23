@@ -20,6 +20,11 @@ extraResources:
       - macbox-csp-helper.jar
       - NOTICE.md
       - lib/**/*
+  - from: py-helper
+    to: py-helper
+    filter:
+      - '**/*.py'
+      - README.md
   - from: node_modules/ffmpeg-static/ffmpeg.LICENSE
     to: licenses/FFmpeg-LICENSE.txt
   - from: node_modules/ffmpeg-static/ffmpeg.README

@@ -324,6 +324,66 @@ class AndroidSpiderAdapter implements SourceAdapter {
   }
 }
 
+class PythonSpiderAdapter implements SourceAdapter {
+  constructor(private readonly deps: SourceAdapterDependencies) {}
+
+  async categories(siteId: string): Promise<SourceCategory[]> {
+    const key = spiderCacheKey(siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getCategories(key),
+      (value) => this.deps.cache.setCategories(key, value),
+      () => this.deps.services.pythonSpider.categories(this.deps.locator.resolvePythonSpiderTarget(siteId))
+    )
+  }
+
+  async videos(query: SourceVideosQuery): Promise<CatalogPage> {
+    const categoryId = optionalString(query.categoryId, 200)
+    const page = requirePage(query.page)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getVideos(key, categoryId, page),
+      (value) => this.deps.cache.setVideos(key, categoryId, page, value),
+      () => this.deps.services.pythonSpider.videos(
+        this.deps.locator.resolvePythonSpiderTarget(query.siteId),
+        categoryId,
+        page
+      )
+    )
+  }
+
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CatalogPage> {
+    const keyword = requireString(query.keyword, '搜索关键词', 200)
+    const page = requirePage(query.page)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getSearch(key, keyword, page),
+      (value) => this.deps.cache.setSearch(key, keyword, page, value),
+      () => signal === undefined
+        ? this.deps.services.pythonSpider.search(
+          this.deps.locator.resolvePythonSpiderTarget(query.siteId),
+          keyword,
+          page
+        )
+        : this.deps.services.pythonSpider.search(
+          this.deps.locator.resolvePythonSpiderTarget(query.siteId),
+          keyword,
+          page,
+          signal
+        )
+    )
+  }
+
+  async detail(query: SourceDetailQuery): Promise<ResourceDetail> {
+    const videoId = requireString(query.videoId, '影片 ID', 200)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getDetail(key, videoId),
+      (value) => this.deps.cache.setDetail(key, videoId, value),
+      () => this.deps.services.pythonSpider.detail(this.deps.locator.resolvePythonSpiderTarget(query.siteId), videoId)
+    )
+  }
+}
+
 export type SourceAdapterRegistry = Record<SiteCompatibility['kind'], SourceAdapter>
 
 /** Explicit registry: no runtime registration, decorators or container lookup. */
@@ -337,6 +397,7 @@ export function createSourceAdapterRegistry(
     woggCloud: new WoggCloudAdapter(deps.services),
     jsSpider: new JSSpiderAdapter(deps),
     androidSpider: new AndroidSpiderAdapter(deps),
+    pythonSpider: new PythonSpiderAdapter(deps),
     // SourceLocator retains the established unsupported-source error and validation order.
     unsupported: appleCMS
   }
