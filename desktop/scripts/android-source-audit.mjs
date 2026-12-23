@@ -327,10 +327,18 @@ async function findCard(page, title) {
   throw new Error('The selected resource was not present in the existing browse/search UI')
 }
 
-async function verifyPlaybackStart(page, selected, title, deadline, requestTimeoutMs) {
+async function verifyPlaybackStart(page, selected, title, searchKeyword, deadline, requestTimeoutMs) {
   // Fresh UI state still has the audited site selected and every other site hidden.
   await page.reload()
   await page.waitForSelector('[data-testid="app-shell"]')
+  if (searchKeyword) {
+    // A search-origin resource is not on the home list; drive the search input
+    // once so the same UI path a user follows surfaces the selected title.
+    await withinBudget(
+      page.fill('[data-testid="search-input"]', searchKeyword).then(() => page.click('[data-testid="search-button"]')),
+      'playbackStart-ui-search', deadline, requestTimeoutMs
+    )
+  }
   const card = await withinBudget(
     page.waitForFunction(
       (expected) => [...document.querySelectorAll('[data-testid="video-card"]')].some((card) => card.getAttribute('title') === expected),
@@ -598,20 +606,24 @@ async function auditEntry(entry, context) {
       return result
     }
 
-    // Playback start is best-effort: only for a browse (home/latest) resource when
-    // a real media URL resolved and the existing player can be driven within budget.
-    // Search-origin start needs an extra search-input drive and is not attempted.
-    if (context.options.skipPlaybackStart || resourceOrigin !== 'browse') {
-      result.stages.playbackStart = {
-        status: 'not-run',
-        reason: context.options.skipPlaybackStart ? 'playback-start-not-requested' : 'search-origin-start-not-attempted'
-      }
+    // Playback start is best-effort: a real media URL resolved and the existing
+    // player can be driven within budget. Browse-origin reuses the home list;
+    // search-origin drives the search input once. No full media is downloaded.
+    if (context.options.skipPlaybackStart) {
+      result.stages.playbackStart = { status: 'not-run', reason: 'playback-start-not-requested' }
       return result
     }
 
     const startStarted = Date.now()
     try {
-      const media = await verifyPlaybackStart(page, selected, sanitizeDiagnostic(selectedResource.name, 200), deadline, context.options.requestTimeoutMs)
+      const media = await verifyPlaybackStart(
+        page,
+        selected,
+        sanitizeDiagnostic(selectedResource.name, 200),
+        resourceOrigin === 'search' ? selectedSearchKeyword : undefined,
+        deadline,
+        context.options.requestTimeoutMs
+      )
       result.stages.playbackStart = { status: 'started', durationMs: Date.now() - startStarted, media }
       addClassification(result, 'playback-started')
     } catch (error) {

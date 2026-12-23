@@ -30,6 +30,7 @@ import { createPinnedSpiderHttpClient } from './spiderNetwork'
 
 const execFileAsync = promisify(execFile)
 const MAX_JAR_BYTES = 20 * 1024 * 1024
+const MAX_EXT_BYTES = 1024 * 1024
 const MAX_PROTOCOL_LINE_BYTES = 8 * 1024 * 1024
 const MAX_RESULT_BYTES = 5 * 1024 * 1024
 /**
@@ -144,6 +145,21 @@ export function parseCspJarDescriptor(descriptor: string): { reference: string; 
   if (md5.startsWith('http')) throw new Error('暂不支持通过第二个远程地址获取 JAR 校验值')
   if (md5 && !/^[a-fA-F0-9]{32}$/.test(md5)) throw new Error('Android Spider JAR 的 MD5 校验值无效')
   return md5 ? { reference, md5: md5.toLowerCase() } : { reference }
+}
+
+/**
+ * Many CatVod configs put a path/URL in `ext` and expect the app to pass the
+ * referenced JSON config's content to `Spider.init`, not the raw path. A raw
+ * config string (e.g. `cid=1`) is passed through untouched.
+ */
+export function isExtReference(value: string): boolean {
+  const raw = value.trim()
+  if (!raw) return false
+  // Path/URL prefix: ./ ../ http(s):// assets://
+  if (/^(?:\.{1,2}\/|https?:\/\/|assets:\/\/)/i.test(raw)) return true
+  // Bare relative config filename (e.g. config.json) with no directory prefix.
+  // Absolute paths such as /tmp/x.txt are not a config reference.
+  return /^[^/\\][^/\\]*\.(?:json|txt|ya?ml)$/i.test(raw)
 }
 
 async function readBoundedFile(filePath: string, maxBytes: number): Promise<Buffer> {
@@ -330,6 +346,51 @@ export class CspSpiderService {
     return jarPath
   }
 
+  private async fetchExt(initialURL: URL, signal?: AbortSignal): Promise<Buffer> {
+    let current = initialURL
+    for (let redirectCount = 0; ; redirectCount += 1) {
+      if (signal?.aborted) throw new Error('Android Spider 操作已取消')
+      const response = await this.jarHttpClient.send({
+        url: current.toString(),
+        method: 'GET',
+        headers: { Accept: 'application/json, text/plain, */*' },
+        userAgent: 'MacBox/0.3 (Android Spider isolated helper)',
+        redirect: 'manual',
+        timeoutMs: Math.min(15_000, this.limits.operationTimeoutMs),
+        signal
+      })
+      if (response.body.length > MAX_EXT_BYTES) throw new Error('Android Spider ext 配置超过大小限制')
+      if (![301, 302, 303, 307, 308].includes(response.status)) {
+        if (response.status < 200 || response.status >= 300) {
+          throw new Error(`Android Spider ext 配置下载失败：HTTP ${response.status}`)
+        }
+        return Buffer.from(response.body)
+      }
+      if (redirectCount >= 5) throw new Error('Android Spider ext 配置重定向超过 5 跳限制')
+      const location = Object.entries(response.headers ?? {}).find(([name]) => name.toLowerCase() === 'location')?.[1]
+      if (!location) throw new Error('Android Spider ext 配置重定向缺少 Location')
+      current = assertSpiderHttpURL(new URL(location, current).toString())
+    }
+  }
+
+  private async materializeExt(target: CspSpiderTarget, signal?: AbortSignal): Promise<string> {
+    const raw = target.ext?.trim() ?? ''
+    if (!raw || !isExtReference(raw)) return raw
+    let bytes: Buffer
+    if (/^https?:\/\//i.test(raw)) {
+      bytes = await this.fetchExt(assertSpiderHttpURL(raw), signal)
+    } else if (target.configURL) {
+      const normalized = raw.startsWith('assets://') ? raw.slice('assets://'.length).replace(/^\/+/, '') : raw
+      bytes = await this.fetchExt(assertSpiderHttpURL(new URL(normalized, target.configURL).toString()), signal)
+    } else if (target.configPath) {
+      bytes = await readBoundedFile(await this.resolveLocalJar(raw, target.configPath), MAX_EXT_BYTES)
+    } else {
+      return raw
+    }
+    if (bytes.length === 0) throw new Error('Android Spider ext 配置为空')
+    return bytes.toString('utf8')
+  }
+
   private async productionCommand(context: CspHelperCommandContext): Promise<CspHelperCommand> {
     const helperPath = this.helperPath ?? defaultHelperPath()
     const stat = await fs.stat(helperPath).catch(() => undefined)
@@ -377,6 +438,7 @@ export class CspSpiderService {
     if (signal?.aborted) controller.abort()
     try {
       const jarPath = await this.materializeJar(target, tempDir, signal)
+      const ext = await this.materializeExt(target, signal)
       const helperPath = this.helperPath ?? defaultHelperPath()
       const command = this.command
         ? await this.command({ helperPath, tempDir, jarPath })
@@ -394,7 +456,7 @@ export class CspSpiderService {
         jarPath,
         className,
         siteId: target.siteId,
-        ext: target.ext ?? '',
+        ext,
         method,
         args
       }, controller.signal)

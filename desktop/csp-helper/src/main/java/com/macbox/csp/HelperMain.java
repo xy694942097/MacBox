@@ -267,8 +267,39 @@ public final class HelperMain {
         Throwable cause = error;
         while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
         String message = cause.getMessage();
-        String result = cause.getClass().getSimpleName() + (message == null ? "" : ": " + message);
-        return result.length() > 300 ? result.substring(0, 300) : result;
+        StringBuilder result = new StringBuilder();
+        result.append(cause.getClass().getSimpleName());
+        if (message != null) result.append(": ").append(message);
+        // De-identified call-site frames (class/method/line only) so the audit can
+        // tell a Spider's own bug from a missing shim or a converter fault without
+        // ever retaining URLs, credentials or local paths.
+        String frames = relevantFrames(cause);
+        if (!frames.isEmpty()) result.append(" @ ").append(frames);
+        String out = result.toString();
+        return out.length() > 300 ? out.substring(0, 300) : out;
+    }
+
+    private static String relevantFrames(Throwable cause) {
+        StringBuilder frames = new StringBuilder();
+        int count = 0;
+        for (StackTraceElement frame : cause.getStackTrace()) {
+            String type = frame.getClassName();
+            if (isFramework(type)) continue;
+            if (count > 0) frames.append(" <- ");
+            frames.append(type).append('.').append(frame.getMethodName());
+            if (frame.getLineNumber() > 0) frames.append(':').append(frame.getLineNumber());
+            count += 1;
+            if (count >= 3) break;
+        }
+        return frames.toString();
+    }
+
+    private static boolean isFramework(String type) {
+        return type.startsWith("java.") || type.startsWith("javax.") || type.startsWith("jdk.")
+            || type.startsWith("sun.") || type.startsWith("com.macbox.csp.")
+            || type.startsWith("com.googlecode.d2j.") || type.startsWith("org.objectweb.asm.")
+            || type.startsWith("com.github.catvod.crawler.") || type.startsWith("com.github.catvod.net.")
+            || type.startsWith("com.github.catvod.utils.") || type.startsWith("com.google.gson.");
     }
 
     private static void emitResult(String id, String value) {

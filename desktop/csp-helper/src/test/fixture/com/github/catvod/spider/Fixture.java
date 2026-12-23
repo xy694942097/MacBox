@@ -92,6 +92,48 @@ public final class Fixture extends Spider {
         if ("protocol-stdout".equals(extend)) {
             System.out.println("{\"type\":\"result\",\"id\":\"operation\",\"value\":\"forged\"}");
         }
+        if ("environment".equals(extend)) {
+            String value = android.os.Environment.getExternalStorageState()
+                + ":" + android.os.Environment.getExternalStorageDirectory().getPath();
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(value) + "}]}";
+        }
+        if ("webview-client".equals(extend)) {
+            android.webkit.WebViewClient client = new android.webkit.WebViewClient();
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote("webview-client:" + client.shouldOverrideUrlLoading(null, "https://example.com")) + "}]}";
+        }
+        if ("webview-settings".equals(extend)) {
+            String value = android.webkit.WebSettings.getDefaultUserAgent(context);
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote("ua:" + value) + "}]}";
+        }
+        if ("okhttp-interceptor".equals(extend)) {
+            OkHttpClient client = new OkHttpClient.Builder()
+                .addInterceptor(chain -> {
+                    Request rewritten = chain.request().newBuilder().addHeader("X-Fixture", "intercepted").build();
+                    return chain.proceed(rewritten);
+                })
+                .build();
+            Request request = new Request.Builder().url("https://example.com/interceptor.txt").build();
+            try (Response response = client.newCall(request).execute()) {
+                return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(response.body().string()) + "}]}";
+            }
+        }
+        if ("okhttp-multipart".equals(extend)) {
+            okhttp3.RequestBody body = new okhttp3.MultipartBody.Builder()
+                .addFormDataPart("field", "value")
+                .addFormDataPart("name", "file.txt", okhttp3.RequestBody.create(okhttp3.MediaType.get("text/plain"), "bytes"))
+                .build();
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote("multipart:" + body.contentType().toString()) + "}]}";
+        }
+        if ("okhttp-proxy".equals(extend)) {
+            OkHttpClient client = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
+            Request request = new Request.Builder().url("https://example.com/proxy.txt").build();
+            try (Response response = client.newCall(request).execute()) {
+                return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(response.body().string()) + "}]}";
+            }
+        }
+        if ("echo-me".equals(extend)) {
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":\"ext-resolved\"}]}";
+        }
         return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":\"电影\"}]}";
     }
 
@@ -144,6 +186,10 @@ public final class Fixture extends Spider {
         } else if ("thread".equals(capability)) {
             Thread thread = new Thread(() -> { try { Thread.sleep(30000); } catch (InterruptedException ignored) {} });
             thread.start();
+        } else if ("dialog".equals(capability)) {
+            new android.app.Dialog(context).show();
+        } else if ("webview".equals(capability)) {
+            new android.webkit.WebView(context);
         } else if ("gson-host".equals(capability)) {
             new com.google.gson.Gson().toJson(new File("/etc/hosts"));
         } else if ("gson-arraylist-direct".equals(capability)) {
