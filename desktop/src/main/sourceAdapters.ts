@@ -1,33 +1,29 @@
-import type { CMSCategory, CMSPage, CMSVideoDetail, SiteCompatibility } from '../core'
+import type { CMSVideoDetail, SiteCompatibility } from '../core'
+import type { CatalogPage, SourceCategory } from '../core/catalog'
 import { huyaCategories } from '../core/huya'
 import type { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import type { CMSCache } from './cmsCache'
+import type {
+  CatalogBrowseQuery as SourceVideosQuery,
+  CatalogSearchQuery as SourceSearchQuery,
+  SourceCatalog
+} from './sourceCatalog'
 import { spiderCacheKey, type SourceLocator } from './sourceLocator'
 import type { SourceRuntimeServices } from './sourceRuntime'
 import { optionalString, requirePage, requireString } from './validation'
 
-export interface SourceVideosQuery {
-  siteId: string
-  categoryId: unknown
-  page: unknown
-}
-
-export interface SourceSearchQuery {
-  siteId: string
-  keyword: unknown
-  page: unknown
-}
+export type {
+  CatalogBrowseQuery as SourceVideosQuery,
+  CatalogSearchQuery as SourceSearchQuery
+} from './sourceCatalog'
 
 export interface SourceDetailQuery {
   siteId: string
   videoId: unknown
 }
 
-/** Content operations for one source kind. Playback resources are selected separately per episode. */
-export interface SourceAdapter {
-  categories(siteId: string): Promise<CMSCategory[]>
-  videos(query: SourceVideosQuery): Promise<CMSPage>
-  search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage>
+/** One adapter per source kind; Catalog discovery and detail remain explicit contracts. */
+export interface SourceAdapter extends SourceCatalog {
   detail(query: SourceDetailQuery): Promise<CMSVideoDetail>
 }
 
@@ -61,7 +57,7 @@ async function cacheThenLoad<T>(
 class AppleCMSAdapter implements SourceAdapter {
   constructor(private readonly deps: SourceAdapterDependencies) {}
 
-  async categories(siteId: string): Promise<CMSCategory[]> {
+  async categories(siteId: string): Promise<SourceCategory[]> {
     const baseURL = this.deps.locator.resolveAppleCMSBaseURL(siteId)
     return cacheThenLoad(
       () => this.deps.cache.getCategories(baseURL),
@@ -70,7 +66,7 @@ class AppleCMSAdapter implements SourceAdapter {
     )
   }
 
-  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+  async videos(query: SourceVideosQuery): Promise<CatalogPage> {
     const categoryId = optionalString(query.categoryId, 200)
     const page = requirePage(query.page)
     const baseURL = this.deps.locator.resolveAppleCMSBaseURL(query.siteId)
@@ -83,7 +79,7 @@ class AppleCMSAdapter implements SourceAdapter {
     )
   }
 
-  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CatalogPage> {
     const keyword = requireString(query.keyword, '搜索关键词', 200)
     const page = requirePage(query.page)
     const baseURL = this.deps.locator.resolveAppleCMSBaseURL(query.siteId)
@@ -110,17 +106,17 @@ class AppleCMSAdapter implements SourceAdapter {
 class HuyaLiveAdapter implements SourceAdapter {
   constructor(private readonly services: SourceRuntimeServices) {}
 
-  async categories(): Promise<CMSCategory[]> {
+  async categories(): Promise<SourceCategory[]> {
     return huyaCategories
   }
 
-  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+  async videos(query: SourceVideosQuery): Promise<CatalogPage> {
     const categoryId = optionalString(query.categoryId, 200)
     const page = requirePage(query.page)
     return this.services.huya.fetchVideos(categoryId, page)
   }
 
-  async search(query: SourceSearchQuery): Promise<CMSPage> {
+  async search(query: SourceSearchQuery): Promise<CatalogPage> {
     const keyword = requireString(query.keyword, '搜索关键词', 200)
     const page = requirePage(query.page)
     // Public Huya room search is not cached because rooms change constantly.
@@ -136,16 +132,16 @@ class HuyaLiveAdapter implements SourceAdapter {
 class WoggCloudAdapter implements SourceAdapter {
   constructor(private readonly services: SourceRuntimeServices) {}
 
-  async categories(): Promise<CMSCategory[]> {
+  async categories(): Promise<SourceCategory[]> {
     return []
   }
 
-  async videos(): Promise<CMSPage> {
+  async videos(): Promise<CatalogPage> {
     // Keep this rejection ahead of category/page validation.
     throw new Error('玩偶哥哥源仅支持搜索，不支持分类列表浏览')
   }
 
-  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CatalogPage> {
     const keyword = requireString(query.keyword, '搜索关键词', 200)
     requirePage(query.page)
     return signal === undefined
@@ -162,7 +158,7 @@ class WoggCloudAdapter implements SourceAdapter {
 class JSSpiderAdapter implements SourceAdapter {
   constructor(private readonly deps: SourceAdapterDependencies) {}
 
-  async categories(siteId: string): Promise<CMSCategory[]> {
+  async categories(siteId: string): Promise<SourceCategory[]> {
     const key = spiderCacheKey(siteId)
     return cacheThenLoad(
       () => this.deps.cache.getCategories(key),
@@ -171,7 +167,7 @@ class JSSpiderAdapter implements SourceAdapter {
     )
   }
 
-  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+  async videos(query: SourceVideosQuery): Promise<CatalogPage> {
     const categoryId = optionalString(query.categoryId, 200)
     const page = requirePage(query.page)
     const key = spiderCacheKey(query.siteId)
@@ -186,7 +182,7 @@ class JSSpiderAdapter implements SourceAdapter {
     )
   }
 
-  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CatalogPage> {
     const keyword = requireString(query.keyword, '搜索关键词', 200)
     const page = requirePage(query.page)
     const key = spiderCacheKey(query.siteId)
@@ -222,7 +218,7 @@ class JSSpiderAdapter implements SourceAdapter {
 class AndroidSpiderAdapter implements SourceAdapter {
   constructor(private readonly deps: SourceAdapterDependencies) {}
 
-  async categories(siteId: string): Promise<CMSCategory[]> {
+  async categories(siteId: string): Promise<SourceCategory[]> {
     const key = spiderCacheKey(siteId)
     return cacheThenLoad(
       () => this.deps.cache.getCategories(key),
@@ -231,7 +227,7 @@ class AndroidSpiderAdapter implements SourceAdapter {
     )
   }
 
-  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+  async videos(query: SourceVideosQuery): Promise<CatalogPage> {
     const categoryId = optionalString(query.categoryId, 200)
     const page = requirePage(query.page)
     const key = spiderCacheKey(query.siteId)
@@ -246,7 +242,7 @@ class AndroidSpiderAdapter implements SourceAdapter {
     )
   }
 
-  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CatalogPage> {
     const keyword = requireString(query.keyword, '搜索关键词', 200)
     const page = requirePage(query.page)
     const key = spiderCacheKey(query.siteId)

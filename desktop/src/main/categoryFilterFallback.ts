@@ -1,11 +1,11 @@
-import type { CMSPage } from '../core/cmsModels'
+import type { CatalogPage } from '../core/catalog'
 
 const MIN_CATEGORY_PROBE_ITEMS = 5
 
-type LoadVideos = (categoryId: string | undefined, page: number) => Promise<CMSPage>
+type LoadVideos = (categoryId: string | undefined, page: number) => Promise<CatalogPage>
 
 interface CategoryFilterProbe {
-  unfiltered: CMSPage
+  unfiltered: CatalogPage
   ignored: boolean
 }
 
@@ -15,8 +15,8 @@ interface CategoryFilterProbe {
  * Small or single-category pages are deliberately inconclusive, never flagged.
  */
 export function upstreamIgnoresCategoryFilter(
-  filtered: CMSPage,
-  unfiltered: CMSPage,
+  filtered: CatalogPage,
+  unfiltered: CatalogPage,
   categoryId: string
 ): boolean {
   const requested = categoryId.trim()
@@ -42,9 +42,9 @@ export class CMSCategoryFilterFallback {
   private readonly unsupportedSources = new Set<string>()
   private readonly checkedSources = new Set<string>()
   private readonly probes = new Map<string, Promise<CategoryFilterProbe>>()
-  private readonly unfilteredFirstPages = new Map<string, Promise<CMSPage>>()
+  private readonly unfilteredFirstPages = new Map<string, Promise<CatalogPage>>()
 
-  async load(sourceKey: string, categoryId: string | undefined, page: number, load: LoadVideos): Promise<CMSPage> {
+  async load(sourceKey: string, categoryId: string | undefined, page: number, load: LoadVideos): Promise<CatalogPage> {
     if (!categoryId) {
       const result = page === 1 ? await this.loadUnfilteredFirstPage(sourceKey, load) : await load(undefined, page)
       return this.withFallbackFlag(sourceKey, result)
@@ -81,7 +81,7 @@ export class CMSCategoryFilterFallback {
 
   private async probe(
     sourceKey: string,
-    filtered: CMSPage,
+    filtered: CatalogPage,
     categoryId: string,
     load: LoadVideos
   ): Promise<CategoryFilterProbe> {
@@ -89,7 +89,7 @@ export class CMSCategoryFilterFallback {
     return { unfiltered, ignored: upstreamIgnoresCategoryFilter(filtered, unfiltered, categoryId) }
   }
 
-  private loadUnfilteredFirstPage(sourceKey: string, load: LoadVideos): Promise<CMSPage> {
+  private loadUnfilteredFirstPage(sourceKey: string, load: LoadVideos): Promise<CatalogPage> {
     const existing = this.unfilteredFirstPages.get(sourceKey)
     if (existing) return existing
     const request = load(undefined, 1)
@@ -100,7 +100,7 @@ export class CMSCategoryFilterFallback {
     return request
   }
 
-  private withFallbackFlag(sourceKey: string, page: CMSPage): CMSPage {
+  private withFallbackFlag(sourceKey: string, page: CatalogPage): CatalogPage {
     return this.unsupportedSources.has(sourceKey) ? { ...page, categoryFilterUnsupported: true } : page
   }
 }

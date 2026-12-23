@@ -3,21 +3,15 @@
  */
 
 import type { MediaFormat } from './media'
+import type { CatalogResourceSummary } from './catalog'
 
-export interface CMSCategory {
-  id: string
-  name: string
-}
-
-export interface CMSVideoSummary {
-  id: string
-  name: string
-  posterURL?: string
-  remarks?: string
-  year?: string
-  typeName?: string
-  categoryId?: string
-}
+// Compatibility names for the existing preload/Renderer and detail contracts.
+export type {
+  SourceCategory as CMSCategory,
+  CatalogResourceSummary as CMSVideoSummary,
+  CatalogPage as CMSPage
+} from './catalog'
+export { catalogPageHasMore as pageHasMore } from './catalog'
 
 export interface CMSEpisode {
   /** Zero-based position inside its play source. */
@@ -34,7 +28,7 @@ export interface CMSPlaySource {
 }
 
 export interface CMSVideoDetail {
-  summary: CMSVideoSummary
+  summary: CatalogResourceSummary
   content?: string
   director?: string
   actors?: string
@@ -43,20 +37,6 @@ export interface CMSVideoDetail {
   score?: string
   updatedAt?: string
   playSources: CMSPlaySource[]
-}
-
-export interface CMSPage<T extends CMSVideoSummary = CMSVideoSummary> {
-  items: T[]
-  page: number
-  pageCount: number
-  total?: number
-  limit?: number
-  /** Main-process capability hint; never supplied by or cached as upstream data. */
-  categoryFilterUnsupported?: boolean
-}
-
-export function pageHasMore(page: Pick<CMSPage, 'page' | 'pageCount'>): boolean {
-  return page.page < page.pageCount
 }
 
 export type CMSErrorCode =
