@@ -349,7 +349,7 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
       {phase === 'idle' && message && <div className="banner" data-testid="cloud-login-message">{message}</div>}
       {statusLoading && !status && <div className="banner"><span className="loading-inline"><span className="spinner" /> 正在读取云盘登录状态…</span></div>}
       {status && <>{renderProviderCard(status.quark)}{renderProviderCard(status.aliyun)}</>}
-      <div className="cloud-login-boundary">公开分享默认只读。阿里云盘已登录且当前选集的官方分享原画明确不可用时，播放器会列出确切文件名和大小，只有你逐文件确认后才会在本人根目录创建一个临时副本；取消不会复制。夸克完整播放会临时转存当前选集。播放结束或切换时仅清理本轮新副本（夸克含其匹配回收站记录）；不支持任意文件写入、批量删除或清空回收站。</div>
+      <div className="cloud-login-boundary">公开分享默认只读。阿里云盘已登录且当前选集的官方分享原画明确不可用时，播放会自动在本人根目录只为当前选集创建 1 个临时副本，不再额外弹窗确认。夸克完整播放会临时转存当前选集。播放结束或切换时仅清理本轮新副本（夸克含其匹配回收站记录）；不支持任意文件写入、批量删除或清空回收站。</div>
     </div>
   )
 }

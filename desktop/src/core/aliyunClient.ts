@@ -69,20 +69,7 @@ export interface AliyunPlaybackPreview {
   duration?: number
 }
 
-/** Main-only signal; IPC turns this into an opaque, display-only challenge. */
-export class AliyunTransferConfirmationRequiredError extends Error {
-  readonly shareID: string
-  readonly file: CloudDriveShareFile
-
-  constructor(shareID: string, file: CloudDriveShareFile) {
-    super('阿里云盘原画需要你对这个确切文件进行一次性临时副本确认')
-    this.name = 'AliyunTransferConfirmationRequiredError'
-    this.shareID = shareID
-    this.file = file
-  }
-}
-
-/** Ephemeral, main-process-only Open OAuth session for one confirmed transfer. */
+/** Ephemeral, main-process-only Open OAuth session for one temporary copy. */
 interface AliyunOpenSession {
   tokenType: string
   accessToken: string
@@ -878,31 +865,27 @@ export class AliyunClient implements CloudDriveShareProvider {
     }
   }
 
-  private async temporaryTransferPlayback(
+  private async temporaryCopyPlayback(
     file: CloudDriveShareFile,
     shareID: string,
     passcode: string,
     options: CloudDrivePlaybackOptions
   ): Promise<CloudDrivePlaybackInfo> {
-    const confirmation = options.temporaryTransfer
     const accessToken = options.accessToken
     const ownDriveID = options.ownDriveID
-    if (!confirmation || confirmation.confirmed !== true || !accessToken || !ownDriveID) {
-      throw new CloudDriveProviderError('aliyun', 'notAuthenticated', '临时转存需要阿里云盘登录和本次单文件确认')
+    if (!accessToken || !ownDriveID) {
+      throw new CloudDriveProviderError('aliyun', 'notAuthenticated', '临时转存需要阿里云盘登录')
     }
     if (
-      confirmation.shareID !== shareID ||
-      confirmation.fileID !== file.fileID ||
-      confirmation.driveID !== file.driveID ||
-      confirmation.fileName !== file.fileName ||
-      confirmation.size !== file.size ||
-      !Number.isFinite(file.size) ||
+      file.isDirectory ||
+      !file.isVideo ||
+      !Number.isSafeInteger(file.size) ||
       (file.size ?? 0) <= 0
     ) {
-      throw new CloudDriveProviderError('aliyun', 'invalidResponse', '单文件确认与当前选集的分享 ID、文件 ID、名称或大小不一致，已拒绝转存')
+      throw new CloudDriveProviderError('aliyun', 'invalidResponse', '当前选集不是具有准确大小的单个视频文件，已拒绝临时转存')
     }
-    // Establish the explicitly authorized, ephemeral Open session before a
-    // copy so an OAuth failure cannot leave an unnecessary temporary file.
+    // Establish the ephemeral Open session before a copy so an OAuth failure
+    // cannot leave an unnecessary temporary file.
     const openSession = await this.createOpenSession(accessToken)
     const copy = await this.createTemporaryCopy(file, shareID, passcode, accessToken, ownDriveID)
     try {
@@ -933,8 +916,8 @@ export class AliyunClient implements CloudDriveShareProvider {
         qualityLabel: `原画 · ${format.toUpperCase()}`,
         resolution: '原画',
         size: copy.size,
-        right: 'confirmed-temporary-own-file',
-        notice: `经你对确切文件的本次确认，已为 ${copy.fileName} 建立临时副本，并经已授权的 AList 服务交换内存 Open OAuth 会话取得原画地址；Open 令牌不保存，退出、切集或播放结束后只普通删除该新副本，不清空回收站。`,
+        right: 'automatic-temporary-own-file',
+        notice: `官方分享原画不可用，已为 ${copy.fileName} 自动创建 1 个临时副本，并经已授权的 AList 服务交换内存 Open OAuth 会话取得原画地址；Open 令牌不保存，退出、切集或播放结束后只普通删除该新副本，不清空回收站。`,
         temporaryCopy: copy,
         cleanupTemporaryCopy: () => this.deleteTemporaryCopy(copy, accessToken)
       }
@@ -1001,12 +984,6 @@ export class AliyunClient implements CloudDriveShareProvider {
         '阿里云盘选集缺少 drive 标识'
       )
     }
-    if (options.temporaryTransfer) {
-      const exactFile = Number.isSafeInteger(file.size) && (file.size ?? 0) > 0
-        ? file
-        : await this.exactShareFile(file, shareID, passcode)
-      return this.temporaryTransferPlayback(exactFile, shareID, passcode, options)
-    }
     if (options.accessToken) {
       try {
         return await this.originalSharePlayback(file, shareID, passcode, options.accessToken)
@@ -1021,9 +998,9 @@ export class AliyunClient implements CloudDriveShareProvider {
           const exactFile = Number.isSafeInteger(file.size) && (file.size ?? 0) > 0
             ? file
             : await this.exactShareFile(file, shareID, passcode)
-          // Never turn a resolve request into a write. Main binds this exact
-          // identity to an opaque, expiring, one-shot challenge for its UI.
-          throw new AliyunTransferConfirmationRequiredError(shareID, exactFile)
+          // This playback request owns the whole fallback: resolve the exact
+          // current file, create one copy, then retain only its precise cleanup.
+          return this.temporaryCopyPlayback(exactFile, shareID, passcode, options)
         }
         const fallback = await this.playbackInfo(file, shareID, passcode, {})
         fallback.notice = `阿里云盘已登录，但官方分享原画接口暂不可用（${reason}），本次回退到公开预览；实际时长以播放列表为准，未转存、写入或删除文件。`

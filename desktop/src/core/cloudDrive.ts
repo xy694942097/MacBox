@@ -2,8 +2,8 @@
  * Stable cloud-drive provider contracts shared by Wogg and desktop integrations.
  *
  * Public-share reads are unauthenticated by default. When signed-in Aliyun
- * share-original playback is unavailable, main must obtain a fresh, exact-file
- * confirmation before one temporary copy with session-scoped ordinary deletion.
+ * share-original playback is unavailable, the current playback request creates
+ * one exact-file temporary copy with session-scoped ordinary deletion.
  * No credential or blanket file-operation capability is exposed to renderer.
  */
 
@@ -40,15 +40,6 @@ export interface CloudDriveShareListing {
   title: string
   files: CloudDriveShareFile[]
   skippedDirectoryCount: number
-}
-
-export interface CloudDriveTemporaryTransferConfirmation {
-  confirmed: true
-  shareID: string
-  fileID: string
-  driveID: string
-  fileName: string
-  size: number
 }
 
 export interface CloudDriveTemporaryCopy {
@@ -94,15 +85,13 @@ export interface CloudDrivePlaybackOptions {
   temporaryFullPlayback?: boolean
   /** Main-process-only official consumer token; never exposed through IPC views. */
   accessToken?: string
-  /** Main-process own drive ID for the default original-playback policy. */
+  /** Main-process own drive ID for original playback and exact-file temporary fallback. */
   ownDriveID?: string
-  /** Exact main-built identity guard; never accepted from renderer IPC. */
-  temporaryTransfer?: CloudDriveTemporaryTransferConfirmation
 }
 
 /**
  * Shared contract implemented by Quark, Aliyun and UC clients. Writes, when
- * supported, require exact-file confirmation and are scoped to that operation.
+ * supported, are scoped to the current exact file and playback operation.
  */
 export interface CloudDriveShareProvider {
   readonly providerKind: CloudDriveProviderKind

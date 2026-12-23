@@ -168,3 +168,8 @@
 - 最终截图 `/Users/xianyi/Library/Application Support/orca/chat-scratch/21d88c240d5e576412dead9e78aa603d/aliyun-progress-seek-final/aliyun-4k-playback.png` 显示 02:10/04:00 的真实画面。成功后 `ALIYUN_CLEANUP reason=4k-playback-verified state=notFound`，精确文件回读、root 和回收站检查均无残留。前一轮 `bu9fvw14b` 也已跳到同一真实画面，但因驱动漏定义时间文本解析函数退出，未计为通过；其 finally 清理同样完成。
 - 本次聚焦的阿里 provider/临时会话测试 **22 项**通过，完整桌面 **244 项通过、5 项真实网络测试默认跳过**；typecheck、验证脚本语法和 diff check 通过。上述结果是用户授权的进度条跳转验收，不是自然播放两分钟或零 seek 证据。
 - 整合 `origin/main=e0ea06a` 及新增 `mpegts.js` 锁定依赖后，cloud/player/Huya/state 六个聚焦测试文件 **56 项**通过，完整桌面 **253 项通过、5 项默认跳过**，typecheck 和 production build 通过。最终 rebased 代码复验 `btte4zgsp` 再次 exit 0：`currentTime=130.341925`、进度条 `02:10`、3840×2160、readyState=3、1×，跳转后媒体字节 **5,110,943**、总媒体字节 **15,141,962**，四个 206 total 均匹配源大小；截图 `aliyun-progress-seek-rebased/aliyun-4k-playback.png`（位于上述 chat-scratch 目录）。成功清理回读 `notFound`，root 和回收站均无残留。
+
+## 12. 阿里云盘默认自动临时副本（2026-12-23）
+
+- 产品行为已改为：用户主动播放当前选集且已登录阿里云盘时，若官方分享原画不可用，同一次 `cmsResolvePlayback` 请求自动核对当前确切文件、只创建 1 个临时副本并返回原画播放信息，不再经过前端确认弹窗或单独确认 IPC。
+- 单文件批处理、副本名称/大小/root/新文件 ID 核对、Open 内存会话、异常清理以及结束/切集/退出的精确普通删除逻辑保持；Quark 的独立流程不变。本变更仅使用 mock 单测、typecheck 和 build 验证，不执行真实云盘写入，也不把此前第 9～11 节的真实确认流程证据当成本轮自动流程实测。

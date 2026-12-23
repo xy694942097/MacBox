@@ -280,36 +280,11 @@ try {
   await episodes.nth(episodeIndex).click()
   await page.getByTestId('player-view').waitFor({ timeout: 20_000 })
 
-  // Aliyun must stop at display-only consent. No temporary session or media
-  // playback may exist before this real production confirmation click.
-  let confirmedName = target.episodeTitle
+  // Aliyun creates the exact current file's temporary copy inside the original
+  // playback request. There is no consent dialog or second confirmation click.
+  const expectedFileName = target.episodeTitle
   if (provider === 'aliyun') {
-    const confirmation = page.getByTestId('transfer-confirmation')
-    await Promise.race([
-      confirmation.waitFor({ state: 'attached', timeout: 180_000 }),
-      page.locator('.player-status-overlay.error').waitFor({ timeout: 180_000 })
-    ])
-    if (await confirmation.count() === 0) throw new Error(`Playback resolution failed: ${await page.getByTestId('player-status').innerText()}`)
-    await confirmation.waitFor({ state: 'attached', timeout: 5_000 })
-    if (await page.getByTestId('temporary-playback').count() !== 0) throw new Error('A copy appeared before confirmation')
-    const mediaStartedBeforeConfirmation = await page.evaluate(() => {
-      const video = document.querySelector('video[data-engine="html5"]')
-      // The player shell may render an inert black video element behind the
-      // consent dialog. Forbid an actual source or activity, not the element.
-      return Boolean(video && (
-        video.currentSrc || video.srcObject || video.readyState > 0 ||
-        video.networkState > 0 || !video.paused || video.currentTime > 0
-      ))
-    })
-    if (mediaStartedBeforeConfirmation) throw new Error('Media loaded before confirmation')
-    confirmedName = await page.getByTestId('transfer-file-name').innerText()
-    const confirmedSize = await page.getByTestId('transfer-file-size').innerText()
-    if (confirmedName !== target.episodeTitle || !confirmedSize.includes(target.size.toLocaleString('zh-CN'))) {
-      throw new Error('Confirmation did not show the exact authorized filename and size')
-    }
-    console.log(`ALIYUN_CONFIRMATION_PRESENTED ${JSON.stringify({ confirmedName, exactSize: target.size, temporaryCopy: false })}`)
-    await page.getByTestId('confirm-aliyun-transfer').click()
-    console.log('ALIYUN_PRODUCTION_CONFIRMATION_CLICKED')
+    console.log(`ALIYUN_AUTOMATIC_TEMPORARY_COPY ${JSON.stringify({ expectedFileName, exactSize: target.size })}`)
   }
 
   // Use the actual network path without artificial throttling; never seek.
@@ -319,6 +294,9 @@ try {
     page.locator('.player-status-overlay.error').waitFor({ timeout: 180_000 })
   ])
   if (await temporary.count() === 0) throw new Error(`Media startup failed: ${await page.getByTestId('player-status').innerText()}`)
+  if (provider === 'aliyun' && await page.getByTestId('transfer-confirmation').count() !== 0) {
+    throw new Error('Aliyun temporary playback unexpectedly required confirmation')
+  }
   temporarySessionID = await temporary.getAttribute('data-session-id')
   temporaryFileID = await temporary.getAttribute('data-temp-file-id')
   const temporaryProvider = await temporary.getAttribute('data-provider')
@@ -334,7 +312,7 @@ try {
     })}`)
     throw new Error('Temporary-copy provider, file identity, size or directory verification failed')
   }
-  console.log(`${provider.toUpperCase()}_TEMPORARY_COPY_VERIFIED ${JSON.stringify({ exactName: confirmedName, size: temporarySize, parentID: temporaryParent, newCopy: true })}`)
+  console.log(`${provider.toUpperCase()}_TEMPORARY_COPY_VERIFIED ${JSON.stringify({ exactName: expectedFileName, size: temporarySize, parentID: temporaryParent, newCopy: true })}`)
   // Capture the session before media startup so a decoder/network failure still
   // has a live main-owned cleanup handle.
   await Promise.race([

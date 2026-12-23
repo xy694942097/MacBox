@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * One explicitly authorized flow: JOJO 不灭钻石 episode 01 only.
- * Real UI confirmation -> one temporary copy -> natural playback past 120s
- * with later media-segment evidence -> ordinary deletion of that new copy.
+ * Real UI playback -> one automatic temporary copy -> natural playback past
+ * 120s with later media-segment evidence -> ordinary deletion of that new copy.
  * Signed URLs, tokens, cookies and QR data are never printed.
  */
 import { _electron as electron } from 'playwright-core'
@@ -151,8 +151,9 @@ try {
   }
   console.log(`ALIYUN_SOURCE_VERIFIED ${JSON.stringify({ detailTitle, selectedEpisode, episodeCount, ...source })}`)
 
-  // Let the anonymous preview's initial play() settle before confirmation
-  // pauses it; otherwise Chromium reports an expected interruption as error.
+  // Let the anonymous preview's initial play() settle before requesting the
+  // automatic temporary-copy route; otherwise Chromium reports an expected
+  // interruption as error.
   await page.waitForFunction(() => {
     const video = document.querySelector('video[data-engine="html5"]')
     return Boolean(video && !video.paused && video.readyState >= 2 && video.currentTime > 1)
@@ -171,9 +172,7 @@ try {
   })
   captureOriginalResponses = true
   await page.getByRole('button', { name: '完整播放需临时转存本集' }).click()
-  await page.getByTestId('transfer-confirmation').waitFor()
-  await page.getByTestId('confirm-aliyun-transfer').click()
-  console.log('ALIYUN_SINGLE_FILE_CONFIRMATION_SUBMITTED')
+  console.log('ALIYUN_AUTOMATIC_TEMPORARY_COPY_REQUESTED')
   const temporary = page.getByTestId('temporary-playback')
   await page.waitForFunction(() => document.querySelector('[data-testid="player-view"]')?.getAttribute('data-resolving') === 'true')
   await Promise.race([
@@ -184,6 +183,9 @@ try {
     throw new Error(`Playback setup failed: ${await page.getByTestId('player-status').innerText()}`)
   }
   await temporary.waitFor({ timeout: 5_000 })
+  if (await page.getByTestId('transfer-confirmation').count() !== 0) {
+    throw new Error('Temporary playback unexpectedly required confirmation')
+  }
   temporarySessionID = await temporary.getAttribute('data-session-id')
   temporaryFileID = await temporary.getAttribute('data-temp-file-id')
   const temporarySize = Number(await temporary.getAttribute('data-file-size'))

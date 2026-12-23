@@ -12,11 +12,9 @@ import {
   CMSDetailQuery,
   CMSPosterQuery,
   CMSPosterView,
-  CMSResolvePlaybackResult,
   CMSSearchQuery,
   CMSVideosQuery,
   CacheStatsView,
-  ConfirmAliyunTransferQuery,
   IpcResult,
   MacBoxBridge,
   ResolvePlaybackQuery,
@@ -79,7 +77,7 @@ const bridge: MacBoxBridge = {
   cancelScopedSearch: () => invoke<void>('macbox:cms:search-scoped-cancel'),
   cmsDetail: (query: CMSDetailQuery) => invoke<CMSVideoDetail>('macbox:cms:detail', query),
   cmsResolvePlayback: (query: ResolvePlaybackQuery) =>
-    invoke<CMSResolvePlaybackResult>('macbox:cms:resolve-playback', query),
+    invoke<ResolvedPlaybackView>('macbox:cms:resolve-playback', query),
   cmsClearSpiderPlayback: () => invoke<void>('macbox:cms:clear-spider-playback'),
   cmsPoster: (query: CMSPosterQuery) => invoke<CMSPosterView>('macbox:cms:poster', query),
   danmakuLoad: (query: DanmakuQuery) => invoke<DanmakuResult>('macbox:danmaku:load', query),
@@ -95,10 +93,6 @@ const bridge: MacBoxBridge = {
   cloudAliyunQrPoll: () => invoke<CloudQrLoginPollView>('macbox:cloud:aliyun-qr-poll'),
   cloudAliyunQrCancel: () => invoke<CloudAuthStatusView>('macbox:cloud:aliyun-qr-cancel'),
   cloudAliyunLogout: () => invoke<CloudAuthStatusView>('macbox:cloud:aliyun-logout'),
-  cloudConfirmAliyunTransfer: (query: ConfirmAliyunTransferQuery) =>
-    invoke<ResolvedPlaybackView>('macbox:cloud:confirm-aliyun-transfer', query),
-  cloudCancelAliyunTransfer: (challengeID: string) =>
-    invoke<void>('macbox:cloud:cancel-aliyun-transfer', challengeID),
   cloudCleanupTemporaryPlayback: (sessionID: string) =>
     invoke<TemporaryPlaybackCleanupView>('macbox:cloud:cleanup-temporary-playback', sessionID)
 }

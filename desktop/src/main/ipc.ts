@@ -27,11 +27,9 @@ import {
   redactSensitiveText,
   truncateMessage
 } from '../core'
-import { AliyunTransferChallenges } from './aliyunTransferChallenges'
 import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
 import { CloudAuthManager } from './cloudAuth'
 import { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
-import { AliyunTransferConfirmationRequiredError } from '../core/aliyunClient'
 import { CMSCache, normalizePosterURL } from './cmsCache'
 import { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
@@ -134,7 +132,6 @@ export function registerIpcHandlers(
   const cloudAuth = new CloudAuthManager({ httpClient, credentialStore })
   const temporaryPlayback = new TemporaryPlaybackSessions()
   const cloudMediaRequests = new CloudMediaRequestAuthorizer(session.defaultSession.webRequest)
-  const aliyunTransferChallenges = new AliyunTransferChallenges()
 
   const handle = <T>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) => {
     ipcMain.handle(channel, async (event, ...args): Promise<IpcResult<T>> => {
@@ -705,7 +702,7 @@ export function registerIpcHandlers(
         qualityLabel: 'Spider 解析',
         officialPreviewNotice: ''
       }
-      return { type: 'playback' as const, playback: view }
+      return view
     }
     if (site.compatibility.kind === 'androidSpider') {
       const flag = optionalString(record.flag, 300) ?? ''
@@ -719,7 +716,7 @@ export function registerIpcHandlers(
         qualityLabel: 'Android Spider 解析',
         officialPreviewNotice: ''
       }
-      return { type: 'playback' as const, playback: view }
+      return view
     }
     if (site.compatibility.kind === 'huyaLive') {
       // The temporary line URL is resolved here and only kept in renderer memory.
@@ -732,7 +729,7 @@ export function registerIpcHandlers(
         isLive: resolved.isLive,
         officialPreviewNotice: ''
       }
-      return { type: 'playback' as const, playback: view }
+      return view
     }
     resolveWoggSiteId(siteId)
     if (!rawUrl.toLowerCase().startsWith('wogg://')) {
@@ -741,16 +738,8 @@ export function registerIpcHandlers(
     const options: CloudDrivePlaybackOptions = rawUrl.toLowerCase().startsWith('wogg://quark/')
       ? await cloudAuth.getQuarkPlaybackOptions()
       : await cloudAuth.getAliyunPlaybackOptions()
-    try {
-      const info = await wogg.resolveEpisodePlayback(rawUrl, options)
-      return { type: 'playback' as const, playback: presentPlayback(info) }
-    } catch (error) {
-      if (!(error instanceof AliyunTransferConfirmationRequiredError)) throw error
-      return {
-        type: 'confirmationRequired' as const,
-        challenge: aliyunTransferChallenges.create(event.sender.id, siteId, rawUrl, error.shareID, error.file)
-      }
-    }
+    const info = await wogg.resolveEpisodePlayback(rawUrl, options)
+    return presentPlayback(info)
   })
 
   handle(IPC_CHANNELS.cmsClearSpiderPlayback, async (event) => {
@@ -792,41 +781,6 @@ export function registerIpcHandlers(
     if (temporaryView !== undefined) view.temporaryPlayback = temporaryView
     return view
   }
-
-  handle(IPC_CHANNELS.cloudConfirmAliyunTransfer, async (event, query) => {
-    if (!query || typeof query !== 'object') throw new Error('确认参数无效')
-    const record = query as Record<string, unknown>
-    const challengeID = requireString(record.challengeID, '确认 ID', 128)
-    const siteId = requireString(record.siteId, '源 ID', 1024)
-    const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
-    resolveWoggSiteId(siteId)
-    let playback: ResolvedPlaybackView | undefined
-    await aliyunTransferChallenges.confirm(event.sender.id, { challengeID, siteId, rawUrl }, async (transfer) => {
-      // Only main owns the exact IDs and credentials. No renderer-provided file
-      // ID, drive ID, path or boolean can authorize or retarget this write.
-      if (!transfer.file.driveID) throw new Error('文件身份信息不完整，未创建副本')
-      const options = await cloudAuth.getAliyunPlaybackOptions()
-      if (!options?.ownDriveID || !options.accessToken) throw new Error('阿里云盘登录已失效，未创建副本，请重新登录')
-      const info = await wogg.resolveEpisodePlayback(rawUrl, {
-        ...options,
-        temporaryTransfer: {
-          confirmed: true,
-          shareID: transfer.shareID,
-          fileID: transfer.file.fileID,
-          driveID: transfer.file.driveID,
-          fileName: transfer.file.fileName,
-          size: transfer.file.size ?? 0
-        }
-      })
-      playback = presentPlayback(info)
-    })
-    if (!playback) throw new Error('未获得播放地址')
-    return playback
-  })
-
-  handle(IPC_CHANNELS.cloudCancelAliyunTransfer, async (event, challengeID) => {
-    aliyunTransferChallenges.cancel(event.sender.id, requireString(challengeID, '确认 ID', 128))
-  })
 
   handle(IPC_CHANNELS.cloudCleanupTemporaryPlayback, async (_event, sessionID) => {
     const id = requireString(sessionID, '临时播放会话 ID', 128)

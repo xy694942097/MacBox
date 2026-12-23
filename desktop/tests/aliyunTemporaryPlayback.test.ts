@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { AliyunTransferConfirmationRequiredError } from '../src/core/aliyunClient'
 import {
   AliyunClient,
   CloudDriveShareFile,
-  CloudDriveTemporaryTransferConfirmation,
   HttpClient,
   HttpRequestInit,
   HttpResponse
@@ -98,36 +96,28 @@ const source: CloudDriveShareFile = {
   relativePath: 'Season/01.mp4'
 }
 
-const confirmation: CloudDriveTemporaryTransferConfirmation = {
-  confirmed: true,
-  shareID: 'share-id',
-  fileID: 'source-file',
-  driveID: 'source-drive',
-  fileName: '01.mp4',
-  size: 123456
-}
-
 describe('Aliyun temporary original playback', () => {
-  it('rejects a mismatched single-file confirmation before any request', async () => {
+  it('uses official share original without copying when it is available', async () => {
     const http = new MockHttp()
     const client = new AliyunClient(http)
-    await expect(client.playbackInfo(source, 'share-id', '', {
+    const info = await client.playbackInfo(source, 'share-id', '', {
       accessToken: 'access-secret',
-      ownDriveID: 'own-drive',
-      temporaryTransfer: { ...confirmation, size: 999 }
-    })).rejects.toThrow('不一致')
-    expect(http.requests).toHaveLength(0)
+      ownDriveID: 'own-drive'
+    })
+    expect(info.right).toBe('official-account-original')
+    expect(info.url).toContain('shared-original.mp4')
+    expect(http.requests.filter((request) => new URL(request.url).pathname === '/adrive/v2/batch')).toHaveLength(0)
   })
 
-  it('copies exactly one file, verifies its identity, plays it and deletes only that copy', async () => {
+  it('automatically copies exactly one current file without confirmation, plays it and deletes only that copy', async () => {
     const http = new MockHttp()
+    http.shareOriginalFails = true
     const client = new AliyunClient(http)
     const info = await client.playbackInfo({ ...source, size: undefined }, 'share-id', '', {
       accessToken: 'access-secret',
-      ownDriveID: 'own-drive',
-      temporaryTransfer: confirmation
+      ownDriveID: 'own-drive'
     })
-    expect(info.right).toBe('confirmed-temporary-own-file')
+    expect(info.right).toBe('automatic-temporary-own-file')
     expect(info.temporaryCopy).toEqual({
       driveID: 'own-drive', fileID: 'new-temp-file', parentID: 'root', fileName: '01.mp4', size: 123456
     })
@@ -142,25 +132,14 @@ describe('Aliyun temporary original playback', () => {
     })
   })
 
-  it('requires confirmation and makes zero copy requests when share original is unavailable', async () => {
+  it('rejects a non-video selection before any copy request', async () => {
     const http = new MockHttp()
     http.shareOriginalFails = true
     const client = new AliyunClient(http)
-    let required: unknown
-    try {
-      await client.playbackInfo(source, 'share-id', '', {
-        accessToken: 'access-secret',
-        ownDriveID: 'own-drive'
-      })
-    } catch (error) {
-      required = error
-    }
-    expect(required).toBeInstanceOf(AliyunTransferConfirmationRequiredError)
-    expect((required as AliyunTransferConfirmationRequiredError).shareID).toBe('share-id')
-    expect((required as AliyunTransferConfirmationRequiredError).file).toEqual(source)
-    expect(http.requests.some((request) =>
-      new URL(request.url).pathname === '/adrive/v2/file/get_video_preview_play_info_by_share'
-    )).toBe(false)
+    await expect(client.playbackInfo({ ...source, isDirectory: true, isVideo: false }, 'share-id', '', {
+      accessToken: 'access-secret',
+      ownDriveID: 'own-drive'
+    })).rejects.toThrow('单个视频文件')
     expect(http.requests.filter((request) =>
       new URL(request.url).pathname === '/adrive/v2/batch'
     )).toHaveLength(0)
@@ -169,11 +148,11 @@ describe('Aliyun temporary original playback', () => {
   it('refreshes the ephemeral Open session once on a 400 response', async () => {
     const http = new MockHttp()
     http.failFirstOpen = true
+    http.shareOriginalFails = true
     const client = new AliyunClient(http)
     const info = await client.playbackInfo(source, 'share-id', '', {
       accessToken: 'access-secret',
-      ownDriveID: 'own-drive',
-      temporaryTransfer: confirmation
+      ownDriveID: 'own-drive'
     })
     expect(info.url).toContain('original.mp4')
     expect(http.requests.filter((request) => new URL(request.url).pathname === '/alist/ali_open/token')).toHaveLength(1)
