@@ -134,8 +134,14 @@ async function main() {
     }, null, { timeout: 30_000, polling: 100 })
 
     await page.getByTestId('rate-select').selectOption('1.5')
-    await page.getByTestId('buffer-seconds').fill('45')
-    await page.getByTestId('buffer-seconds').press('Enter')
+    // The HLS forward buffer is a global preference and lives in the settings center.
+    await page.click('[data-testid="open-settings"]')
+    await page.waitForSelector('[data-testid="settings-center"]', { timeout: 10_000 })
+    await page.click('[data-testid="settings-tab-playback"]')
+    await page.fill('[data-testid="settings-forward-buffer"]', '45')
+    await page.press('[data-testid="settings-forward-buffer"]', 'Enter')
+    await page.click('[data-testid="settings-close"]')
+    await page.waitForSelector('[data-testid="settings-center"]', { state: 'detached', timeout: 10_000 })
     const duration = await page.locator('video[data-engine="html5"]').evaluate((video) => video.duration)
     const target = Math.max(1, Math.min(12, duration * 0.3))
     await setRange(page, 'seek-slider', target)
@@ -143,6 +149,16 @@ async function main() {
       const video = document.querySelector('video[data-engine="html5"]')
       return Boolean(video && Math.abs(video.currentTime - expected) < 1)
     }, target, { timeout: 10_000 })
+    // Hovering the seek bar previews the time under the pointer.
+    const seekBox = await page.locator('.seek-slider-wrap').boundingBox()
+    await page.mouse.move(seekBox.x + seekBox.width / 2, seekBox.y + seekBox.height / 2)
+    await page.getByTestId('seek-preview').waitFor({ timeout: 5_000 })
+    const previewText = (await page.getByTestId('seek-preview').textContent()) ?? ''
+    const previewSeconds = previewText.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+    assert(Math.abs(previewSeconds - duration / 2) <= 1, `seek preview ${previewText} is not half of ${duration}`)
+    await page.mouse.move(seekBox.x - 30, seekBox.y - 40)
+    await page.getByTestId('seek-preview').waitFor({ state: 'detached', timeout: 5_000 })
+    evidence.steps.seekPreview = previewText
     await page.getByTestId('play-pause').click()
     await page.waitForFunction(() => document.querySelector('video[data-engine="html5"]')?.paused === true)
 
@@ -208,7 +224,8 @@ async function main() {
     assert(resumed.currentTime < resumed.duration * 0.8, 'unfinished item resumed near the end')
     assert(resumed.playbackRate === 1.5, 'remembered rate was not applied after media load')
     assert(
-      (await page.locator('.player-head-copy').textContent())?.includes('本地 MP4 · 第1集'),
+      (await page.locator('.format-badge').textContent())?.includes('MP4') &&
+        (await page.locator('[data-testid="player-episode-button"].active').textContent())?.includes('第1集'),
       'quick resume opened the wrong source or episode'
     )
     evidence.steps.afterRestart = resumed

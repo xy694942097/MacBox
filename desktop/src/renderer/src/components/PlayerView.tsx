@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { toBufferedPercentRanges } from '../../../core/bufferedRanges'
-import type { CMSVideoDetail } from '../../../core/cmsModels'
 import {
-  clampForwardBufferSeconds,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX,
+  type PointerEvent as ReactPointerEvent
+} from 'react'
+import { toBufferedPercentRanges } from '../../../core/bufferedRanges'
+import type { CMSVideoDetail, CMSEpisode } from '../../../core/cmsModels'
+import {
   resumePositionForEntry,
   type PlaybackHistoryEntry,
   type PlaybackPreferences,
@@ -28,12 +35,14 @@ import {
 import {
   IMMERSIVE_CONTROLS_HIDE_MS,
   resolvePlayerChrome,
+  seekRatioAt,
   shouldAutoHideControls
 } from '../../../core/playerChrome'
 import { PLAYBACK_RATE_OPTIONS } from '../../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from '../utils'
 import { DanmakuSettingsPanel } from './DanmakuSettingsPanel'
-import { EpisodeGrid } from './EpisodeGrid'
+import { EpisodeDrawer } from './EpisodeDrawer'
+import type { EpisodePresentation } from './EpisodeGrid'
 import { Icon } from './Icon'
 
 interface PlayerViewProps {
@@ -48,6 +57,8 @@ interface PlayerViewProps {
   onBack: () => void
   onNavigate: (sourceIndex: number, episodeIndex: number) => void
 }
+
+type PlayerOverlay = 'none' | 'danmaku' | 'episodes' | 'shortcuts'
 
 const STATE_LABELS: Record<PlaybackSnapshot['state'], string> = {
   idle: '空闲',
@@ -71,6 +82,18 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 function isWoggEpisode(rawURL: string): boolean {
   return WoggEpisodeURL.parse(rawURL) !== undefined
+}
+
+/** Whether an episode can be played and what to say about it on hover. */
+function episodePresentation(episode: CMSEpisode, isLive: boolean): EpisodePresentation {
+  const cloudShare = isWoggEpisode(episode.rawURL)
+  // Live rooms resolve their stream at play time instead of a file address.
+  const format: MediaFormat = isLive ? { kind: 'flv' } : classifyMediaURL(episode.rawURL)
+  const playable = cloudShare || format.kind !== 'unsupported'
+  if (cloudShare) {
+    return { playable, tooltip: '云盘公开分享选集，播放时解析临时播放地址' }
+  }
+  return { playable, tooltip: playable ? episode.rawURL : format.reason }
 }
 
 function formatFileSize(bytes: number): string {
@@ -154,7 +177,9 @@ export function PlayerView({
   const [danmakuRetryToken, setDanmakuRetryToken] = useState(0)
   const [danmakuKeyword, setDanmakuKeyword] = useState('')
   const [danmakuKeywordDraft, setDanmakuKeywordDraft] = useState('')
-  const [danmakuPanelOpen, setDanmakuPanelOpen] = useState(false)
+  // Which panel is open over the player: the danmaku settings, the episode
+  // drawer or the shortcut help. Only one is open at a time.
+  const [overlay, setOverlayState] = useState<PlayerOverlay>('none')
 
   // Refs mirror the latest render values for timers and window-level events.
   const isFullscreenRef = useRef(false)
@@ -165,8 +190,10 @@ export function PlayerView({
   const clickTimerRef = useRef<number | null>(null)
   const pointerHeldRef = useRef(false)
   const keyboardFocusRef = useRef(false)
-  const danmakuPanelOpenRef = useRef(false)
+  const overlayRef = useRef<PlayerOverlay>('none')
+  const drawerRef = useRef<HTMLDivElement>(null)
   isFullscreenRef.current = isFullscreen
+  overlayRef.current = overlay
   snapshotStateRef.current = snapshot.state
 
   const addDebug = useCallback((message: string) => {
@@ -207,8 +234,8 @@ export function PlayerView({
       elementFullscreen: isFullscreenRef.current,
       playbackState: snapshotStateRef.current,
       controlsFocused: controlsHaveFocus(),
-      // An open danmaku panel must not fade away with the controls.
-      pointerActive: pointerHeldRef.current || danmakuPanelOpenRef.current
+      // An open panel must not fade away with the controls.
+      pointerActive: pointerHeldRef.current || overlayRef.current !== 'none'
     })
   }, [controlsHaveFocus])
 
@@ -389,7 +416,8 @@ export function PlayerView({
       fontScale: playbackPreferences.danmakuFontScale,
       speed: playbackPreferences.danmakuSpeed,
       displayArea: playbackPreferences.danmakuDisplayArea,
-      position: playbackPreferences.danmakuPosition
+      position: playbackPreferences.danmakuPosition,
+      blockedModes: playbackPreferences.danmakuBlockedModes
     })
   }, [
     playbackPreferences.danmakuEnabled,
@@ -397,7 +425,8 @@ export function PlayerView({
     playbackPreferences.danmakuFontScale,
     playbackPreferences.danmakuSpeed,
     playbackPreferences.danmakuDisplayArea,
-    playbackPreferences.danmakuPosition
+    playbackPreferences.danmakuPosition,
+    playbackPreferences.danmakuBlockedModes
   ])
 
   useEffect(() => {
@@ -466,26 +495,28 @@ export function PlayerView({
 
   useEffect(() => clearHideTimer, [clearHideTimer])
 
-  const setDanmakuPanel = (open: boolean) => {
-    danmakuPanelOpenRef.current = open
-    setDanmakuPanelOpen(open)
+  const setOverlay = (next: PlayerOverlay) => {
+    overlayRef.current = next
+    setOverlayState(next)
   }
 
-  // Pressing anywhere outside the player controls dismisses the danmaku panel.
+  // Pressing anywhere outside the player controls and the episode drawer
+  // dismisses whichever panel is open.
   useEffect(() => {
-    if (!danmakuPanelOpen) return
+    if (overlay === 'none') return
     const closeOnOutsidePress = (event: PointerEvent) => {
-      if (controlsRef.current?.contains(event.target as Node)) return
-      setDanmakuPanel(false)
+      const target = event.target as Node
+      if (controlsRef.current?.contains(target) || drawerRef.current?.contains(target)) return
+      setOverlay('none')
     }
     document.addEventListener('pointerdown', closeOnOutsidePress)
     return () => document.removeEventListener('pointerdown', closeOnOutsidePress)
-  }, [danmakuPanelOpen])
+  }, [overlay])
 
-  // Once the panel closes, fullscreen playback may hide the controls again.
+  // Once a panel closes, fullscreen playback may hide the controls again.
   useEffect(() => {
-    if (!danmakuPanelOpen && isFullscreenRef.current && controlsVisibleRef.current) scheduleHide()
-  }, [danmakuPanelOpen, scheduleHide])
+    if (overlay === 'none' && isFullscreenRef.current && controlsVisibleRef.current) scheduleHide()
+  }, [overlay, scheduleHide])
 
   // Releasing a drag (for example the seek or volume range) restarts idle timer.
   useEffect(() => {
@@ -839,11 +870,11 @@ export function PlayerView({
       )
       if (event.key === 'Tab' || activeIsAdjustable) keyboardFocusRef.current = true
       if (isFullscreenRef.current) revealControls()
-      // Esc dismisses the danmaku panel first; the next press leaves fullscreen
+      // Esc dismisses an open panel first; the next press leaves fullscreen
       // or the player as usual.
-      if (event.key === 'Escape' && danmakuPanelOpen) {
+      if (event.key === 'Escape' && overlay !== 'none') {
         event.preventDefault()
-        setDanmakuPanel(false)
+        setOverlay('none')
         return
       }
       // Esc must always leave fullscreen, even when a control (for example
@@ -954,8 +985,10 @@ export function PlayerView({
         ? { kind: 'httpOther' }
         : classifyMediaURL(episode.rawURL))
   const errorText = snapshot.error ?? localError
-  const statusText =
-    errorText ?? (resolving ? '正在准备播放…' : STATE_LABELS[snapshot.state])
+  // Loading and buffering show a spinner; other states are already clear from
+  // the picture and the play button, so only errors get a label.
+  const busy =
+    !errorText && (resolving || snapshot.state === 'loading' || snapshot.state === 'buffering')
   const engineCaps = engine.capabilities()
   const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
   const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0
@@ -963,6 +996,13 @@ export function PlayerView({
   const bufferedRanges = toBufferedPercentRanges(snapshot.bufferedRanges, duration)
   const volumePercent = snapshot.muted ? 0 : Math.round(snapshot.volume * 100)
   const seekStyle = { '--value': `${seekPercent}%` } as CSSProperties
+  // Time under the pointer on the seek bar; null when the pointer is away.
+  const [seekHover, setSeekHover] = useState<number | null>(null)
+  const trackPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (isLiveStream || duration <= 0) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    setSeekHover(seekRatioAt(rect.left, rect.width, event.clientX) * duration)
+  }
   const volumeStyle = { '--value': `${volumePercent}%` } as CSSProperties
   const playing = snapshot.state === 'playing'
 
@@ -974,15 +1014,7 @@ export function PlayerView({
           返回详情
         </button>
         <div className="player-head-copy">
-          <div className="player-head-title">{detail.summary.name}</div>
-          <div className="player-head-meta">
-            {site.name} · {source.name} · {episode.title}
-          </div>
-          {historyEntry && !historyEntry.completed && historyEntry.positionSeconds >= 1 && (
-            <div className="resume-note" data-testid="resume-note">
-              续播位置 {formatTime(historyEntry.positionSeconds)}
-            </div>
-          )}
+          <h1 className="player-head-title">{detail.summary.name}</h1>
         </div>
       </div>
 
@@ -1031,8 +1063,9 @@ export function PlayerView({
               className={`player-status-overlay${errorText ? ' error' : ''}`}
               data-testid="player-status"
               data-state={snapshot.state}
+              data-busy={busy ? 'true' : 'false'}
             >
-              {statusText}
+              {busy ? <span className="player-spinner" aria-hidden="true" /> : errorText}
             </div>
             <div className={`player-hud${hud ? ' show' : ''}`} aria-hidden="true">
               <Icon name={hud === 'pause' ? 'pause' : 'play'} size={28} />
@@ -1060,7 +1093,22 @@ export function PlayerView({
                 <span className="time-label" data-testid="current-time">
                   {formatTime(snapshot.currentTime)}
                 </span>
-                <div className="seek-slider-wrap" style={seekStyle}>
+                <div
+                  className="seek-slider-wrap"
+                  style={seekStyle}
+                  onPointerMove={trackPointer}
+                  onPointerLeave={() => setSeekHover(null)}
+                >
+                  {seekHover !== null && (
+                    <span
+                      className="seek-preview"
+                      style={{ left: `clamp(22px, ${(seekHover / duration) * 100}%, calc(100% - 22px))` }}
+                      role="tooltip"
+                      data-testid="seek-preview"
+                    >
+                      {formatTime(seekHover)}
+                    </span>
+                  )}
                   <div className="seek-track" aria-hidden="true" data-testid="seek-track">
                     {bufferedRanges.map((range) => (
                       <span
@@ -1172,16 +1220,6 @@ export function PlayerView({
                 >
                   <Icon name={snapshot.muted || snapshot.volume === 0 ? 'volume-mute' : 'volume'} size={16} />
                 </button>
-                <button
-                  type="button"
-                  className="player-btn volume-step"
-                  onClick={() => changeVolumeBy(-0.1)}
-                  aria-label="降低音量"
-                  title="降低音量（↓）"
-                  data-testid="volume-down"
-                >
-                  −
-                </button>
                 <input
                   className="volume-slider"
                   style={volumeStyle}
@@ -1199,16 +1237,6 @@ export function PlayerView({
                   aria-label="音量"
                   data-testid="volume-slider"
                 />
-                <button
-                  type="button"
-                  className="player-btn volume-step"
-                  onClick={() => changeVolumeBy(0.1)}
-                  aria-label="提高音量"
-                  title="提高音量（↑）"
-                  data-testid="volume-up"
-                >
-                  +
-                </button>
                 {!isLiveStream && (
                   <select
                     className="rate-select"
@@ -1231,6 +1259,18 @@ export function PlayerView({
                 )}
                 <button
                   type="button"
+                  className={`player-btn episodes-toggle${overlay === 'episodes' ? ' active' : ''}`}
+                  onClick={() => setOverlay(overlay === 'episodes' ? 'none' : 'episodes')}
+                  title={isHuya ? '播放线路' : '播放线路与选集'}
+                  aria-label={isHuya ? '播放线路' : '播放线路与选集'}
+                  aria-expanded={overlay === 'episodes'}
+                  aria-controls="episode-drawer"
+                  data-testid="episodes-toggle"
+                >
+                  {isHuya ? '线路' : '选集'}
+                </button>
+                <button
+                  type="button"
                   className={`player-btn danmaku-toggle${playbackPreferences.danmakuEnabled ? ' active' : ''}`}
                   onClick={() => onUpdatePlaybackPreferences({ danmakuEnabled: !playbackPreferences.danmakuEnabled })}
                   aria-pressed={playbackPreferences.danmakuEnabled}
@@ -1241,21 +1281,58 @@ export function PlayerView({
                 </button>
                 <button
                   type="button"
-                  className={`player-btn danmaku-settings-btn${danmakuPanelOpen ? ' active' : ''}`}
-                  onClick={() => setDanmakuPanel(!danmakuPanelOpen)}
+                  className={`player-btn danmaku-settings-btn${overlay === 'danmaku' ? ' active' : ''}`}
+                  onClick={() => setOverlay(overlay === 'danmaku' ? 'none' : 'danmaku')}
                   title="弹幕设置"
                   aria-label="弹幕设置"
-                  aria-expanded={danmakuPanelOpen}
+                  aria-expanded={overlay === 'danmaku'}
                   aria-haspopup="dialog"
                   data-testid="danmaku-settings-toggle"
                 >
                   <Icon name="chevron-down" size={13} />
                 </button>
-                {danmakuPanelOpen && (
+                {overlay === 'danmaku' && (
                   <DanmakuSettingsPanel
                     preferences={playbackPreferences}
                     onUpdate={onUpdatePlaybackPreferences}
                   />
+                )}
+                <button
+                  type="button"
+                  className={`player-btn shortcut-help-btn${overlay === 'shortcuts' ? ' active' : ''}`}
+                  onClick={() => setOverlay(overlay === 'shortcuts' ? 'none' : 'shortcuts')}
+                  title="快捷键"
+                  aria-label="快捷键"
+                  aria-expanded={overlay === 'shortcuts'}
+                  aria-haspopup="dialog"
+                  data-testid="shortcut-help-toggle"
+                >
+                  <Icon name="help" size={15} />
+                </button>
+                {overlay === 'shortcuts' && (
+                  <div className="player-popover shortcut-help" role="dialog" aria-label="快捷键" data-testid="player-shortcuts">
+                    <div className="player-popover-head">
+                      <span className="player-popover-title">快捷键</span>
+                      <button
+                        type="button"
+                        className="player-popover-close"
+                        onClick={() => setOverlay('none')}
+                        aria-label="关闭"
+                      >
+                        <Icon name="close" size={13} />
+                      </button>
+                    </div>
+                    <dl>
+                      <dt><kbd>空格</kbd> / <kbd>K</kbd></dt><dd>播放 / 暂停</dd>
+                      {!isLiveStream && <><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>快退 / 快进 10 秒</dd></>}
+                      <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>音量</dd>
+                      <dt><kbd>M</kbd></dt><dd>静音</dd>
+                      <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>{isHuya ? '上一条 / 下一条线路' : '上一集 / 下一集'}</dd>
+                      <dt><kbd>D</kbd></dt><dd>开关弹幕</dd>
+                      <dt><kbd>F</kbd></dt><dd>全屏</dd>
+                      <dt><kbd>Esc</kbd></dt><dd>返回</dd>
+                    </dl>
+                  </div>
                 )}
                 <button
                   type="button"
@@ -1270,92 +1347,46 @@ export function PlayerView({
                 </button>
               </div>
             </div>
-            <div className="shortcut-hint" data-testid="player-shortcuts">
-              <span>
-                <kbd>空格</kbd> 播放/暂停
-              </span>
-              {!isLiveStream && (
-                <span>
-                  <kbd>←</kbd>
-                  <kbd>→</kbd> 快退/快进 10s
-                </span>
-              )}
-              <span>
-                <kbd>↑</kbd>
-                <kbd>↓</kbd> 音量
-              </span>
-              <span>
-                <kbd>M</kbd> 静音
-              </span>
-              <span>
-                <kbd>[</kbd>
-                <kbd>]</kbd> {isHuya ? '切换线路' : '选集'}
-              </span>
-              <span>
-                <kbd>D</kbd> 弹幕
-              </span>
-              <span>
-                <kbd>F</kbd> 全屏
-              </span>
-              <span>
-                <kbd>Esc</kbd> 返回
-              </span>
-            </div>
           </div>
-        </div>
+          <EpisodeDrawer
+            open={overlay === 'episodes'}
+            drawerRef={drawerRef}
+            playSources={detail.playSources}
+            sourceIndex={safeSourceIndex}
+            onSelectSource={selectSource}
+            episodes={source.episodes}
+            resetKey={`${site.id}:${detail.summary.id}:${safeSourceIndex}`}
+            selectedEpisodeIndex={safeEpisodeIndex}
+            getPresentation={(item) => episodePresentation(item, isHuya)}
+            onSelectEpisode={(index) => {
+              setOverlay('none')
+              void navigateAfterCleanup(safeSourceIndex, index)
+            }}
+            isLive={isHuya}
+            onClose={() => setOverlay('none')}
+          />
 
-        <aside className="player-info">
-          <div className="player-info-row">
-            <span className="player-info-label">播放线路</span>
-            <div className="source-tabs">
-              {detail.playSources.map((item, index) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`source-tab${index === safeSourceIndex ? ' active' : ''}`}
-                  onClick={() => selectSource(index)}
-                  data-testid="player-source-tab"
-                >
-                  {item.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="player-info-row">
-            <div className="player-info-label-row">
-              <span className="player-info-label">{isHuya ? 'CDN 线路' : '选集'}</span>
-              <span className="player-info-count">{source.episodes.length}</span>
-            </div>
-            <EpisodeGrid
-              episodes={source.episodes}
-              resetKey={`${site.id}:${detail.summary.id}:${safeSourceIndex}`}
-              selectedEpisodeIndex={safeEpisodeIndex}
-              getPresentation={(item) => {
-                const itemWogg = isWoggEpisode(item.rawURL)
-                const itemFormat: MediaFormat = isHuya
-                  ? (huyaEpisodeFormat(item.rawURL) ?? { kind: 'flv' })
-                  : classifyMediaURL(item.rawURL)
-                const playable = itemWogg || itemFormat.kind !== 'unsupported'
-                return {
-                  playable,
-                  tooltip: itemWogg
-                    ? '云盘公开分享选集，播放时解析临时播放地址'
-                    : playable
-                      ? isHuya ? '观看虎牙直播' : item.rawURL
-                      : itemFormat.reason
-                }
-              }}
-              onSelect={(index) => void navigateAfterCleanup(safeSourceIndex, index)}
-              buttonTestId="player-episode-button"
-              gridTestId="player-episode-grid"
-              className="player-episode-grid"
+          {/* Fullscreen keeps this slim line on screen after the controls fade. */}
+          {!isLiveStream && (
+            <div
+              className="player-idle-progress"
+              style={seekStyle}
+              aria-hidden="true"
+              data-testid="player-idle-progress"
             />
-          </div>
+          )}
+        </div>
+      </div>
 
+      <div className="player-below">
           <div className="danmaku-match-panel" data-testid="danmaku-match-panel">
             <div className="player-info-label-row">
-              <span className="player-info-label">内置弹幕</span>
+              <span
+                className="player-info-label"
+                title="按片名和选集自动匹配 Bilibili 公开弹幕，无需源地址或登录。匹配不准时输入片名重新匹配，不影响视频播放。"
+              >
+                内置弹幕
+              </span>
               <span className={`danmaku-status ${danmakuStatus}`} data-testid="danmaku-status">
                 {!playbackPreferences.danmakuEnabled
                   ? '已关闭'
@@ -1408,7 +1439,6 @@ export function PlayerView({
                 </button>
               )}
             </form>
-            <p>默认使用 Bilibili 公开弹幕，无需源地址或登录。修改关键词会重新匹配；不影响视频播放。</p>
           </div>
 
           <div className="player-format-row">
@@ -1428,33 +1458,6 @@ export function PlayerView({
                 {resolvedInfo.qualityLabel} · {PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider}
               </span>
             )}
-          </div>
-
-          <div className="buffer-setting">
-            <label htmlFor="forward-buffer-seconds">HLS 向前预缓冲</label>
-            <div className="buffer-setting-control">
-              <input
-                key={playbackPreferences.forwardBufferSeconds}
-                id="forward-buffer-seconds"
-                type="number"
-                min={10}
-                max={120}
-                step={1}
-                defaultValue={playbackPreferences.forwardBufferSeconds}
-                onBlur={(event) => {
-                  const forwardBufferSeconds = clampForwardBufferSeconds(event.target.valueAsNumber)
-                  event.target.value = String(forwardBufferSeconds)
-                  engine.setForwardBufferSeconds(forwardBufferSeconds)
-                  onUpdatePlaybackPreferences({ forwardBufferSeconds })
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur()
-                }}
-                data-testid="buffer-seconds"
-              />
-              <span>秒</span>
-            </div>
-            <p>范围 10–120 秒，仅控制 hls.js 内存前向缓冲；MP4 由浏览器管理。与磁盘元数据缓存无关。</p>
           </div>
 
           <details className="player-tech">
@@ -1493,7 +1496,6 @@ export function PlayerView({
               </div>
             </div>
           </details>
-        </aside>
       </div>
 
       <details className="player-diagnostics" data-testid="player-diagnostics">

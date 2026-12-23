@@ -134,7 +134,10 @@ try {
   const initialRoute = {
     quality: await page.locator('.format-provider').innerText(),
     notice: await page.getByTestId('preview-notice').innerText().catch(() => ''),
-    source: await page.locator('.player-head-meta').innerText()
+    source: await page.evaluate(() => ({
+      line: [...document.querySelectorAll('[data-testid="player-source-tab"]')].find((node) => node.classList.contains('active'))?.textContent?.trim(),
+      episode: document.querySelector('[data-testid="player-episode-button"].active')?.textContent?.trim()
+    }))
   }
   console.log(`ALIYUN_INITIAL_ROUTE ${JSON.stringify(initialRoute)}`)
   const offer = page.getByTestId('transfer-offer')

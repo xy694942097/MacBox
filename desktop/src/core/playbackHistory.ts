@@ -8,6 +8,8 @@
 import {
   DANMAKU_DISPLAY_AREAS,
   DANMAKU_POSITIONS,
+  danmakuModesFrom,
+  type DanmakuMode,
   type DanmakuPosition
 } from './danmaku'
 
@@ -30,6 +32,8 @@ export interface PlaybackPreferences {
   danmakuDisplayArea: number
   /** The selected band is attached to the top or bottom of the video. */
   danmakuPosition: DanmakuPosition
+  /** Comment types the user hides: any of scroll, top and bottom. */
+  danmakuBlockedModes: DanmakuMode[]
 }
 
 export type PlaybackPreferencesPatch = Partial<PlaybackPreferences>
@@ -114,7 +118,8 @@ export function defaultPlaybackPreferences(): PlaybackPreferences {
     danmakuFontScale: 1,
     danmakuSpeed: 1,
     danmakuDisplayArea: 0.5,
-    danmakuPosition: 'top'
+    danmakuPosition: 'top',
+    danmakuBlockedModes: []
   }
 }
 
@@ -146,7 +151,8 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
     danmakuFontScale: clamp(finiteNumber(record.danmakuFontScale, defaults.danmakuFontScale), 0.7, 1.6),
     danmakuSpeed: clamp(finiteNumber(record.danmakuSpeed, defaults.danmakuSpeed), 0.5, 2),
     danmakuDisplayArea: normalizeDanmakuDisplayArea(record.danmakuDisplayArea, defaults.danmakuDisplayArea),
-    danmakuPosition: normalizeDanmakuPosition(record.danmakuPosition, defaults.danmakuPosition)
+    danmakuPosition: normalizeDanmakuPosition(record.danmakuPosition, defaults.danmakuPosition),
+    danmakuBlockedModes: danmakuModesFrom(record.danmakuBlockedModes) ?? defaults.danmakuBlockedModes
   }
 }
 
@@ -165,7 +171,8 @@ export function applyPlaybackPreferencesPatch(
     danmakuFontScale: patch.danmakuFontScale ?? current.danmakuFontScale,
     danmakuSpeed: patch.danmakuSpeed ?? current.danmakuSpeed,
     danmakuDisplayArea: patch.danmakuDisplayArea ?? current.danmakuDisplayArea,
-    danmakuPosition: patch.danmakuPosition ?? current.danmakuPosition
+    danmakuPosition: patch.danmakuPosition ?? current.danmakuPosition,
+    danmakuBlockedModes: patch.danmakuBlockedModes ?? current.danmakuBlockedModes
   })
 }
 

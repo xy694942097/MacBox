@@ -40,6 +40,12 @@ describe('DanmakuSettingsPanel', () => {
     expect(html).toContain('1.5x')
   })
 
+  it('marks hidden danmaku types as not pressed', () => {
+    expect(activeChoices(render(), 'danmaku-settings-mode')).toEqual(['scroll', 'top', 'bottom'])
+    expect(activeChoices(render({ danmakuBlockedModes: ['scroll', 'bottom'] }), 'danmaku-settings-mode')).toEqual(['top'])
+    expect(render()).toContain('弹幕类型')
+  })
+
   it('mirrors the danmaku switch state', () => {
     expect(render()).toContain('aria-checked="true"')
     expect(render({ danmakuEnabled: false })).toContain('aria-checked="false"')

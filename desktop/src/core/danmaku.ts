@@ -24,6 +24,19 @@ export type DanmakuPosition = 'top' | 'bottom'
 
 export const DANMAKU_DISPLAY_AREAS = [0.1, 0.2, 0.5] as const
 export const DANMAKU_POSITIONS = ['top', 'bottom'] as const
+export const DANMAKU_MODES = ['scroll', 'top', 'bottom'] as const
+
+/**
+ * Read a list of comment types from stored or incoming data. Unknown entries
+ * are dropped; the result is null when the value is not a list at all.
+ */
+export function danmakuModesFrom(value: unknown): DanmakuMode[] | null {
+  if (!Array.isArray(value)) return null
+  const modes = value.filter((mode): mode is DanmakuMode =>
+    (DANMAKU_MODES as readonly unknown[]).includes(mode)
+  )
+  return [...new Set(modes)]
+}
 
 /** The selected vertical band, in CSS pixels from the top of the video. */
 export interface DanmakuRegion {

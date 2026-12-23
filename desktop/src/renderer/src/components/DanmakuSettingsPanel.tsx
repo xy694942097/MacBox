@@ -1,5 +1,11 @@
 import type { CSSProperties, JSX } from 'react'
-import { DANMAKU_DISPLAY_AREAS, DANMAKU_POSITIONS, type DanmakuPosition } from '../../../core/danmaku'
+import {
+  DANMAKU_DISPLAY_AREAS,
+  DANMAKU_MODES,
+  DANMAKU_POSITIONS,
+  type DanmakuMode,
+  type DanmakuPosition
+} from '../../../core/danmaku'
 import {
   defaultPlaybackPreferences,
   type PlaybackPreferences,
@@ -15,6 +21,12 @@ const AREA_LABELS: Record<(typeof DANMAKU_DISPLAY_AREAS)[number], string> = {
 const POSITION_LABELS: Record<DanmakuPosition, string> = {
   top: '上半屏',
   bottom: '下半屏'
+}
+
+const MODE_LABELS: Record<DanmakuMode, string> = {
+  scroll: '滚动',
+  top: '顶部',
+  bottom: '底部'
 }
 
 const SPEED_MIN = 0.5
@@ -44,7 +56,7 @@ export function DanmakuSettingsPanel({ preferences, onUpdate }: DanmakuSettingsP
   const defaults = defaultPlaybackPreferences()
 
   return (
-    <div className="danmaku-panel" role="dialog" aria-label="弹幕设置" data-testid="danmaku-settings-panel">
+    <div className="player-popover danmaku-panel" role="dialog" aria-label="弹幕设置" data-testid="danmaku-settings-panel">
       <div className="danmaku-panel-head">
         <span className="danmaku-panel-title">弹幕</span>
         <button
@@ -95,6 +107,33 @@ export function DanmakuSettingsPanel({ preferences, onUpdate }: DanmakuSettingsP
               {POSITION_LABELS[position]}
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="danmaku-panel-row">
+        <span className="danmaku-panel-label">弹幕类型</span>
+        <div className="danmaku-segment" role="group" aria-label="显示的弹幕类型">
+          {DANMAKU_MODES.map((mode) => {
+            // As on Bilibili, a lit button is a type that is shown.
+            const shown = !preferences.danmakuBlockedModes.includes(mode)
+            const blockedModes = shown
+              ? [...preferences.danmakuBlockedModes, mode]
+              : preferences.danmakuBlockedModes.filter((item) => item !== mode)
+            return (
+              <button
+                key={mode}
+                type="button"
+                className={shown ? 'active' : ''}
+                aria-pressed={shown}
+                title={shown ? '点击隐藏这类弹幕' : '点击显示这类弹幕'}
+                onClick={() => onUpdate({ danmakuBlockedModes: blockedModes })}
+                data-testid="danmaku-settings-mode"
+                data-value={mode}
+              >
+                {MODE_LABELS[mode]}
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -159,7 +198,8 @@ export function DanmakuSettingsPanel({ preferences, onUpdate }: DanmakuSettingsP
             danmakuFontScale: defaults.danmakuFontScale,
             danmakuSpeed: defaults.danmakuSpeed,
             danmakuDisplayArea: defaults.danmakuDisplayArea,
-            danmakuPosition: defaults.danmakuPosition
+            danmakuPosition: defaults.danmakuPosition,
+            danmakuBlockedModes: defaults.danmakuBlockedModes
           })
         }
         data-testid="danmaku-settings-reset"
