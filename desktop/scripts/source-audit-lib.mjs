@@ -7,7 +7,7 @@ export function sanitizeDiagnostic(value, limit = ERROR_MESSAGE_LIMIT) {
     .replace(/\b(?:https?|wss?|wogg|file):\/\/[^\s<>"'，。；）)]+/gi, '<url>')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer <redacted>')
     .replace(
-      /\b(access[_-]?token|refresh[_-]?token|share[_-]?token|api[_-]?key|client[_-]?secret|pass(?:word|wd|code)|pwd|cookie|authorization|session(?:[_-]?id)?)\s*[:=]\s*(?:[^\s,;&]+)/gi,
+      /\b(access[_-]?token|refresh[_-]?token|share[_-]?token|token|api[_-]?key|client[_-]?secret|pass(?:word|wd|code)|pwd|cookie|authorization|session(?:[_-]?id)?)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       '$1=<redacted>'
     )
     .replace(/\b[A-Fa-f0-9]{40,}\b/g, '<redacted>')

@@ -296,6 +296,7 @@ async function callIpc(result, name, deadline, requestTimeoutMs, operation, mapV
   } catch (error) {
     result.stages[name] = failedStage(stage, started, error, error instanceof StageTimeout ? 'source-stage-timeout' : undefined)
     addClassification(result, result.stages[name].error.code)
+    if (name === 'playbackResolve') addClassification(result, 'playback-resolve-failed')
     if (error instanceof StageTimeout || isSourceStoppingError(result.stages[name].error)) throw new StopSource()
     return { value: undefined, stage: result.stages[name] }
   }
@@ -396,9 +397,10 @@ async function waitForSelectedCard(page, resource, keyword, deadline, requestTim
   return findCard(page, resource.title)
 }
 
-async function verifyPlaybackStart(page, app, input, site, detail, selected, resource, deadline, requestTimeoutMs, httpStatuses) {
+async function verifyPlaybackStart(page, app, input, site, detail, selected, resource, deadline, requestTimeoutMs, httpResponses) {
   page.on('response', (response) => {
-    if (['media', 'xhr', 'fetch'].includes(response.request().resourceType())) httpStatuses.push(response.status())
+    const resourceType = response.request().resourceType()
+    if (['media', 'xhr', 'fetch'].includes(resourceType)) httpResponses.push({ status: response.status(), resourceType })
   })
   const hiddenSiteIds = input.allSiteIds.filter((id) => id !== site.id)
   await page.evaluate(async ({ hidden, siteId }) => {
@@ -623,6 +625,7 @@ async function auditEntry(entry, context) {
             durationMs: Date.now() - attemptStarted,
             error: diagnostic
           })
+          addClassification(result, diagnostic.code)
           if (error instanceof StageTimeout || isSourceStoppingError(diagnostic)) {
             result.stages.search = {
               status: 'failed', attempts, durationMs: Date.now() - searchStarted, support: 'available'
@@ -710,31 +713,32 @@ async function auditEntry(entry, context) {
     }
 
     const startStarted = Date.now()
-    const playbackHttpStatuses = []
+    const playbackHttpResponses = []
     try {
       const media = await verifyPlaybackStart(page, app, isolated, site, detail, selected, {
         title: sanitizeDiagnostic(selectedResource.name, 200),
         origin: resourceOrigin,
         keyword: selectedSearchKeyword
-      }, deadline, context.options.requestTimeoutMs, playbackHttpStatuses)
+      }, deadline, context.options.requestTimeoutMs, playbackHttpResponses)
       result.stages.playbackStart = {
         status: 'started',
         durationMs: Date.now() - startStarted,
         media,
-        httpStatuses: [...new Set(playbackHttpStatuses)]
+        httpResponses: playbackHttpResponses
       }
       addClassification(result, 'playback-started')
     } catch (error) {
       const timedOut = error instanceof StageTimeout
       const engineFailed = error?.playbackEngineFailed === true
+      const responseFailure = playbackHttpResponses.find((response) => response.status >= 400)
       const diagnostic = timedOut
         ? { code: 'playback-start-not-verified', signature: 'playback-start-not-verified', message: sanitizeDiagnostic(error) }
-        : classifyDiagnostic(error)
+        : classifyDiagnostic(responseFailure ? `${error.message}; HTTP ${responseFailure.status}` : error)
       result.stages.playbackStart = {
         status: timedOut ? 'not-verified' : 'failed',
         durationMs: Date.now() - startStarted,
         error: diagnostic,
-        httpStatuses: [...new Set(playbackHttpStatuses)]
+        httpResponses: playbackHttpResponses
       }
       addClassification(result, engineFailed ? 'playback-engine-failed' : 'playback-start-not-verified')
       if (selected.resource.resolution === 'deferred') addClassification(result, 'playback-resolve-only')
@@ -826,17 +830,22 @@ async function main() {
       })
       await writeQueue
       for (const [name, stage] of Object.entries(result.stages)) {
-        if (stage?.error?.code === 'parse-or-contract-failure') {
+        const diagnostics = [
+          { error: stage?.error, suffix: '' },
+          ...(stage?.attempts ?? []).map((attempt, index) => ({ error: attempt.error, suffix: `-attempt-${index + 1}` }))
+        ]
+        for (const { error, suffix } of diagnostics) {
+          if (error?.code !== 'parse-or-contract-failure') continue
           const fixture = {
             schemaVersion: 1,
             sampleId: entry.sampleId,
             sourceId: entry.sourceId,
             stage: name,
-            error: stage.error,
+            error,
             note: 'Sanitized IPC diagnostic only; no response body, URL, query or credentials retained.',
             result: `../entries/${entry.sampleId}.json`
           }
-          await fs.writeFile(path.join(options.outputDir, 'fixtures', `${entry.sampleId}-${name}.json`), JSON.stringify(fixture, null, 2))
+          await fs.writeFile(path.join(options.outputDir, 'fixtures', `${entry.sampleId}-${name}${suffix}.json`), JSON.stringify(fixture, null, 2))
         }
       }
       console.log(`[audit] done ${entry.sampleId} ${result.classifications.join(',') || 'no-classification'} ${result.durationMs}ms`)

@@ -21,13 +21,14 @@ describe('source audit diagnostics', () => {
     const sanitized = sanitizeDiagnostic(
       'HTTP 403 https://example.test/watch?id=public&token=secret-value ' +
       'Authorization: Bearer abc.def.ghi cookie=session-value ' +
-      'access_token=abc123 /Users/private/example/state.json'
+      'access_token=abc123 token=\'quoted-secret\' /Users/private/example/state.json'
     )
     expect(sanitized).not.toContain('example.test')
     expect(sanitized).not.toContain('secret-value')
     expect(sanitized).not.toContain('abc.def.ghi')
     expect(sanitized).not.toContain('session-value')
     expect(sanitized).not.toContain('abc123')
+    expect(sanitized).not.toContain('quoted-secret')
     expect(sanitized).not.toContain('/Users/')
     expect(sanitized).toContain('HTTP 403')
     expect(sanitized).toContain('<url>')
