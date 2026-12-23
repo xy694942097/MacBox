@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ConfigDocumentParser,
   DEFAULT_SOURCES_JSON,
   DEFAULT_SOURCES_RAW,
   classifySite,
@@ -9,9 +10,11 @@ import {
   decodeConfigTextFromBytes,
   decodeConfigTextFromString,
   isSupportedSite,
+  parseConfigJSONValue,
   parseDefaultSources,
   parseTVBoxConfigBytes,
   parseTVBoxConfigText,
+  relaxConfigJSONText,
   stripJsonComments,
   unwrapBase64Payload
 } from '../src/core'
@@ -208,6 +211,107 @@ describe('TVBoxConfigParser', () => {
     expect(() => parseTVBoxConfigText('[]')).toThrowError('配置根节点必须是 JSON 对象')
     expect(() => parseTVBoxConfigText('{"sites":{}}')).toThrowError('配置中的 sites 字段必须是数组')
     expect(() => parseTVBoxConfigText('{"name":"x"}')).toThrowError(/缺少 sites 数组/)
+  })
+})
+
+describe('TVBoxConfigJSONCompatibility', () => {
+  // Shapes seen in shared configs, reduced to a minimum. None of these strings comes
+  // from a real configuration.
+  const api = 'https://cms.example.com/api.php/provide/vod/'
+
+  it('parses a raw line break inside a string after strict parsing fails', () => {
+    const text = '{"sites":[{"key":"a","name":"A","type":0,"api":"' + api + '\r\n"}]}'
+    expect(() => JSON.parse(text)).toThrowError(/Bad control character/)
+    const config = parseTVBoxConfigText(text)
+    expect(config.sites).toHaveLength(1)
+    expect(config.sites[0].key).toBe('a')
+    expect(parseConfigJSONValue(text)).toEqual({
+      sites: [{ key: 'a', name: 'A', type: 0, api: api + '\r\n' }]
+    })
+    expect(config.warnings).toEqual([])
+  })
+
+  it('keeps escaped and literal backslashes when escaping a raw control character', () => {
+    const text = '{"sites":[{"key":"a","name":"quote \\" and \\\\ then\ttab","type":1,"api":"x"}]}'
+    expect(JSON.parse(relaxConfigJSONText(text))).toEqual({
+      sites: [{ key: 'a', name: 'quote " and \\ then\ttab', type: 1, api: 'x' }]
+    })
+  })
+
+  it('drops a comma directly before a closing bracket, also across line breaks', () => {
+    const text =
+      '{\n  "sites": [\n' +
+      '    {"key":"a","name":"A","type":1,"api":"x"},\n' +
+      '  ],\n' +
+      '  "parses": [],\n' +
+      '  "flags": ["a", "b",]\n' +
+      '}'
+    expect(() => JSON.parse(text)).toThrowError()
+    expect(parseTVBoxConfigText(text).sites.map((site) => site.key)).toEqual(['a'])
+  })
+
+  it('leaves a comma that is followed by a value alone', () => {
+    const text = '{"sites":[{"key":"a","api":"x"} , {"key":"b","api":"y"},[]],"flags":[","]}'
+    expect(relaxConfigJSONText(text)).toBe(text)
+    expect(parseTVBoxConfigText(text).sites.map((site) => site.key)).toEqual(['a', 'b'])
+  })
+
+  it("reads an escaped apostrophe as a literal apostrophe", () => {
+    const text = '{"sites":[{"key":"a","name":"it\\\'s","type":1,"api":"x"}]}'
+    expect(() => JSON.parse(text)).toThrowError(/Bad escaped character/)
+    expect(parseConfigJSONValue(text)).toEqual({ sites: [{ key: 'a', name: "it's", type: 1, api: 'x' }] })
+    // Only the apostrophe: every other unknown escape stays an error.
+    expect(() => parseTVBoxConfigText('{"sites":[{"key":"a","ext":"a\\vb"}]}')).toThrowError(/不是有效的 JSON/)
+  })
+
+  it('does not change strict JSON at all', () => {
+    const text = JSON.stringify({
+      sites: [
+        {
+          key: 'a',
+          name: '逗号, 括号] 和引号"留在字符串里',
+          type: 1,
+          api,
+          ext: 'a,b\tc\\d\u0001"e"]'
+        }
+      ],
+      flags: []
+    })
+    expect(relaxConfigJSONText(text)).toBe(text)
+    expect(JSON.parse(relaxConfigJSONText(text))).toEqual(JSON.parse(text))
+  })
+
+  it('still reports the original error when the retry does not make the text valid', () => {
+    // The text keeps a genuine defect after the line break is escaped: an unquoted value.
+    const text = '{"sites":[{"key":"a","api":"x\n"},{"key":b}]}'
+    let message = ''
+    try {
+      parseTVBoxConfigText(text)
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toMatch(/^配置不是有效的 JSON：.*position/)
+  })
+
+  it('keeps other defects as real errors', () => {
+    expect(() => parseTVBoxConfigText('{"sites":[]} ]')).toThrowError(/不是有效的 JSON/)
+    expect(() => parseTVBoxConfigText('{sites:[]}')).toThrowError(/不是有效的 JSON/)
+    expect(() => parseTVBoxConfigText('{"sites":[{"key":"a","ext":"\\x41"}]}')).toThrowError(
+      /不是有效的 JSON/
+    )
+    // A control character right after a backslash would not be the same text once escaped.
+    expect(() => parseTVBoxConfigText('{"sites":[{"key":"a","ext":"x\\\ny"}]}')).toThrowError(
+      /不是有效的 JSON/
+    )
+    // A comma before a closing brace is not accepted by the reference clients either.
+    expect(() => parseTVBoxConfigText('{"sites":[{"key":"a",}]}')).toThrowError(/不是有效的 JSON/)
+    expect(() => parseTVBoxConfigText('{"a":1}{"sites":[]}')).toThrowError(/不是有效的 JSON/)
+    expect(() => parseTVBoxConfigText('')).toThrowError('配置内容为空')
+  })
+
+  it('gives the same result for directory documents', () => {
+    const text = '{"urls":[{"url":"https://example.com/a.json","name":"A"},]}'
+    expect(ConfigDocumentParser.parseString(text).kind).toBe('directory')
   })
 })
 
