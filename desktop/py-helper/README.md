@@ -24,6 +24,37 @@ The helper ships as source (`extraResources: py-helper -> py-helper`). It needs
 a Python 3.9+ interpreter; `MACBOX_PY_SPIDER_PYTHON` overrides the well-known
 locations that are probed otherwise.
 
+`npm run build:py` also installs the third-party bundle described below under
+`py-helper/vendor/` (not committed). `MACBOX_PY_SPIDER_VENDOR=skip` skips that
+step; the helper then falls back to its own compatibility shims.
+
+## Third-party bundle
+
+Spider scripts are written against real libraries, so the helper prefers them
+to the compatibility shims in this directory. `npm run build:py` downloads
+these wheels, verifies their SHA-256 and unpacks them into
+`py-helper/vendor/<interpreter tag>`:
+
+| Package | Version | License |
+| --- | --- | --- |
+| lxml | 6.2.1 (CPython 3.9, universal2) | BSD-3-Clause |
+| pyquery | 2.0.1 | BSD |
+| cssselect | 1.3.0 | BSD-3-Clause |
+| beautifulsoup4 | 4.12.3 | MIT |
+| soupsieve | 2.8.4 | MIT |
+
+The licence files ship in each package's `*.dist-info` directory. The wheels
+target the Python 3.9 that macOS installs in `/usr/bin`; pyquery 2.0.1 is the
+newest release that installs there, because 2.1.0 needs a cssselect that has no
+3.9 build. On any other interpreter the helper uses its shims.
+
+The host passes `packages` with every operation: `auto` (the default) loads
+the bundle when it is installed, `bundled` requires it, `shim` never loads it.
+Loading the bundle adds the modules these packages import (`inspect`, `logging`,
+`ast`, `dis`, `tokenize`, `opcode`, `token`, `atexit`, `weakref`, `cssselect`,
+`soupsieve`) to the import allow-list. `Crypto` stays a shim: pycryptodome
+needs `ctypes`, which the sandbox refuses.
+
 ## Process model
 
 One model operation is one short-lived helper process:
@@ -108,6 +139,9 @@ All of these are host-controlled stand-ins that route through the bridge:
 - `Crypto` (AES ECB/CBC/CTR, MD5/SHA1/SHA256, `Util.Padding`, `Util.Counter`,
   `Random`).
 
+The `lxml`, `bs4` and `pyquery` entries apply only when the bundle is not
+loaded; `Crypto` always does.
+
 ## Deliberately unsupported
 
 These raise `UnsupportedFeature`, which the host reports as "该 Python Spider
@@ -147,13 +181,19 @@ shared check.
   reachable.
 - Metadata probes such as `os.stat` are blocked only by the operating system
   profile.
-- The HTML, XPath, BeautifulSoup, PyQuery and Crypto layers are subsets, not
-  the real libraries; a script that depends on an unimplemented corner fails
-  with a normal Python error. The PyQuery layer is checked against the real
-  package on a fixed probe (`tests/fixtures/python/spider_fixture.py`, ext
-  `pyquery`); the expected values come from pyquery 2.1.0 with lxml 6.2.1.
-- The HTML tree does not add the `<head>` and `<body>` elements that libxml2
-  implies, and it does not wrap a fragment in a `<div>` the way
+- The bundled lxml opens files and resolves XML entities inside libxml2's own
+  C code, which raises no audit event: `etree.parse('/etc/passwd')` and an
+  external entity are refused by the operating system profile, not by the
+  in-process hook. The same holds for URLs that libxml2 fetches itself. The
+  test-only `audit` mode therefore does not stop them; production does.
+- The compatibility shims (HTML tree, XPath, BeautifulSoup, PyQuery, Crypto)
+  are subsets, not the real libraries; a script that depends on an
+  unimplemented corner fails with a normal Python error when no bundle is
+  installed. The PyQuery shim is checked against the real package on a fixed
+  probe (`tests/fixtures/python/spider_fixture.py`, ext `pyquery`); the
+  expected values come from the bundled pyquery 2.0.1 with lxml 6.2.1.
+- The shim HTML tree does not add the `<head>` and `<body>` elements that
+  libxml2 implies, and it does not wrap a fragment in a `<div>` the way
   `lxml.html.fromstring` does. Selectors that anchor on those (`/html/body/...`,
   `body > div`, `parents()`) see a different shape; selectors that search by
   tag, class, id or attribute do not.
@@ -170,6 +210,7 @@ shared check.
 | `macbox_py/sandbox.py` | allow-lists, audit hook, builtins/`os`/`sys` shims, limits |
 | `macbox_py/spider.py` | loads the script and maps operations to Spider methods |
 | `macbox_py/hostapi.py` | `requests`, `urllib`, `urllib3`, `ssl`, `socket`, `base.spider` |
+| `macbox_py/packages.py` | loads the bundled third-party packages |
 | `macbox_py/lxml_shim.py`, `htmltree.py`, `xpath.py` | HTML tree and XPath engine |
 | `macbox_py/bs4_shim.py` | BeautifulSoup subset |
 | `macbox_py/pyquery_shim.py` | PyQuery subset |

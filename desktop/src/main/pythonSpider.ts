@@ -68,6 +68,13 @@ export interface PythonSpiderLimits {
   maxResultBytes: number
 }
 
+/**
+ * Which HTML libraries the helper gives the script: the bundled third-party
+ * packages when they are installed for the helper's interpreter ('auto'),
+ * only those ('bundled'), or only the built-in compatibility shims.
+ */
+export type PythonSpiderPackages = 'auto' | 'bundled' | 'shim'
+
 const DEFAULT_LIMITS: PythonSpiderLimits = {
   operationTimeoutMs: 30_000,
   requestTimeoutMs: 10_000,
@@ -111,6 +118,7 @@ interface PythonSpiderServiceOptions {
   sniffer?: JSSpiderSniffer
   helperPath?: string
   pythonExecutable?: string
+  packages?: PythonSpiderPackages
   /** Test hook for a protocol fixture; production always uses sandbox-exec. */
   command?: (context: PythonHelperCommandContext) => PythonHelperCommand | Promise<PythonHelperCommand>
 }
@@ -371,6 +379,7 @@ export class PythonSpiderService {
   private readonly sniffer?: JSSpiderSniffer
   private readonly helperPath?: string
   private readonly pythonExecutable?: string
+  private readonly packages: PythonSpiderPackages
   private readonly command?: PythonSpiderServiceOptions['command']
   private interpreterPromise?: Promise<PythonInterpreter>
 
@@ -382,6 +391,7 @@ export class PythonSpiderService {
     this.sniffer = options.sniffer
     this.helperPath = options.helperPath
     this.pythonExecutable = options.pythonExecutable
+    this.packages = options.packages ?? 'auto'
     this.command = options.command
   }
 
@@ -464,6 +474,7 @@ export class PythonSpiderService {
         args,
         limits: this.limits,
         sandboxMode: command.sandboxMode,
+        packages: this.packages,
         loopbackPort: probe.port,
         workDir: tempDir
       }, controller.signal, OPERATION_LABELS[operation])

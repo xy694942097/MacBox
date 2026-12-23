@@ -97,6 +97,10 @@ class Spider(Spider):
             return self._as_class(self.probes())
         if self.extend == "pyquery":
             return self._as_class(self.pyquery_probe())
+        if self.extend == "bundled":
+            return self._as_class(self.bundled_probe())
+        if self.extend == "lxml":
+            return self._as_class(self.lxml_probes())
         if self.extend == "tamper":
             return self._as_class(self.tamper())
         tree = etree.HTML(HOME_HTML)
@@ -204,7 +208,6 @@ class Spider(Spider):
             "note": doc("p.note").text(),
             "note-raw": doc("p.note").text(squash_space=False),
             "raw-html": doc("p.raw").html(),
-            "raw-html-unescaped": doc("p.raw").html(escape=False),
             "val": doc("input[name=q]").val(),
             "valueless": doc("input[name=q]").attr("checked"),
             "select-val": doc("select").val(),
@@ -225,6 +228,33 @@ class Spider(Spider):
             "text-set": clone()("p.raw").text("z & <b>").outer_html(),
             "set-attr": items.eq(0).clone().attr("data-id", "9").attr("data-id"),
             "wrap-str": str(doc("ul.list")),
+        }
+
+    def bundled_probe(self):
+        """Tells the bundled lxml from the compatibility shim: real lxml adds
+        the html and body elements that libxml2 implies."""
+        serialized = etree.tostring(etree.HTML("<p>x</p>"))
+        if isinstance(serialized, bytes):
+            serialized = serialized.decode()
+        return {"serialized": serialized}
+
+    def lxml_probes(self):
+        """lxml's own file and network access.
+
+        Opening a file from Python is audited. Reading an XML entity happens
+        inside libxml2 and raises no audit event, so only the operating
+        system sandbox refuses it. A PyQuery URL goes through the host HTTP
+        bridge like every other request.
+        """
+        def entity_text():
+            parser = etree.XMLParser(resolve_entities=True, no_network=True)
+            root = etree.fromstring('<!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]><r>&x;</r>', parser)
+            return "allowed:" + (root.text or "")[:20]
+
+        return {
+            "parse-file": _attempt(lambda: etree.parse("/etc/passwd")),
+            "entity-file": _attempt(entity_text),
+            "pyquery-url": _attempt(lambda: PyQuery(url="https://example.com/page.html")),
         }
 
     def probes(self):
