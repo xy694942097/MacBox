@@ -20,7 +20,8 @@ Known limits of the in-process layer (the OS profile covers them on macOS):
 CPython offers no way to hide module globals, so a guest can reach the real
 ``os``/``sys`` through attribute tricks; every operation that matters is still
 audited, but a few ``os`` calls that raise no audit event (``stat``, ``pipe``)
-remain possible. See README.md.
+remain possible. The bundled lxml reads files and URLs from its own C code
+(libxml2), which raises no audit event either. See README.md.
 """
 import builtins
 import importlib
@@ -83,8 +84,8 @@ REMOVED_BUILTINS = frozenset((
 ))
 
 
-def module_allowed(name):
-    return name in ALLOWED_MODULES or name.partition('.')[0] in ALLOWED_PACKAGE_ROOTS
+def module_allowed(name, modules=ALLOWED_MODULES, roots=ALLOWED_PACKAGE_ROOTS):
+    return name in modules or name.partition('.')[0] in roots
 
 
 def apply_resource_limits(limits):
@@ -120,15 +121,24 @@ def preimport_allowed_modules():
 class _ImportPolicyFinder:
     """First entry on sys.meta_path: refuses names outside the allow-list with
     ImportError so the usual ``try: import x except ImportError`` fallbacks in
-    Spider scripts keep working."""
+    Spider scripts keep working.
+
+    This is the early gate; the audit hook holds its own copy of the
+    allow-list and is the boundary, so replacing the attributes here changes
+    nothing.
+    """
+
+    def __init__(self, modules, roots):
+        self._modules = modules
+        self._roots = roots
 
     def find_spec(self, fullname, path=None, target=None):
-        if not module_allowed(fullname):
+        if not module_allowed(fullname, self._modules, self._roots):
             raise ImportError('MacBox 沙箱不允许导入模块 %s' % fullname)
         return None
 
     def find_module(self, fullname, path=None):
-        if not module_allowed(fullname):
+        if not module_allowed(fullname, self._modules, self._roots):
             raise ImportError('MacBox 沙箱不允许导入模块 %s' % fullname)
         return None
 
@@ -290,19 +300,19 @@ def read_roots():
     return tuple(sorted(roots))
 
 
-def install_audit_hook(open_roots):
-    allowed_modules = ALLOWED_MODULES
-    allowed_roots = ALLOWED_PACKAGE_ROOTS
+def install_audit_hook(open_roots, modules=ALLOWED_MODULES, roots=ALLOWED_PACKAGE_ROOTS):
+    allowed_modules = modules
+    allowed_roots = roots
     denied_prefixes = DENIED_AUDIT_PREFIXES
     denied_events = DENIED_AUDIT_EVENTS
-    roots = tuple(open_roots)
+    readable_roots = tuple(open_roots)
 
     def hook(event, args,
              _allowed_modules=allowed_modules,
              _allowed_roots=allowed_roots,
              _denied_prefixes=denied_prefixes,
              _denied_events=denied_events,
-             _roots=roots,
+             _roots=readable_roots,
              _deny=PermissionError,
              _import_error=ImportError,
              _isinstance=isinstance,
@@ -347,19 +357,22 @@ def install_audit_hook(open_roots):
     sys.addaudithook(hook)
 
 
-def seal(limits, cwd, open_roots):
+def seal(limits, cwd, open_roots, extra_modules=(), extra_package_roots=()):
     """Close the sandbox around the guest. Call once, right before loading
-    the Spider source. ``open_roots`` must be computed before sealing.
+    the Spider source. ``open_roots`` must be computed before sealing; the
+    extra module names are the ones the bundled third-party packages need.
     Returns the builtins table for the guest module."""
+    allowed_modules = ALLOWED_MODULES.union(extra_modules)
+    allowed_roots = ALLOWED_PACKAGE_ROOTS.union(extra_package_roots)
     apply_resource_limits(limits)
     preimport_allowed_modules()
-    sys.meta_path.insert(0, _ImportPolicyFinder())
+    sys.meta_path.insert(0, _ImportPolicyFinder(allowed_modules, allowed_roots))
     for name in list(sys.modules):
-        if name in INTERNAL_MODULES or module_allowed(name):
+        if name in INTERNAL_MODULES or module_allowed(name, allowed_modules, allowed_roots):
             continue
         del sys.modules[name]
     guest_builtins = make_guest_builtins()
     sys.modules['os'] = make_os_shim(os, cwd)
     sys.modules['sys'] = make_sys_shim(sys)
-    install_audit_hook(open_roots)
+    install_audit_hook(open_roots, allowed_modules, allowed_roots)
     return guest_builtins

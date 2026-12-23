@@ -25,6 +25,7 @@ extraResources:
     filter:
       - '**/*.py'
       - README.md
+      - vendor/**/*
   - from: node_modules/ffmpeg-static/ffmpeg.LICENSE
     to: licenses/FFmpeg-LICENSE.txt
   - from: node_modules/ffmpeg-static/ffmpeg.README

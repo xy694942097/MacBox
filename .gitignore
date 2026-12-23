@@ -30,6 +30,9 @@ venv/
 htmlcov/
 pip-wheel-metadata/
 
+# Third-party Python packages for the Spider helper, installed by desktop/scripts/build-py-helper.mjs
+desktop/py-helper/vendor/
+
 # Generated Java 17 Android Spider helper and fixture
 desktop/csp-helper/target/
 !desktop/csp-helper/src/build/

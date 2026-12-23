@@ -14,7 +14,7 @@ import sys
 _HELPER_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HELPER_DIR)
 
-from macbox_py import bridge, hostapi, sandbox, spider  # noqa: E402
+from macbox_py import bridge, hostapi, packages, sandbox, spider  # noqa: E402
 
 _exit = os._exit
 
@@ -76,9 +76,16 @@ def main():
     # created for this operation.
     cwd = invocation.get('workDir') or ''
     sys.path.remove(_HELPER_DIR)
+    requests = hostapi.install(bridge.HttpBridge(invocation['limits']))
+    bundled = packages.load(invocation.get('packages', 'auto'))
+    hostapi.install_spider(requests, packages.BUNDLED if bundled else ())
+    # The bundle is on sys.path by now, so the roots include its files and a
+    # late import inside the guest may still read them.
     open_roots = sandbox.read_roots()
-    hostapi.install(bridge.HttpBridge(invocation['limits']))
-    guest_builtins = sandbox.seal(invocation['limits'], cwd, open_roots)
+    guest_builtins = sandbox.seal(
+        invocation['limits'], cwd, open_roots,
+        packages.EXTRA_MODULES if bundled else (),
+        packages.EXTRA_PACKAGE_ROOTS if bundled else ())
     try:
         value = spider.run(invocation, guest_builtins)
     except spider.UnsupportedFeature as error:

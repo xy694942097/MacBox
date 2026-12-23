@@ -813,7 +813,10 @@ def _install_base_spider(requests):
 
 
 def install(bridge):
-    """Register every shim module. Call before the sandbox is sealed."""
+    """Register the network shims. Call before the bundled third-party
+    packages are loaded, so that a package importing ``urllib.request``
+    gets the bridged one. Returns the ``requests`` module for
+    :func:`install_spider`."""
     global _bridge
     _bridge = bridge
     requests, packages = _install_requests()
@@ -822,8 +825,19 @@ def install(bridge):
     packages.urllib3 = urllib3
     _install_ssl_and_socket()
     _install_catvod()
-    crypto_shim.install()
-    lxml_shim.install()
-    bs4_shim.install()
-    pyquery_shim.install()
+    return requests
+
+
+def install_spider(requests, bundled=()):
+    """Register the compatibility shims that the bundled packages do not
+    replace, then ``base.spider``. ``bundled`` lists the top-level names
+    the real packages provide."""
+    if 'Crypto' not in bundled:
+        crypto_shim.install()
+    if 'lxml' not in bundled:
+        lxml_shim.install()
+    if 'bs4' not in bundled:
+        bs4_shim.install()
+    if 'pyquery' not in bundled:
+        pyquery_shim.install()
     return _install_base_spider(requests)

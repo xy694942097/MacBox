@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createCipheriv } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
@@ -19,6 +20,19 @@ const python = process.env.MACBOX_PY_SPIDER_PYTHON || '/usr/bin/python3'
 const pythonAvailable = existsSync(python)
 const configDirs: string[] = []
 const helperDirs: string[] = []
+
+/** True when `npm run build:py` has installed the third-party bundle for this interpreter. */
+function bundleInstalled(): boolean {
+  if (!pythonAvailable) return false
+  try {
+    const tag = execFileSync(python, ['-I', '-S', '-c', 'import sys; print(sys.implementation.cache_tag)'], { encoding: 'utf8' }).trim()
+    return tag !== '' && existsSync(path.resolve(__dirname, '../py-helper/vendor', tag))
+  } catch {
+    return false
+  }
+}
+
+const bundled = bundleInstalled()
 
 afterEach(async () => {
   await Promise.all(configDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
@@ -173,104 +187,131 @@ describe.skipIf(!pythonAvailable)('PythonSpiderService', () => {
     await expect(service.categories(await fixtureTarget('memory'))).rejects.toThrow('内存占用超过限制')
   }, 30_000)
 
-  it('denies file, process and network access from the script', async () => {
-    const service = new PythonSpiderService({ command: fixtureCommand })
-    const probes = classMap(await service.invoke(await fixtureTarget('probes'), 'categories', {}))
-    expect(probes).toMatchObject({
-      open: 'PermissionError',
-      write: 'PermissionError',
-      'os-system': 'AttributeError',
-      subprocess: 'ImportError',
-      socket: 'ImportError',
-      connect: 'ImportError',
-      pathlib: 'ImportError',
-      'sibling-import': 'ImportError',
-      eval: 'NameError',
-      'proxy-url': 'UnsupportedFeature',
-      'local-proxy': 'UnsupportedFeature',
-      live: 'UnsupportedFeature',
-      'real-system': 'PermissionError',
-      'real-listdir': 'PermissionError',
-      'real-fork': 'PermissionError'
-    })
+  for (const packages of ['auto', 'shim'] as const) {
+    it(`denies file, process and network access from the script (${packages})`, async () => {
+      const service = new PythonSpiderService({ command: fixtureCommand, packages })
+      const probes = classMap(await service.invoke(await fixtureTarget('probes'), 'categories', {}))
+      expect(probes).toMatchObject({
+        open: 'PermissionError',
+        write: 'PermissionError',
+        'os-system': 'AttributeError',
+        subprocess: 'ImportError',
+        socket: 'ImportError',
+        connect: 'ImportError',
+        pathlib: 'ImportError',
+        'sibling-import': 'ImportError',
+        eval: 'NameError',
+        'proxy-url': 'UnsupportedFeature',
+        'local-proxy': 'UnsupportedFeature',
+        live: 'UnsupportedFeature',
+        'real-system': 'PermissionError',
+        'real-listdir': 'PermissionError',
+        'real-fork': 'PermissionError'
+      })
+    }, helperTimeout)
+
+    it(`keeps the sandbox closed when the script tries to tamper with it (${packages})`, async () => {
+      const service = new PythonSpiderService({ command: fixtureCommand, packages })
+      const results = classMap(await service.invoke(await fixtureTarget('tamper'), 'categories', {}))
+      expect(results['hook-reachable']).toBe('no')
+      expect(results).toMatchObject({
+        'real-open': 'PermissionError',
+        'listdir-after': 'PermissionError',
+        'subprocess-after': 'ImportError',
+        'socket-after': 'ImportError'
+      })
+    }, helperTimeout)
+  }
+
+  it.skipIf(!bundled)('loads the bundled lxml, PyQuery and BeautifulSoup', async () => {
+    const target = await fixtureTarget('bundled')
+    const auto = classMap(await new PythonSpiderService({ command: fixtureCommand }).invoke(target, 'categories', {}))
+    const required = classMap(await new PythonSpiderService({ command: fixtureCommand, packages: 'bundled' }).invoke(target, 'categories', {}))
+    expect(auto.serialized).toBe('<html><body><p>x</p></body></html>')
+    expect(required.serialized).toBe(auto.serialized)
+    const shim = classMap(await new PythonSpiderService({ command: fixtureCommand, packages: 'shim' }).invoke(target, 'categories', {}))
+    expect(shim.serialized).toBe('<html><p>x</p></html>')
   }, helperTimeout)
 
-  it('keeps the sandbox closed when the script tries to tamper with it', async () => {
-    const service = new PythonSpiderService({ command: fixtureCommand })
-    const results = classMap(await service.invoke(await fixtureTarget('tamper'), 'categories', {}))
-    expect(results['hook-reachable']).toBe('no')
-    expect(results).toMatchObject({
-      'real-open': 'PermissionError',
-      'listdir-after': 'PermissionError',
-      'subprocess-after': 'ImportError',
-      'socket-after': 'ImportError'
-    })
-  }, helperTimeout)
-
-  it('matches the real PyQuery package on a representative probe', async () => {
-    const service = new PythonSpiderService({ command: fixtureCommand })
-    const probe = classMap(await service.invoke(await fixtureTarget('pyquery'), 'categories', {}))
-    // Produced by pyquery 2.1.0 with lxml 6.2.1; see py-helper/README.md.
-    const expected: Record<string, string> = {
-      "add-class": "item marked",
-      "append": "<li class=\"item odd\" data-id=\"1\"><a href=\"/movie\">电影</a><span>9.1</span>taillead<b>!</b>tail</li>",
-      "attr-keyword": "k",
-      "attr-remove": "None",
-      "attr-set-all": "1|1|1",
-      "children": "电影|9.1",
-      "class": "item odd",
-      "closest": "电影9.1tail|电视剧8.2|动画7.3",
-      "contents": "3",
-      "count": "3",
-      "each": "[0, 1]",
-      "empty-attr": "None",
-      "empty-text": "",
-      "eq-last": "动画7.3",
-      "eq-out": "0",
-      "first-href": "/movie",
-      "get": "电视剧8.2",
-      "has-class": "True",
-      "html-set": "<p class=\"raw\"><i>x</i>&amp;</p>",
-      "index": "2",
-      "is-item": "True",
-      "item-html": "<a href=\"/movie\">电影</a><span>9.1</span>tail",
-      "item-text": "电影9.1tail",
-      "length": "3",
-      "map": "1|2|3",
-      "map-none": "[0, 2]",
-      "missing-attr": "None",
-      "next": "/tv",
-      "next-all": "电视剧8.2|动画7.3",
-      "not-odd": "电视剧8.2|动画7.3",
-      "note": "第一行 第二行",
-      "note-raw": "  第一行\n 第二行  ",
-      "odd": "电影9.1tail",
-      "outer-html": "<li class=\"item\" data-id=\"2\"><a href=\"/tv\">电视剧</a><span>8.2</span></li>",
-      "parent": "list",
-      "prepend": "<li class=\"item odd\" data-id=\"1\"><b>!</b><a href=\"/movie\">电影</a><span>9.1</span>tail</li>",
-      "prev": "/tv",
-      "prev-all": "电影9.1tail|电视剧8.2",
-      "raw-html": "A &amp; B &lt; C",
-      "raw-html-unescaped": "A & B < C",
-      "remove-class": "item",
-      "remove-expr": "电视剧8.2\n动画7.3",
-      "remove-self": "<p class=\"note\">  第一行\n 第二行  </p>",
-      "repr": "[<li.item.odd>, <li.item>, <li.item.last>]",
-      "select-val": "2",
-      "set-attr": "9",
-      "siblings": "电影9.1tail|动画7.3",
-      "size": "3",
-      "slice": "电视剧8.2|动画7.3",
-      "text": "电影9.1tail 电视剧8.2 动画7.3",
-      "text-set": "<p class=\"raw\">z &amp; &lt;b&gt;</p>",
-      "texts": "电影9.1tail|电视剧8.2|动画7.3",
-      "toggle-class": "item/item odd",
-      "val": "关键词",
-      "valueless": "checked",
-      "wrap-str": "<ul class=\"list\"><li class=\"item odd\" data-id=\"1\"><a href=\"/movie\">电影</a><span>9.1</span>tail</li><li class=\"item\" data-id=\"2\"><a href=\"/tv\">电视剧</a><span>8.2</span></li><li class=\"item last\" data-id=\"3\"><a href=\"/anime\">动画</a><span>7.3</span></li></ul>",
+  it.skipIf(!bundled)('routes a PyQuery URL through the host bridge', async () => {
+    const requests: string[] = []
+    const httpClient: HttpClient = {
+      send: async (request) => {
+        requests.push(request.url)
+        return textResponse('<html><body><h1>页面</h1></body></html>')
+      }
     }
-    expect(probe).toEqual(expected)
+    const service = new PythonSpiderService({ command: fixtureCommand, httpClient, packages: 'bundled' })
+    const probes = classMap(await service.invoke(await fixtureTarget('lxml'), 'categories', {}))
+    expect(probes['pyquery-url']).toBe('allowed')
+    expect(requests).toEqual(['https://example.com/page.html'])
   }, helperTimeout)
+
+  for (const packages of ['auto', 'shim'] as const) {
+    it(`matches the real PyQuery package on a representative probe (${packages})`, async () => {
+      const service = new PythonSpiderService({ command: fixtureCommand, packages })
+      const probe = classMap(await service.invoke(await fixtureTarget('pyquery'), 'categories', {}))
+      // Produced by the bundled pyquery 2.0.1 with lxml 6.2.1; see py-helper/README.md.
+      const expected: Record<string, string> = {
+        "add-class": "item marked",
+        "append": "<li class=\"item odd\" data-id=\"1\"><a href=\"/movie\">电影</a><span>9.1</span>taillead<b>!</b>tail</li>",
+        "attr-keyword": "k",
+        "attr-remove": "None",
+        "attr-set-all": "1|1|1",
+        "children": "电影|9.1",
+        "class": "item odd",
+        "closest": "电影9.1tail|电视剧8.2|动画7.3",
+        "contents": "3",
+        "count": "3",
+        "each": "[0, 1]",
+        "empty-attr": "None",
+        "empty-text": "",
+        "eq-last": "动画7.3",
+        "eq-out": "0",
+        "first-href": "/movie",
+        "get": "电视剧8.2",
+        "has-class": "True",
+        "html-set": "<p class=\"raw\"><i>x</i>&amp;</p>",
+        "index": "2",
+        "is-item": "True",
+        "item-html": "<a href=\"/movie\">电影</a><span>9.1</span>tail",
+        "item-text": "电影9.1tail",
+        "length": "3",
+        "map": "1|2|3",
+        "map-none": "[0, 2]",
+        "missing-attr": "None",
+        "next": "/tv",
+        "next-all": "电视剧8.2|动画7.3",
+        "not-odd": "电视剧8.2|动画7.3",
+        "note": "第一行 第二行",
+        "note-raw": "  第一行\n 第二行  ",
+        "odd": "电影9.1tail",
+        "outer-html": "<li class=\"item\" data-id=\"2\"><a href=\"/tv\">电视剧</a><span>8.2</span></li>",
+        "parent": "list",
+        "prepend": "<li class=\"item odd\" data-id=\"1\"><b>!</b><a href=\"/movie\">电影</a><span>9.1</span>tail</li>",
+        "prev": "/tv",
+        "prev-all": "电影9.1tail|电视剧8.2",
+        "raw-html": "A &amp; B &lt; C",
+        "remove-class": "item",
+        "remove-expr": "电视剧8.2\n动画7.3",
+        "remove-self": "<p class=\"note\">  第一行\n 第二行  </p>",
+        "repr": "[<li.item.odd>, <li.item>, <li.item.last>]",
+        "select-val": "2",
+        "set-attr": "9",
+        "siblings": "电影9.1tail|动画7.3",
+        "size": "3",
+        "slice": "电视剧8.2|动画7.3",
+        "text": "电影9.1tail 电视剧8.2 动画7.3",
+        "text-set": "<p class=\"raw\">z &amp; &lt;b&gt;</p>",
+        "texts": "电影9.1tail|电视剧8.2|动画7.3",
+        "toggle-class": "item/item odd",
+        "val": "关键词",
+        "valueless": "checked",
+        "wrap-str": "<ul class=\"list\"><li class=\"item odd\" data-id=\"1\"><a href=\"/movie\">电影</a><span>9.1</span>tail</li><li class=\"item\" data-id=\"2\"><a href=\"/tv\">电视剧</a><span>8.2</span></li><li class=\"item last\" data-id=\"3\"><a href=\"/anime\">动画</a><span>7.3</span></li></ul>",
+      }
+    expect(probe).toEqual(expected)
+    }, helperTimeout)
+  }
 
   it('reports script exceptions and unsupported features distinctly', async () => {
     const service = new PythonSpiderService({ command: fixtureCommand })
@@ -422,6 +463,24 @@ describe.skipIf(process.platform !== 'darwin' || !pythonAvailable)('PythonSpider
       'real-listdir': 'PermissionError',
       'real-fork': 'PermissionError'
     })
+  }, 60_000)
+
+  it.skipIf(!bundled)('lets the operating system deny lxml entity reads and routes PyQuery through the bridge', async () => {
+    const requests: string[] = []
+    const httpClient: HttpClient = {
+      send: async (request) => {
+        requests.push(request.url)
+        return textResponse('<html><body><h1>页面</h1></body></html>')
+      }
+    }
+    const service = new PythonSpiderService({ pythonExecutable: python, packages: 'bundled', httpClient })
+    const probes = classMap(await service.invoke(await fixtureTarget('lxml'), 'categories', {}))
+    // lxml opens files and resolves entities from libxml2's own C code: no
+    // audit event fires, the OS profile is what refuses both.
+    expect(probes['parse-file']).toBe('OSError')
+    expect(probes['entity-file']).not.toMatch(/^allowed/)
+    expect(probes['pyquery-url']).toBe('allowed')
+    expect(requests).toEqual(['https://example.com/page.html'])
   }, 60_000)
 
   it('builds a deny-by-default profile without network or write access', () => {
