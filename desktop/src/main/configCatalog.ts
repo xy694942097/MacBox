@@ -9,7 +9,7 @@
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LoadedRepoNode } from '../core/multiRepo'
-import { TVBoxConfig, TVBoxSite, classifySite, parseTVBoxConfigText, siteIdentity } from '../core/tvbox'
+import { TVBoxConfig, TVBoxSite, classifySite, parseTVBoxConfigText } from '../core/tvbox'
 
 export type ConfigOrigin = 'preset' | 'remote' | 'local'
 
@@ -81,10 +81,6 @@ function sourceKeyForSource(source: ConfigSource): string | undefined {
   if (source.sourcePath) return `file:${path.normalize(source.sourcePath)}`
   if (source.url) return `url:${canonicalConfigURL(source.url)}`
   return undefined
-}
-
-export function siteEntryId(configId: string, index: number, site: TVBoxSite): string {
-  return `${configId}::${index}::${siteIdentity(site)}`
 }
 
 function cloneSiteArray(sites: TVBoxSite[]): TVBoxSite[] {

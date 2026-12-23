@@ -246,6 +246,72 @@ describe('desktop local persistence protocol', () => {
     expect(await readFile(path.join(stateDir, 'state.json'), 'utf8')).toBe(legacyBefore)
   })
 
+  it('migrates index-based source IDs together with preferences and playback history', async () => {
+    const state = await seedPersistedState()
+    const preset = presetConfig(state)
+    expect(preset.sites.length).toBeGreaterThan(1)
+    const selectedIndex = preset.sites.findIndex((site) => site.compatibility.kind !== 'unsupported')
+    const otherIndex = selectedIndex === 0 ? 1 : 0
+    const legacyIds = preset.sites.map((site, index) =>
+      `${preset.id}::${index}::${site.key}|${site.api}|${site.name}`
+    )
+    const selectedLegacyId = legacyIds[selectedIndex]
+    const otherLegacyId = legacyIds[otherIndex]
+    state.selectedSiteId = selectedLegacyId
+    state.preferences = {
+      ...state.preferences!,
+      hiddenSiteIds: [otherLegacyId, 'unknown-site-id'],
+      searchSourceIds: [selectedLegacyId],
+      enabledSpiderSiteIds: legacyIds,
+      siteOrderByRepo: { [preset.id]: [...legacyIds].reverse() }
+    }
+    state.playbackHistory = [{
+      id: JSON.stringify([selectedLegacyId, 'video-1', 0, 0]),
+      siteId: selectedLegacyId,
+      videoId: 'video-1',
+      sourceIndex: 0,
+      episodeIndex: 0,
+      siteName: '旧源',
+      videoTitle: '续播影片',
+      sourceName: '主线路',
+      episodeTitle: '第 1 集',
+      positionSeconds: 12,
+      durationSeconds: 120,
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      completed: false
+    }]
+    await writePersistedState(state)
+
+    const restored = new StateStore()
+    await restored.init()
+    const boot = restored.bootstrapPayload()
+    const migratedIds = boot.sites.map((site) => site.id)
+    const selectedId = migratedIds[selectedIndex]
+    const otherId = migratedIds[otherIndex]
+    expect(boot.selectedSiteId).toBe(selectedId)
+    expect(selectedId).not.toBe(selectedLegacyId)
+    expect(boot.preferences.hiddenSiteIds).toEqual([otherId, 'unknown-site-id'])
+    expect(boot.preferences.searchSourceIds).toEqual([selectedId])
+    expect(boot.preferences.enabledSpiderSiteIds).toEqual(migratedIds)
+    expect(boot.preferences.siteOrderByRepo[preset.id]).toEqual([...migratedIds].reverse())
+    expect(boot.playbackHistory[0]).toMatchObject({
+      id: JSON.stringify([selectedId, 'video-1', 0, 0]),
+      siteId: selectedId,
+      videoTitle: '续播影片'
+    })
+
+    const persisted = await readPersistedState()
+    expect(persisted.version).toBe(1)
+    expect(persisted.selectedSiteId).toBe(selectedId)
+    expect(persisted.preferences?.searchSourceIds).toEqual([selectedId])
+    expect(persisted.playbackHistory[0].siteId).toBe(selectedId)
+
+    const restarted = new StateStore()
+    await restarted.init()
+    expect(restarted.bootstrapPayload().sites.map((site) => site.id)).toEqual(migratedIds)
+    expect(restarted.bootstrapPayload().preferences).toEqual(boot.preferences)
+  })
+
   it('requires explicit per-source JS authorization and persists it', async () => {
     process.env.MACBOX_DISABLE_AUTO_DEFAULTS = '1'
     const configPath = path.join(stateDir, 'fixture.json')
