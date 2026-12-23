@@ -32,6 +32,7 @@
     "verify:item118": "npm run build && node scripts/verify-item118-settings.mjs",
     "verify:item120": "npm run build && node scripts/verify-item120-scoped-search.mjs",
     "verify:danmaku": "npm run build && node scripts/verify-danmaku.mjs",
+    "verify:danmaku-sources": "npm run build && node scripts/verify-danmaku-sources.mjs",
     "verify:wogg-aliyun": "npm run build && node scripts/verify-wogg-aliyun.mjs"
   },
   "dependencies": {

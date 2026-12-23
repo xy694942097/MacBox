@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import type { AppBootstrap, CacheStatsView, CloudAuthStatusView } from '../../../shared/ipc'
+import { DANMAKU_SERVER_LIMIT, parseDanmakuServer } from '../../../core/danmakuServers'
 import type { SourceLibraryPreferencesPatch } from '../../../core/sourceLibrary'
 import {
   DEFAULT_FORWARD_BUFFER_SECONDS,
@@ -45,15 +46,38 @@ interface PlaybackSettingsProps {
 
 function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX.Element {
   const [bufferDraft, setBufferDraft] = useState(String(preferences.forwardBufferSeconds))
+  const [serversDraft, setServersDraft] = useState(preferences.danmakuServers.join('\n'))
+  const [serversError, setServersError] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     setBufferDraft(String(preferences.forwardBufferSeconds))
   }, [preferences.forwardBufferSeconds])
 
+  useEffect(() => {
+    setServersDraft(preferences.danmakuServers.join('\n'))
+    setServersError(undefined)
+  }, [preferences.danmakuServers])
+
   const commitBuffer = () => {
     const next = normalizeForwardBufferInput(bufferDraft)
     setBufferDraft(String(next))
     if (next !== preferences.forwardBufferSeconds) onUpdate({ forwardBufferSeconds: next })
+  }
+
+  const commitServers = () => {
+    const lines = serversDraft.split('\n').map((line) => line.trim()).filter(Boolean)
+    const invalid = lines.find((line) => !parseDanmakuServer(line))
+    if (invalid !== undefined) {
+      setServersError('每行填写一个 http/https 开头的接口地址，不含空格、账号或参数')
+      return
+    }
+    if (lines.length > DANMAKU_SERVER_LIMIT) {
+      setServersError(`最多填写 ${DANMAKU_SERVER_LIMIT} 个接口`)
+      return
+    }
+    const servers = [...new Set(lines.map((line) => parseDanmakuServer(line) ?? ''))]
+    setServersError(undefined)
+    if (servers.join('\n') !== preferences.danmakuServers.join('\n')) onUpdate({ danmakuServers: servers })
   }
 
   return (
@@ -138,6 +162,36 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
             data-testid="settings-forward-buffer"
           />
           <span className="settings-unit">秒</span>
+        </div>
+      </div>
+
+      <div className="settings-row settings-row-stacked">
+        <label className="settings-row-copy" htmlFor="settings-danmaku-servers">
+          <span className="settings-row-title">第三方弹幕接口</span>
+          <span className="settings-row-meta">
+            B 站没有的剧可以从这里找。每行一个兼容弹弹play 的接口地址（可自建，例如开源项目 danmu_api），按顺序在 B 站之后尝试。
+          </span>
+          <span className="settings-row-meta">使用时，片名和集数会发送给这些服务器。地址保存在本机。</span>
+        </label>
+        <textarea
+          id="settings-danmaku-servers"
+          className="settings-textarea"
+          rows={3}
+          spellCheck={false}
+          placeholder={'https://example.com\nhttp://192.168.1.7:9321'}
+          value={serversDraft}
+          onChange={(event) => setServersDraft(event.target.value)}
+          data-testid="settings-danmaku-servers"
+        />
+        <div className="settings-inline">
+          <button type="button" className="btn small" onClick={commitServers} data-testid="settings-danmaku-servers-save">
+            保存
+          </button>
+          {serversError && (
+            <span className="settings-hint settings-hint-error" role="alert">
+              {serversError}
+            </span>
+          )}
         </div>
       </div>
 

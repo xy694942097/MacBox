@@ -396,6 +396,10 @@ export class StateStore {
     return this.state.preferences ?? normalizeSourceLibraryPreferences(undefined)
   }
 
+  getPlaybackPreferences(): PlaybackPreferences {
+    return { ...this.state.playbackPreferences }
+  }
+
   isSpiderEnabled(siteId: string): boolean {
     return this.getPreferences().enabledSpiderSiteIds.includes(siteId)
   }

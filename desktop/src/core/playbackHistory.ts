@@ -12,6 +12,7 @@ import {
   type DanmakuMode,
   type DanmakuPosition
 } from './danmaku'
+import { danmakuServersFrom } from './danmakuServers'
 
 export const SEARCH_HISTORY_LIMIT = 20
 export const PLAYBACK_HISTORY_LIMIT = 50
@@ -34,6 +35,8 @@ export interface PlaybackPreferences {
   danmakuPosition: DanmakuPosition
   /** Comment types the user hides: any of scroll, top and bottom. */
   danmakuBlockedModes: DanmakuMode[]
+  /** Third-party dandanplay-compatible danmaku servers, tried after Bilibili. */
+  danmakuServers: string[]
 }
 
 export type PlaybackPreferencesPatch = Partial<PlaybackPreferences>
@@ -119,7 +122,8 @@ export function defaultPlaybackPreferences(): PlaybackPreferences {
     danmakuSpeed: 1,
     danmakuDisplayArea: 0.5,
     danmakuPosition: 'top',
-    danmakuBlockedModes: []
+    danmakuBlockedModes: [],
+    danmakuServers: []
   }
 }
 
@@ -152,7 +156,8 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
     danmakuSpeed: clamp(finiteNumber(record.danmakuSpeed, defaults.danmakuSpeed), 0.5, 2),
     danmakuDisplayArea: normalizeDanmakuDisplayArea(record.danmakuDisplayArea, defaults.danmakuDisplayArea),
     danmakuPosition: normalizeDanmakuPosition(record.danmakuPosition, defaults.danmakuPosition),
-    danmakuBlockedModes: danmakuModesFrom(record.danmakuBlockedModes) ?? defaults.danmakuBlockedModes
+    danmakuBlockedModes: danmakuModesFrom(record.danmakuBlockedModes) ?? defaults.danmakuBlockedModes,
+    danmakuServers: danmakuServersFrom(record.danmakuServers) ?? defaults.danmakuServers
   }
 }
 
@@ -172,7 +177,8 @@ export function applyPlaybackPreferencesPatch(
     danmakuSpeed: patch.danmakuSpeed ?? current.danmakuSpeed,
     danmakuDisplayArea: patch.danmakuDisplayArea ?? current.danmakuDisplayArea,
     danmakuPosition: patch.danmakuPosition ?? current.danmakuPosition,
-    danmakuBlockedModes: patch.danmakuBlockedModes ?? current.danmakuBlockedModes
+    danmakuBlockedModes: patch.danmakuBlockedModes ?? current.danmakuBlockedModes,
+    danmakuServers: patch.danmakuServers ?? current.danmakuServers
   })
 }
 

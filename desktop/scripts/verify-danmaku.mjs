@@ -22,13 +22,29 @@ page.on('console', (message) => {
   if (message.type() === 'error') consoleErrors.push(message.text())
 })
 
+/**
+ * Polls a page predicate from the test process. Playwright's own in-page
+ * polling (animation frames or timers inside the page) stopped observing DOM
+ * changes partway through this flow in the environment where the script was
+ * last run, although the page kept updating; evaluating from outside was
+ * reliable. The cause was not identified.
+ */
+async function waitFor(predicate, arg, options = {}) {
+  const deadline = Date.now() + (options.timeout ?? 30_000)
+  while (true) {
+    if (await page.evaluate(predicate, arg)) return
+    if (Date.now() > deadline) throw new Error(`condition not met within ${options.timeout ?? 30_000}ms: ${String(predicate).split('\n')[0]}`)
+    await page.waitForTimeout(250)
+  }
+}
+
 try {
   await page.waitForSelector('[data-testid="site-360zy"]', { timeout: 20_000 })
   await page.click('[data-testid="site-360zy"]')
   await page.waitForSelector('[data-testid="video-card"]', { timeout: 30_000 })
   await page.locator('[data-testid="search-input"]').fill('凡人修仙传')
   await page.locator('[data-testid="search-input"]').press('Enter')
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-testid="video-card"]'))
+  await waitFor(() => Array.from(document.querySelectorAll('[data-testid="video-card"]'))
     .some((card) => card.textContent?.includes('凡人修仙传')), null, { timeout: 30_000 })
 
   const cards = page.locator('[data-testid="video-card"]')
@@ -44,14 +60,14 @@ try {
   const detailTitle = await page.locator('.detail-title').innerText()
   await page.locator('[data-testid="episode-button"][data-playable="true"]').first().click()
   await page.waitForSelector('video[data-engine="html5"]', { timeout: 15_000 })
-  await page.waitForFunction(() => {
+  await waitFor(() => {
     const video = document.querySelector('video[data-engine="html5"]')
     return video && !video.paused && video.readyState >= 2 && video.currentTime > 0.5
   }, null, { timeout: 60_000 })
   // The match status and source live in the danmaku settings popover.
   await page.click('[data-testid="danmaku-settings-toggle"]')
   await page.waitForSelector('[data-testid="danmaku-settings-panel"]')
-  await page.waitForFunction(() => {
+  await waitFor(() => {
     const status = document.querySelector('[data-testid="danmaku-status"]')
     const copy = document.querySelector('[data-testid="danmaku-match-copy"]')
     return status?.textContent?.includes('条') && copy?.textContent?.includes('Bilibili')
@@ -78,10 +94,10 @@ try {
   // Seek to a known real comment timestamp. The overlay must reconstruct its
   // cursor from media time and actually paint the comment.
   await page.locator('video').evaluate((video, time) => { video.currentTime = Math.max(0, time + 0.05) }, targetTime)
-  await page.waitForFunction(() => Number(document.querySelector('[data-testid="danmaku-canvas"]')?.dataset.activeCount) > 0,
+  await waitFor(() => Number(document.querySelector('[data-testid="danmaku-canvas"]')?.dataset.activeCount) > 0,
     null, { timeout: 8_000 })
   await page.click('[data-testid="play-pause"]')
-  await page.waitForFunction(() => document.querySelector('video')?.paused === true)
+  await waitFor(() => document.querySelector('video')?.paused === true)
   await page.waitForTimeout(120)
   const pausedFrameA = await page.locator('canvas').evaluate((canvas) => canvas.toDataURL())
   await page.waitForTimeout(300)
@@ -98,7 +114,7 @@ try {
   if (!pauseFrozen) throw new Error('danmaku canvas advanced while video was paused')
 
   await page.click('[data-testid="danmaku-toggle"]')
-  await page.waitForFunction(() => document.querySelector('[data-testid="danmaku-canvas"]')?.dataset.enabled === 'false')
+  await waitFor(() => document.querySelector('[data-testid="danmaku-canvas"]')?.dataset.enabled === 'false')
   await page.waitForTimeout(100)
   const disabledBlank = await page.locator('canvas').evaluate((canvas) => {
     const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
@@ -107,24 +123,33 @@ try {
   })
   if (!disabledBlank) throw new Error('disabled danmaku canvas is not blank')
   await page.click('[data-testid="danmaku-toggle"]')
-  await page.waitForFunction(() => document.querySelector('[data-testid="danmaku-canvas"]')?.dataset.enabled === 'true')
+  await waitFor(() => document.querySelector('[data-testid="danmaku-canvas"]')?.dataset.enabled === 'true')
 
   const next = page.locator('[data-testid="next-episode"]')
   let nextEpisode = null
   if (await next.isEnabled()) {
     const previousMatch = await page.locator('[data-testid="danmaku-match-copy"]').innerText()
     await next.click()
-    await page.waitForFunction((previous) => {
-      const copy = document.querySelector('[data-testid="danmaku-match-copy"]')
-      return copy && copy.textContent !== previous && copy.textContent?.includes('Bilibili')
-    }, previousMatch, { timeout: 30_000 })
+    // Poll from the test process. Playwright's in-page polling did not observe
+    // this update in this environment although the DOM changed within a
+    // second; the reason was not identified (see docs/danmaku.md).
+    const deadline = Date.now() + 30_000
+    while (true) {
+      const changed = await page.evaluate((previous) => {
+        const copy = document.querySelector('[data-testid="danmaku-match-copy"]')
+        return Boolean(copy && copy.textContent !== previous && copy.textContent?.includes('Bilibili'))
+      }, previousMatch)
+      if (changed) break
+      if (Date.now() > deadline) throw new Error('the danmaku match did not change after switching to the next episode')
+      await page.waitForTimeout(300)
+    }
     nextEpisode = await page.locator('[data-testid="danmaku-match-copy"]').innerText()
   }
 
   await page.click('[data-testid="fullscreen-button"]')
-  await page.waitForFunction(() => document.querySelector('[data-testid="player-stage-wrap"]')?.dataset.fullscreen === 'true')
+  await waitFor(() => document.querySelector('[data-testid="player-stage-wrap"]')?.dataset.fullscreen === 'true')
   await page.keyboard.press('Escape')
-  await page.waitForFunction(() => document.querySelector('[data-testid="player-stage-wrap"]')?.dataset.fullscreen === 'false')
+  await waitFor(() => document.querySelector('[data-testid="player-stage-wrap"]')?.dataset.fullscreen === 'false')
 
   const evidence = {
     verifiedAt: new Date().toISOString(),

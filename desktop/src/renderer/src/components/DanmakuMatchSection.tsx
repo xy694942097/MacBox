@@ -38,6 +38,15 @@ export function danmakuMatchStatusText(
  * different one. It lives inside the danmaku settings popover because it is
  * only needed when the automatic match misses.
  */
+/**
+ * Points to the third-party servers setting when Bilibili alone could not
+ * help and the user has not added any other source yet.
+ */
+export function withDanmakuSourceHint(message: string, hasServers: boolean): string {
+  if (hasServers || !/未找到|限流|HTTP/.test(message)) return message
+  return `${message}。可在 设置 → 播放 → 第三方弹幕接口 添加更多来源`
+}
+
 export function DanmakuMatchSection({
   status,
   error,
