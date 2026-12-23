@@ -6,14 +6,12 @@ import type {
   PlaybackPreferencesPatch,
   PlaybackProgressInput
 } from '../../core/playbackHistory'
-import type { CMSCategory, CMSVideoDetail, CMSPage, CMSVideoSummary } from '../../core/cmsModels'
+import type { CMSVideoDetail, CMSVideoSummary } from '../../core/cmsModels'
 import {
   buildSearchSources,
   effectiveSearchSourceIds,
   sourceDisplayName,
-  sourceIdForRepository,
-  type ScopedSearchResult,
-  type ScopedSearchVideo
+  sourceIdForRepository
 } from '../../core/scopedSearch'
 import { Sidebar } from './components/Sidebar'
 import { BrowseView } from './components/BrowseView'
@@ -25,6 +23,7 @@ import type { SettingsCategory } from '../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from './utils'
 import { compatibilityBadgeText, requiresSpiderAuthorization } from '../../core/tvbox'
 import { sourceOperationAvailable } from '../../core/sourceCapabilities'
+import { useBrowseContent } from './useBrowseContent'
 
 type ViewName = 'browse' | 'detail' | 'player'
 
@@ -62,16 +61,6 @@ export default function App(): JSX.Element {
   const [detailError, setDetailError] = useState<string | undefined>()
   const [playerState, setPlayerState] = useState<{ sourceIndex: number; episodeIndex: number } | null>(null)
 
-  const [categories, setCategories] = useState<CMSCategory[]>([])
-  const [selectedCategoryId, setSelectedCategoryId] = useState('')
-  const [unsupportedCategorySiteIds, setUnsupportedCategorySiteIds] = useState<Set<string>>(() => new Set())
-  const [searchInput, setSearchInput] = useState('')
-  const [searchKeyword, setSearchKeyword] = useState('')
-  const [page, setPage] = useState(1)
-  const [listPage, setListPage] = useState<CMSPage<CMSVideoSummary | ScopedSearchVideo> | null>(null)
-  const [listLoading, setListLoading] = useState(false)
-  const [listError, setListError] = useState<string | undefined>()
-  const [searchWarning, setSearchWarning] = useState<string | undefined>()
   const [searchScopeOpen, setSearchScopeOpen] = useState(false)
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false)
   // Single settings state: one center, one active category (null = closed).
@@ -83,7 +72,6 @@ export default function App(): JSX.Element {
   const [playbackHistoryOpen, setPlaybackHistoryOpen] = useState(false)
   const [pendingResume, setPendingResume] = useState<PlaybackHistoryEntry | null>(null)
 
-  const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
   const playbackSeqRef = useRef(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -205,7 +193,7 @@ export default function App(): JSX.Element {
     return applyAppearance(bootstrap.preferences)
   }, [bootstrap?.preferences.appearanceMode, bootstrap?.preferences.accentTheme])
 
-  // Reset browsing state whenever the active site changes.
+  // Reset detail and navigation state whenever the active site changes.
   useEffect(() => {
     setView('browse')
     setSelectedSummary(null)
@@ -213,14 +201,6 @@ export default function App(): JSX.Element {
     setDetailSiteId(undefined)
     setDetailError(undefined)
     setPlayerState(null)
-    setCategories([])
-    setSelectedCategoryId('')
-    setSearchInput('')
-    setSearchKeyword('')
-    setPage(1)
-    setListPage(null)
-    setListError(undefined)
-    setSearchWarning(undefined)
     setSearchScopeOpen(false)
     setActionError(undefined)
   }, [bootstrap?.selectedSiteId])
@@ -236,121 +216,20 @@ export default function App(): JSX.Element {
     }
   }, [])
 
-  // Debounced search (550 ms); Enter submits immediately.
-  useEffect(() => {
-    const trimmed = searchInput.trim()
-    if (trimmed === searchKeyword) return
-    const timer = setTimeout(() => {
-      setSearchKeyword(trimmed)
-      setPage(1)
-      setView('browse')
-      setSearchHistoryOpen(false)
-      void recordSearch(trimmed)
-    }, 550)
-    return () => clearTimeout(timer)
-  }, [searchInput, searchKeyword, recordSearch])
-
-  const siteId = selectedSite?.id
-  const siteKind = selectedSite?.compatibility.kind
-  const siteBaseURL =
-    selectedSite?.compatibility.kind === 'appleCMSJSON' ? selectedSite.compatibility.baseURL : ''
-
-  const canBrowse =
-    selectedSite !== undefined &&
-    sourceOperationAvailable(
-      selectedSite.capabilities.operations.browse,
-      selectedSite.spiderEnabled === true
-    )
-  useEffect(() => {
-    if (!siteId || !canBrowse) {
-      setCategories([])
-      return
-    }
-    let cancelled = false
-    api
-      .cmsCategories(siteId)
-      .then((items) => {
-        if (!cancelled) setCategories(items)
-      })
-      .catch(() => {
-        if (!cancelled) setCategories([])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [siteId, canBrowse, siteBaseURL, reloadKey])
-
-  // Browse the current source, or aggregate eligible sources in the current warehouse.
-  useEffect(() => {
-    const isSearch = searchKeyword !== ''
-    if (!siteId || (!isSearch && !canBrowse) || (isSearch && effectiveSourceIds.length === 0)) {
-      setListPage(null)
-      setListLoading(false)
-      setListError(
-        isSearch && siteId
-          ? searchSources.length > 0
-            ? '请至少选择一个搜索源。'
-            : '当前仓没有支持搜索的源。'
-          : undefined
-      )
-      setSearchWarning(undefined)
-      return
-    }
-    let cancelled = false
-    const seq = ++listSeqRef.current
-    setListLoading(true)
-    setListError(undefined)
-    setSearchWarning(undefined)
-    const run = async () => {
-      try {
-        if (isSearch) {
-          const result: ScopedSearchResult = await api.cmsSearchScoped({
-            sourceIds: effectiveSourceIds,
-            keyword: searchKeyword,
-            page
-          })
-          if (cancelled || seq !== listSeqRef.current) return
-          setListPage(result)
-          const failureCount = result.failures.length
-          if (failureCount === result.searchedRepositoryCount && failureCount > 0) {
-            setListError(`全部 ${failureCount} 个源搜索失败，请稍后重试或调整搜索范围。`)
-          } else if (failureCount > 0) {
-            setSearchWarning(`${failureCount} / ${result.searchedRepositoryCount} 个源搜索失败，已显示其他源的结果。`)
-          }
-        } else {
-          const result = await api.cmsVideos({ siteId, categoryId: selectedCategoryId || undefined, page })
-          if (cancelled || seq !== listSeqRef.current) return
-          setListPage(result)
-          if (result.categoryFilterUnsupported) {
-            setUnsupportedCategorySiteIds((current) => {
-              if (current.has(siteId)) return current
-              const next = new Set(current)
-              next.add(siteId)
-              return next
-            })
-            setSelectedCategoryId('')
-            setPage(1)
-          }
-        }
-      } catch (error) {
-        if (cancelled || seq !== listSeqRef.current) return
-        setListError(toErrorMessage(error))
-        setListPage(null)
-      } finally {
-        if (!cancelled && seq === listSeqRef.current) setListLoading(false)
-      }
-    }
-    void run()
-    return () => {
-      cancelled = true
-      if (isSearch) void api.cancelScopedSearch().catch(() => undefined)
-    }
-  }, [siteId, siteKind, canBrowse, siteBaseURL, searchKeyword, selectedCategoryId, page, reloadKey, effectiveSourceKey])
-
-  useEffect(() => {
-    setSelectedCategoryId('')
-    setPage(1)
-  }, [searchKeyword])
+  const showBrowse = useCallback(() => setView('browse'), [])
+  const handleSearchCommitted = useCallback((keyword: string) => {
+    setSearchHistoryOpen(false)
+    void recordSearch(keyword)
+  }, [recordSearch])
+  const browse = useBrowseContent({
+    selectedSite,
+    effectiveSourceIds,
+    effectiveSourceKey,
+    searchSourceCount: searchSources.length,
+    reloadKey,
+    onShowBrowse: showBrowse,
+    onSearchCommitted: handleSearchCommitted
+  })
 
   const handleSelectSite = async (nextSiteId: string) => {
     setActionError(undefined)
@@ -417,25 +296,15 @@ export default function App(): JSX.Element {
   }, [])
 
   const selectSearchKeyword = (keyword: string) => {
-    setSearchInput(keyword)
-    setSearchKeyword(keyword)
-    setPage(1)
-    setView('browse')
-    setSearchHistoryOpen(false)
+    browse.selectKeyword(keyword)
     setSearchHistoryIndex(-1)
-    void recordSearch(keyword)
   }
 
   const handleSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     if (effectiveSourceIds.length === 0) return
-    const keyword = searchInput.trim()
-    setSearchKeyword(keyword)
-    setPage(1)
-    setView('browse')
-    setSearchHistoryOpen(false)
+    browse.commitSearch()
     setSearchHistoryIndex(-1)
-    void recordSearch(keyword)
   }
 
   const openDetail = async (summary: CMSVideoSummary, repositoryId = selectedSite?.id) => {
@@ -673,8 +542,8 @@ export default function App(): JSX.Element {
               <input
                 ref={searchInputRef}
                 className="search-input"
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
+                value={browse.searchInput}
+                onChange={(event) => browse.setSearchInput(event.target.value)}
                 onFocus={() => {
                   setSearchHistoryOpen(true)
                   setSearchHistoryIndex(-1)
@@ -1053,23 +922,16 @@ export default function App(): JSX.Element {
           {selectedSite && view === 'browse' && (
             <BrowseView
               site={selectedSite}
-              categories={categories}
-              selectedCategoryId={selectedCategoryId}
-              categoryFilterUnsupported={siteId !== undefined && unsupportedCategorySiteIds.has(siteId)}
-              onSelectCategory={(categoryId) => {
-                setSelectedCategoryId(categoryId)
-                setSearchInput('')
-                setSearchKeyword('')
-                setPage(1)
-                setView('browse')
-              }}
-              page={listPage}
-              keyword={searchKeyword}
-              loading={listLoading}
-              error={listError}
-              searchWarning={searchWarning}
+              categories={browse.categories}
+              selectedCategoryId={browse.selectedCategoryId}
+              categoryFilterUnsupported={browse.categoryFilterUnsupported}
+              onSelectCategory={browse.selectCategory}
+              page={browse.listPage}
+              keyword={browse.searchKeyword}
+              loading={browse.listLoading}
+              error={browse.listError}
               onOpenDetail={(summary, repositoryId) => void openDetail(summary, repositoryId)}
-              onPageChange={(nextPage) => setPage(nextPage)}
+              onPageChange={browse.changePage}
               onSetSpiderEnabled={(id, enabled) => void handleSetSpiderEnabled(id, enabled)}
             />
           )}
