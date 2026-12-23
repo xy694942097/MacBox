@@ -1,6 +1,6 @@
 # 播放引擎选择与 libmpv/mpv 路线（第一阶段）
 
-> 结论先行：第一阶段采用 **HTML5 `<video>` + hls.js + `PlaybackEngine` 抽象**跑通真实 CMS 的 HLS/MP4 播放；libmpv 路线已完成调研，并在本机尝试实际安装 mpv 验证外部进程能力（见下文），但**未接入应用、未声称支持 MKV/ASS**。后续 libmpv 引擎将实现同一个 `PlaybackEngine` 接口。
+> 结论先行：第一阶段采用 **HTML5 `<video>` + hls.js + `PlaybackEngine` 抽象**跑通真实 CMS 的 HLS/MP4 播放；libmpv 路线已完成调研，并在本机尝试实际安装 mpv 验证外部进程能力（见下文），但**未接入应用**。夸克网盘的 H.264/AAC MKV 现由主进程 FFmpeg 无损转封装为 fMP4，再经 MSE 播放（见 2026-12-23 更新）；ASS/SSA 字幕仍未渲染。后续 libmpv 引擎将实现同一个 `PlaybackEngine` 接口。
 
 ## 1. PlaybackEngine 抽象
 
@@ -29,7 +29,7 @@ interface PlaybackEngine {
 }
 ```
 
-`PlaybackSnapshot.state`：`idle / loading / ready / playing / paused / buffering / ended / error`，错误信息会带上具体原因与当前引擎限制。`PlaybackEngineCapabilities` 明确声明可用格式与不可用原因；`PLANNED_MPV_CAPABILITIES` 目前 `available: false`，界面只展示“尚未接入”，不会将 MKV/ASS 标记为可播放。
+`PlaybackSnapshot.state`：`idle / loading / ready / playing / paused / buffering / ended / error`，错误信息会带上具体原因与当前引擎限制。`PlaybackEngineCapabilities` 明确声明可用格式与不可用原因；`PLANNED_MPV_CAPABILITIES` 目前 `available: false`，界面只展示“尚未接入”，不会把其他 MKV 编码或 ASS/SSA 字幕标记为已支持。
 
 ## 2. 第一阶段实现：Html5PlaybackEngine
 
@@ -40,7 +40,7 @@ interface PlaybackEngine {
 - **HTTP-FLV**：`mpegts.js` 转封装到 MSE（2026-12-22 加入，见文末「后续更新」）。
 - 已接入：播放/暂停、进度 seek、快退/快进 10s、上一集/下一集、音量/静音、倍速、重试、全屏、状态覆盖层、错误原因。
 - HLS 致命错误映射：网络错误、解码错误（一次 `recoverMediaError` 尝试）、密钥错误；媒体错误码 4 明确提示“可能是 MKV/ASS 或 Chromium 不支持的编码/容器，后续需 libmpv 引擎支持”。
-- **明确限制**：MKV / AVI / RMVB / TS / WebM 等容器在 `MediaURLResolver` 阶段即判定为不支持并禁用选集按钮；FLV 自 2026-12-22 起已支持（HTTP-FLV，见文末）；ASS/SSA 等字幕渲染、iframe/HTML 播放页也不支持。
+- **明确限制**：AVI / RMVB / TS / WebM 等容器在 `MediaURLResolver` 阶段即判定为不支持并禁用选集按钮；FLV 自 2026-12-22 起已支持（HTTP-FLV，见文末）；夸克网盘 H.264/AAC MKV 自 2026-12-23 起支持无损转封装，其他来源或编码的 MKV 仍不支持；ASS/SSA 等字幕渲染、iframe/HTML 播放页也不支持。
 
 ## 3. libmpv / mpv 路线调研
 
@@ -69,7 +69,7 @@ npm 现状补充：`node-mpv`（1.5.0）与 `mpv`（2.0.3）均为外部进程 J
 
 1. 在 main 进程实现 `MpvPlaybackService`，检测/定位随包或用户配置的 `mpv` / `libmpv`，只通过白名单 IPC 暴露 `load/play/pause/seek/setProperty/observe`。
 2. Windows 优先评估 `--wid` 嵌入 + 独立 mpv 进程（改动小）；macOS 评估 N-API addon + `mpv_render_context`（Metal/OpenGL），或先提供受控独立窗口作为过渡并明确标注“外部窗口模式”。
-3. 新增 `MpvPlaybackEngine implements PlaybackEngine`，扩展 `PlaybackSnapshot`（音轨、字幕轨、缓冲、硬件解码信息）与 `PlaybackLoadRequest`（外挂字幕、headers）；在 UI 中按 engine capability 解锁 MKV/ASS/FLV 等格式。
+3. 新增 `MpvPlaybackEngine implements PlaybackEngine`，扩展 `PlaybackSnapshot`（音轨、字幕轨、缓冲、硬件解码信息）与 `PlaybackLoadRequest`（外挂字幕、headers）；在 UI 中按 engine capability 解锁其他 MKV 编码、ASS/SSA 字幕等格式。
 4. 分发前核对 libmpv/mpv 的 GPL/LGPL 许可与第三方声明，并为 macOS/Windows 增加对应的 CI 打包验证。
 
 ### 验证记录补充（2026-12-21）
@@ -81,5 +81,15 @@ npm 现状补充：`node-mpv`（1.5.0）与 `mpv`（2.0.3）均为外部进程 J
 
 - `Html5PlaybackEngine` 新增 HTTP-FLV：`mpegts.js 1.8.2`（Apache-2.0）把 FLV 转封装后送入 MSE；`src/core/media.ts` 把 `.flv` 分类为可播放格式，能力声明为 `formats: ['mp4', 'm3u8', 'flv']`。
 - 新增直播流模式（`PlaybackLoadRequest.isLive`）：直播时 seek、快进快退、倍速为 no-op；播放器隐藏进度条并提供换线与刷新；临时播放地址只在 renderer 内存中保存。
-- 未变：MKV/AVI/RMVB/TS/WebM、ASS/SSA 字幕、iframe/HTML 播放页仍不支持；libmpv 未接入。
+- 未变：AVI/RMVB/TS/WebM、ASS/SSA 字幕、iframe/HTML 播放页仍不支持；夸克网盘以外的 MKV 仍不支持；libmpv 未接入。
 - 依据提交 `c16552f`；实测证据与已知限制见 [`README.md` 的「虎牙直播」](../README.md) 和 [`docs/research/huya-live-cdn-and-football-sources.md`](../../docs/research/huya-live-cdn-and-football-sources.md)。
+
+## 后续更新（2026-12-23）：夸克 MKV 无损转封装
+
+- `MediaRemuxService` 仅对夸克网盘的 Matroska/MKV 启用：主进程通过 FFprobe 识别时长和流，FFmpeg 以 `-c copy` 输出 fMP4；不重编码、不改变原始画质或音质。
+- 支持首路 H.264 视频，以及首路兼容的 AAC/MP3 音频。HEVC、AV1、AC-3、DTS 等不能仅靠无损转封装在 Chromium 播放的组合会明确报错，不会静默转码或丢弃全部音频。
+- renderer 的 `RemuxedMp4Transport` 把 fMP4 追加到 MSE。seek 从目标时间重新启动 stream-copy，并通过 `SourceBuffer.timestampOffset` 恢复完整时间轴；不会为了拖动进度先下载完整原文件。
+- 凭据只在主进程使用，FFmpeg 仅接触不含媒体凭据的随机本地票据 URL；跨域重定向移除 Cookie、Authorization、Origin、Referer 等敏感头。切换选集、销毁 renderer 或清理临时文件时撤销票据并终止相关进程。
+- 当前只映射首路视频和首路兼容音频；ASS/SSA/内嵌字幕不会显示，也没有多音轨选择。界面明确展示这些限制。
+- 随包分发锁定版本的 FFmpeg/FFprobe 二进制，不提供播放时下载；打包拆包路径与 GPL/第三方声明见 `build/ffmpeg-notices.md`。
+- `npm run verify:mkv-remux` 使用真实 Electron/Chromium、真实 FFprobe/FFmpeg 和本地生成的 90 秒 H.264 High + AAC + ASS MKV，检查实际解码帧、播放进度、有界预读、45 秒 seek、90 秒时长保持及票据/进程/网络回收。该测试不是原始 JOJO 文件播放证明；原始媒体上游 HTTP 412 属于独立访问阻塞，不能用预览片代替原画成功证据。

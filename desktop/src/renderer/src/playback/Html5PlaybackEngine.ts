@@ -16,6 +16,7 @@ import Hls, { ErrorData as HlsErrorData, Events as HlsEvents } from 'hls.js'
 import { readBufferedRanges } from '../../../core/bufferedRanges'
 import mpegts from 'mpegts.js'
 import type { MediaFormat } from '../../../core/media'
+import { RemuxedMp4Transport } from './RemuxedMp4Transport'
 import { clampForwardBufferSeconds } from '../../../core/playbackHistory'
 import {
   PlaybackEngine,
@@ -80,6 +81,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   private video: HTMLVideoElement | null = null
   private hls: Hls | null = null
   private flvPlayer: mpegts.Player | null = null
+  private remux: RemuxedMp4Transport | null = null
   private listeners = new Set<(snapshot: PlaybackSnapshot) => void>()
   private currentRequest: PlaybackLoadRequest | null = null
   private pendingSeek: number | null = null
@@ -116,10 +118,11 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       engineId: this.id,
       label: this.label,
       available: true,
-      directFormats: ['MP4', 'M4V', 'MOV', 'M3U8', 'FLV'],
+      directFormats: ['MP4', 'M4V', 'MOV', 'M3U8', 'FLV', 'MKV'],
       notes: [
         '支持 Chromium 可解码的 MP4、HLS（M3U8）与 HTTP-FLV 直播/点播流',
-        'MKV/ASS/AVI 等容器与字幕渲染不在当前引擎能力内，后续由 libmpv 引擎承载',
+        '夸克 MKV 中的 H.264/AAC 经主进程 FFmpeg 无损转封装为 fMP4，不重新编码',
+        'MKV 内嵌 ASS/SSA 字幕与额外音轨暂不显示；其他编码仍需原生播放引擎',
         'iframe/HTML 播放页不支持'
       ]
     }
@@ -176,7 +179,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     video.addEventListener('ratechange', update)
     video.addEventListener('volumechange', update)
     video.addEventListener('error', () => {
-      if (this.hls || this.flvPlayer) return // hls.js / mpegts.js report through their own error events
+      if (this.hls || this.flvPlayer || this.remux) return // MSE transports report their own detailed errors
       this.fail(describeMediaError(video.error))
     })
 
@@ -206,6 +209,10 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   }
 
   private destroyTransports(): void {
+    if (this.remux) {
+      this.remux.destroy()
+      this.remux = null
+    }
     if (this.hls) {
       try {
         this.hls.destroy()
@@ -297,6 +304,40 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       video.load()
     } catch {
       // ignore
+    }
+
+    if (format.kind === 'remux') {
+      this.pendingSeek = null
+      const remux = new RemuxedMp4Transport(video, request.url, {
+        onReady: () => {
+          if (this.remux !== remux) return
+          if (this.state === 'loading' || this.state === 'buffering') this.state = 'ready'
+          this.emit()
+        },
+        onError: (message) => {
+          if (this.remux === remux) this.fail(message)
+        }
+      })
+      this.remux = remux
+      remux.setForwardBufferSeconds(this.forwardBufferSeconds)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          remux.load(startPosition, false),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => {
+              if (this.remux !== remux) return
+              this.destroyTransports()
+              const error = new Error('MKV 媒体探测或首段加载超时，请检查网络后重试')
+              this.fail(error.message)
+              reject(error)
+            }, 60_000)
+          })
+        ])
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+      return
     }
 
     if (format.kind === 'flv') {
@@ -500,6 +541,13 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined
     let target = Math.max(0, seconds)
     if (duration !== undefined) target = Math.min(duration, target)
+    if (this.remux) {
+      const resume = !video.paused && !video.ended
+      this.state = 'buffering'
+      this.emit()
+      this.remux.seek(target, resume)
+      return
+    }
     try {
       video.currentTime = target
     } catch {
@@ -529,6 +577,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   setForwardBufferSeconds(seconds: number): void {
     this.forwardBufferSeconds = clampForwardBufferSeconds(seconds)
     if (this.hls) this.hls.config.maxBufferLength = this.forwardBufferSeconds
+    this.remux?.setForwardBufferSeconds(this.forwardBufferSeconds)
   }
 
   setRate(rate: number): void {
