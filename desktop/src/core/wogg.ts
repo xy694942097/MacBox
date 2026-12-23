@@ -5,7 +5,8 @@
  * checks (e.g. Cloudflare challenges).
  */
 
-import type { CMSPlaySource, CMSPage, CMSVideoDetail, CMSVideoSummary } from './cmsModels'
+import type { CMSPage, CMSVideoSummary } from './cmsModels'
+import type { ResourceDetail, ResourceEpisode, ResourcePlaySource } from './resourceDetail'
 import { CMSError } from './cmsModels'
 import { htmlToPlain } from './htmlText'
 import { decodeTextBytes } from './jsonValue'
@@ -81,7 +82,7 @@ export class WoggNotImplementedError extends Error {
 export interface WoggService {
   search(keyword: string): Promise<CMSPage>
   fetchRawDetail(videoID: string): Promise<WoggRawDetail>
-  fetchDetail(videoID: string): Promise<CMSVideoDetail>
+  fetchDetail(videoID: string): Promise<ResourceDetail>
   resolvePlayback(
     file: CloudDriveShareFile,
     shareID: string,
@@ -98,7 +99,7 @@ export class PlaceholderWoggService implements WoggService {
   async fetchRawDetail(_videoID: string): Promise<WoggRawDetail> {
     throw new WoggNotImplementedError()
   }
-  async fetchDetail(_videoID: string): Promise<CMSVideoDetail> {
+  async fetchDetail(_videoID: string): Promise<ResourceDetail> {
     throw new WoggNotImplementedError()
   }
   async resolvePlayback(
@@ -506,8 +507,8 @@ function pathWithoutExtension(fileName: string): string {
   return dot > slash && dot > 0 ? fileName.slice(0, dot) : fileName
 }
 
-function cmsVideoDetailFromRaw(raw: WoggRawDetail, sources: CMSPlaySource[]): CMSVideoDetail {
-  const detail: CMSVideoDetail = { summary: raw.summary, playSources: sources }
+function resourceDetailFromWoggRaw(raw: WoggRawDetail, sources: ResourcePlaySource[]): ResourceDetail {
+  const detail: ResourceDetail = { summary: raw.summary, playSources: sources }
   if (raw.content !== undefined) detail.content = raw.content
   if (raw.director !== undefined) detail.director = raw.director
   if (raw.actors !== undefined) detail.actors = raw.actors
@@ -609,7 +610,7 @@ export class WoggClient implements WoggService {
     return WoggHTMLParser.parseDetail(html, this.baseURL, id)
   }
 
-  async fetchDetail(videoID: string): Promise<CMSVideoDetail> {
+  async fetchDetail(videoID: string): Promise<ResourceDetail> {
     const raw = await this.fetchRawDetail(videoID)
     const providers: Array<{
       kind: CloudDriveProviderKind
@@ -619,7 +620,7 @@ export class WoggClient implements WoggService {
       { kind: 'aliyun', client: this.aliyun },
       { kind: 'uc', client: this.uc }
     ]
-    const sources: CMSPlaySource[] = []
+    const sources: ResourcePlaySource[] = []
     const failures: string[] = []
     for (const provider of providers) {
       const displayName = CLOUD_DRIVE_PROVIDER_DISPLAY_NAMES[provider.kind]
@@ -669,16 +670,16 @@ export class WoggClient implements WoggService {
         throw new CMSError('emptyDetail', `未能解析云盘分享：${failures[0]}`)
       }
     }
-    return cmsVideoDetailFromRaw(raw, sources)
+    return resourceDetailFromWoggRaw(raw, sources)
   }
 
   private makeEpisodes(
     listing: { files: CloudDriveShareFile[] },
     shareID: string,
     passcode: string
-  ): CMSPlaySource['episodes'] {
+  ): ResourceEpisode[] {
     const usedTitles = new Map<string, number>()
-    const episodes: CMSPlaySource['episodes'] = []
+    const episodes: ResourceEpisode[] = []
     const files = [...listing.files].sort((lhs, rhs) =>
       naturalCompare(lhs.relativePath, rhs.relativePath)
     )
@@ -765,4 +766,4 @@ export class WoggClient implements WoggService {
   }
 }
 
-export type { CMSPlaySource }
+export type { CMSPlaySource } from './cmsModels'
