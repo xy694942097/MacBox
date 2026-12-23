@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   classifyDiagnostic,
+  classifyPlaybackStartFailure,
   sanitizeDiagnostic,
   summarizeAuditResults
 } from '../scripts/source-audit-lib.mjs'
@@ -40,6 +41,20 @@ describe('source audit diagnostics', () => {
     expect(classifyDiagnostic('fetch failed ENOTFOUND')).toMatchObject({ code: 'network-error' })
     expect(classifyDiagnostic('Unexpected token in JSON response')).toMatchObject({ code: 'parse-or-contract-failure' })
     expect(classifyDiagnostic('需要先登录云盘')).toMatchObject({ code: 'auth-required-or-not-verified' })
+  })
+
+  it('prioritizes the observed media HTTP status over generic playback engine errors', () => {
+    const diagnostic = classifyPlaybackStartFailure(
+      new Error('视频格式不支持或服务器返回 HTTP 500'),
+      [{ status: 200, resourceType: 'xhr' }, { status: 403, resourceType: 'media' }]
+    )
+    expect(diagnostic).toMatchObject({
+      code: 'access-restricted',
+      signature: 'access-restricted:http-403',
+      httpStatus: 403
+    })
+    expect(classifyPlaybackStartFailure(new Error('HTML5 unsupported'), []))
+      .toMatchObject({ code: 'upstream-unsupported' })
   })
 
   it('bounds diagnostic length and removes control characters', () => {
