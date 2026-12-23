@@ -8,7 +8,7 @@
  * Selections contain source IDs and are always constrained to one warehouse.
  */
 
-import type { CMSPage, CMSVideoSummary } from './cmsModels'
+import type { CatalogPage, CatalogResourceSummary } from './catalog'
 import type { SearchScopeMode, SiteSelectionMode } from './sourceLibrary'
 
 export const SCOPED_SEARCH_CONCURRENCY = 4
@@ -39,7 +39,7 @@ export interface ScopedSearchTarget {
   repositoryName: string
 }
 
-export interface ScopedSearchVideo extends CMSVideoSummary {
+export interface ScopedSearchVideo extends CatalogResourceSummary {
   searchKey: string
   sourceId: string
   sourceName: string
@@ -54,7 +54,7 @@ export interface ScopedSearchFailure {
   message: string
 }
 
-export interface ScopedSearchResult extends CMSPage<ScopedSearchVideo> {
+export interface ScopedSearchResult extends CatalogPage<ScopedSearchVideo> {
   failures: ScopedSearchFailure[]
   searchedRepositoryCount: number
 }
@@ -178,7 +178,7 @@ export async function aggregateScopedSearch(options: {
   keyword: string
   page: number
   signal: AbortSignal
-  search: (target: ScopedSearchTarget, signal: AbortSignal) => Promise<CMSPage>
+  search: (target: ScopedSearchTarget, signal: AbortSignal) => Promise<CatalogPage>
   concurrency?: number
   repositoryTimeoutMs?: number
 }): Promise<ScopedSearchResult> {
@@ -190,7 +190,7 @@ export async function aggregateScopedSearch(options: {
     concurrency = SCOPED_SEARCH_CONCURRENCY,
     repositoryTimeoutMs = SCOPED_SEARCH_REPOSITORY_TIMEOUT_MS
   } = options
-  const pages: Array<CMSPage | undefined> = Array.from({ length: targets.length })
+  const pages: Array<CatalogPage | undefined> = Array.from({ length: targets.length })
   const failures: ScopedSearchFailure[] = []
   let cursor = 0
 
