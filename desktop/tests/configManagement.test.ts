@@ -90,14 +90,15 @@ describe('configuration catalog management', () => {
     const jsSite = initial.sites.find((site) => site.name === '公开 JS')!
     expect(jsSite.spiderEnabled).toBe(false)
     expect(jsSite.capabilities).toMatchObject({
-      operations: { browse: 'runtime-dependent', search: 'runtime-dependent' },
-      requiresSpiderAuthorization: true
+      operations: { browse: 'runtime-dependent', search: 'runtime-dependent' }
     })
     expect(store.scopedSearchInputs().repositories.find((source) => source.id === jsSite.id)).toMatchObject({
-      searchable: true,
-      isSupported: false
+      searchAvailable: false
     })
     await store.setSpiderEnabled(jsSite.id, true)
+    expect(store.scopedSearchInputs().repositories.find((source) => source.id === jsSite.id)).toMatchObject({
+      searchAvailable: true
+    })
     await store.selectSite(jsSite.id)
 
     const persisted = JSON.parse(

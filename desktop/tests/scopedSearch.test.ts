@@ -19,11 +19,11 @@ const sources: SearchSourceInput[] = [
 ]
 
 const repositories: SearchRepositoryInput[] = [
-  { id: 'repo-a1', configId: 'source-a', name: '甲一源', searchable: true, isSupported: true },
-  { id: 'repo-a2', configId: 'source-a-child', name: '甲二源', searchable: true, isSupported: true },
-  { id: 'repo-a-off', configId: 'source-a', name: '不可搜索源', searchable: false, isSupported: true },
-  { id: 'repo-a-unsupported', configId: 'source-a', name: '不支持源', searchable: true, isSupported: false },
-  { id: 'repo-b1', configId: 'source-b', name: '乙一源', searchable: true, isSupported: true }
+  { id: 'repo-a1', configId: 'source-a', name: '甲一源', searchAvailable: true },
+  { id: 'repo-a2', configId: 'source-a-child', name: '甲二源', searchAvailable: true },
+  { id: 'repo-a-off', configId: 'source-a', name: '不可搜索源', searchAvailable: false },
+  { id: 'repo-a-unsupported', configId: 'source-a', name: '不支持源', searchAvailable: false },
+  { id: 'repo-b1', configId: 'source-b', name: '乙一源', searchAvailable: true }
 ]
 
 function targets(ids: string[], currentConfigId = 'source-a'): ScopedSearchTarget[] {

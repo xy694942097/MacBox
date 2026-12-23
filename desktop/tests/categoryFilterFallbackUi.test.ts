@@ -14,6 +14,12 @@ function renderBrowse(
   categoryFilterUnsupported: boolean,
   kind: 'appleCMSJSON' | 'huyaLive' = 'appleCMSJSON'
 ): string {
+  const source = {
+    searchable: true,
+    quickSearch: false,
+    filterable: true,
+    compatibility: { kind, baseURL: 'https://cms.example.com/api/' }
+  }
   const site: SiteView = {
     id: 'site-a',
     configId: 'config-a',
@@ -21,16 +27,8 @@ function renderBrowse(
     key: 'site-a',
     name: '测试源',
     api: 'https://cms.example.com/api/',
-    searchable: true,
-    quickSearch: false,
-    filterable: true,
-    compatibility: { kind, baseURL: 'https://cms.example.com/api/' },
-    capabilities: deriveSourceCapabilities({
-      searchable: true,
-      quickSearch: false,
-      filterable: true,
-      compatibility: { kind, baseURL: 'https://cms.example.com/api/' }
-    })
+    ...source,
+    capabilities: deriveSourceCapabilities(source)
   }
   return renderToStaticMarkup(createElement(BrowseView, {
     site,
