@@ -914,6 +914,15 @@ export default function App(): JSX.Element {
             <BrowseView
               site={selectedSite}
               categories={browse.categories}
+              categoriesError={browse.categoriesError}
+              categoriesSupported={browse.categoriesSupported}
+              onRetryCategories={browse.retryCategories}
+              homeListUnavailable={browse.homeListUnavailable}
+              latestSupported={browse.latestSupported}
+              canSearchCurrentSite={browse.canSearchCurrentSite}
+              searchHistory={bootstrap.searchHistory.map((entry) => entry.keyword)}
+              onFocusSearch={() => searchInputRef.current?.focus()}
+              onSearch={browse.selectKeyword}
               selectedCategoryId={browse.selectedCategoryId}
               categoryFilterUnsupported={browse.categoryFilterUnsupported}
               onSelectCategory={browse.selectCategory}
@@ -921,6 +930,7 @@ export default function App(): JSX.Element {
               keyword={browse.searchKeyword}
               loading={browse.listLoading}
               error={browse.listError}
+              onRetryList={browse.retryList}
               onOpenDetail={(summary, repositoryId) => void openDetail(summary, repositoryId)}
               onPageChange={browse.changePage}
               onSetSpiderEnabled={(id, enabled) => void handleSetSpiderEnabled(id, enabled)}

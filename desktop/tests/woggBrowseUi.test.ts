@@ -27,6 +27,15 @@ describe('BrowseView Wogg discovery', () => {
     const markup = renderToStaticMarkup(createElement(BrowseView, {
       site,
       categories: [{ id: '1', name: '玩偶电影' }, { id: '2', name: '玩偶剧集' }],
+      categoriesError: undefined,
+      categoriesSupported: true,
+      onRetryCategories: () => undefined,
+      homeListUnavailable: false,
+      latestSupported: true,
+      canSearchCurrentSite: true,
+      searchHistory: [],
+      onFocusSearch: () => undefined,
+      onSearch: () => undefined,
       selectedCategoryId: '',
       categoryFilterUnsupported: false,
       onSelectCategory: () => undefined,
@@ -37,6 +46,7 @@ describe('BrowseView Wogg discovery', () => {
       },
       keyword: '',
       loading: false,
+      onRetryList: () => undefined,
       onOpenDetail: () => undefined,
       onPageChange: () => undefined,
       onSetSpiderEnabled: () => undefined
