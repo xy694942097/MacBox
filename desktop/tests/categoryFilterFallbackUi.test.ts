@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { deriveSourceCapabilities } from '../src/core/sourceCapabilities'
 import { BrowseView } from '../src/renderer/src/components/BrowseView'
 import type { SiteView } from '../src/shared/ipc'
 
@@ -23,7 +24,13 @@ function renderBrowse(
     searchable: true,
     quickSearch: false,
     filterable: true,
-    compatibility: { kind, baseURL: 'https://cms.example.com/api/' }
+    compatibility: { kind, baseURL: 'https://cms.example.com/api/' },
+    capabilities: deriveSourceCapabilities({
+      searchable: true,
+      quickSearch: false,
+      filterable: true,
+      compatibility: { kind, baseURL: 'https://cms.example.com/api/' }
+    })
   }
   return renderToStaticMarkup(createElement(BrowseView, {
     site,

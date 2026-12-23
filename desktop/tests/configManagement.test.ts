@@ -89,6 +89,14 @@ describe('configuration catalog management', () => {
     const rootID = initial.configs[0].id
     const jsSite = initial.sites.find((site) => site.name === '公开 JS')!
     expect(jsSite.spiderEnabled).toBe(false)
+    expect(jsSite.capabilities).toMatchObject({
+      operations: { browse: 'runtime-dependent', search: 'runtime-dependent' },
+      requiresSpiderAuthorization: true
+    })
+    expect(store.scopedSearchInputs().repositories.find((source) => source.id === jsSite.id)).toMatchObject({
+      searchable: true,
+      isSupported: false
+    })
     await store.setSpiderEnabled(jsSite.id, true)
     await store.selectSite(jsSite.id)
 
@@ -98,6 +106,9 @@ describe('configuration catalog management', () => {
     expect(persisted.version).toBe(1)
     expect(persisted.configs).toHaveLength(3)
     expect(persisted.configs[0].rawContent).toContain('远程目录')
+    for (const config of persisted.configs) {
+      for (const site of config.sites) expect(site).not.toHaveProperty('capabilities')
+    }
     expect(persisted.preferences?.enabledSpiderSiteIds).toEqual([jsSite.id])
 
     const restored = new StateStore(factory)

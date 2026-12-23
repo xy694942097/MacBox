@@ -24,6 +24,7 @@ import { Icon } from './components/Icon'
 import type { SettingsCategory } from '../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from './utils'
 import { compatibilityBadgeText, requiresSpiderAuthorization } from '../../core/tvbox'
+import { sourceOperationAvailable } from '../../core/sourceCapabilities'
 
 type ViewName = 'browse' | 'detail' | 'player'
 
@@ -98,9 +99,7 @@ export default function App(): JSX.Element {
         id: site.id,
         configId: site.configId,
         name: site.name,
-        // The native Huya adapter implements public room search itself, so the
-        // rule's own `searchable` flag (the drpy2 rule has no search) does not hide it.
-        searchable: site.searchable || site.compatibility.kind === 'huyaLive',
+        searchable: site.capabilities.operations.search !== 'unsupported',
         isSupported:
           site.compatibility.kind !== 'unsupported' &&
           (!requiresSpiderAuthorization(site.compatibility) || site.spiderEnabled === true)
@@ -257,9 +256,11 @@ export default function App(): JSX.Element {
     selectedSite?.compatibility.kind === 'appleCMSJSON' ? selectedSite.compatibility.baseURL : ''
 
   const canBrowse =
-    siteKind === 'appleCMSJSON' ||
-    siteKind === 'huyaLive' ||
-    (selectedSite !== undefined && requiresSpiderAuthorization(selectedSite.compatibility) && selectedSite.spiderEnabled === true)
+    selectedSite !== undefined &&
+    sourceOperationAvailable(
+      selectedSite.capabilities.operations.browse,
+      selectedSite.spiderEnabled === true
+    )
   useEffect(() => {
     if (!siteId || !canBrowse) {
       setCategories([])
