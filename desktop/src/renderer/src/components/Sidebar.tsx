@@ -54,6 +54,23 @@ function siteStatusLabel(site: SiteView): string {
   }
 }
 
+export function SiteKindHelp({ site }: { site: Pick<SiteView, 'key' | 'name' | 'compatibility'> }): JSX.Element {
+  const label = compatibilityBadgeText(site.compatibility)
+  const tooltip = `源类型：${label}\n${compatibilitySummaryText(site.compatibility)}`
+  return (
+    <span
+      className="site-kind-help"
+      role="img"
+      title={tooltip}
+      aria-label={tooltip}
+      data-testid={`site-kind-help-${site.key || site.name}`}
+      data-source-kind={site.compatibility.kind}
+    >
+      <Icon name="help" size={12} />
+    </span>
+  )
+}
+
 function groupVisibleKey(group: SidebarSiteGroup): string {
   return group.configName.trim() === '' ? group.configId.slice(0, 10) : group.configName
 }
@@ -538,6 +555,7 @@ export function Sidebar({
                             >
                               {site.compatibility.kind === 'jsSpider' && !site.spiderEnabled ? 'JS 待启用' : compatibilityBadgeText(site.compatibility)}
                             </span>
+                            <SiteKindHelp site={site} />
                           </button>
                           <div className="site-row-actions">
                             {site.compatibility.kind === 'jsSpider' && (

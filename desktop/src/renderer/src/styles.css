@@ -843,10 +843,28 @@ button:disabled {
   border: none;
 }
 
+.site-kind-help {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: -2px -2px -2px -3px;
+  color: var(--text-tertiary);
+  cursor: help;
+}
+
+.site-kind-help:hover {
+  color: var(--accent);
+}
+
 .site-row-actions {
   position: absolute;
   top: 50%;
-  right: 5px;
+  right: 25px;
   transform: translateY(-50%);
   display: flex;
   align-items: center;
