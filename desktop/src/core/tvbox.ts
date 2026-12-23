@@ -634,16 +634,84 @@ export function invalidConfigJSONError(text: string, error: unknown): TVBoxConfi
 }
 
 export function parseTVBoxConfigText(jsonString: string): TVBoxConfig {
-  const cleaned = normalizeConfigText(jsonString)
-  const trimmed = cleaned.trim()
-  if (trimmed === '') throw new TVBoxConfigError('emptyContent')
-  let value: JsonValue
-  try {
-    value = JSON.parse(trimmed) as JsonValue
-  } catch (error) {
-    throw invalidConfigJSONError(trimmed, error)
+  return parseJsonValue(parseConfigJSONValue(normalizeConfigText(jsonString)))
+}
+
+const JSON_WHITESPACE = new Set([0x20, 0x09, 0x0a, 0x0d])
+
+function isJsonWhitespace(code: number | undefined): boolean {
+  return code !== undefined && JSON_WHITESPACE.has(code)
+}
+
+/**
+ * Rewrites the two departures from strict JSON that shared TVBox configs contain in
+ * practice and that the common reference clients (FongMi/TV, Box) also accept:
+ *   - a raw control character such as a line break or tab inside a string literal,
+ *     written as its \u escape;
+ *   - a comma directly before a closing bracket (`[1, 2,]`), which is dropped;
+ *   - the escape `\'` inside a string, read as a literal apostrophe. It is never valid
+ *     JSON, so no valid text can contain it.
+ *
+ * It is a single pass that only looks at string boundaries, so it cannot change the
+ * meaning of a value, drop content or join documents. The result is always handed
+ * back to the strict JSON parser, which decides whether it is now valid.
+ */
+export function relaxConfigJSONText(text: string): string {
+  let out = ''
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (code === 92) {
+        if (text.charCodeAt(i + 1) === 39) {
+          out += "'"
+          i += 1
+          continue
+        }
+        escaped = true
+      } else if (code === 34) {
+        inString = false
+      } else if (code < 0x20) {
+        out += `\\u${code.toString(16).padStart(4, '0')}`
+        continue
+      }
+      out += text[i]
+      continue
+    }
+    if (code === 34) {
+      inString = true
+    } else if (code === 44) {
+      let next = i + 1
+      while (isJsonWhitespace(text.charCodeAt(next))) next += 1
+      if (text.charCodeAt(next) === 0x5d) continue
+    }
+    out += text[i]
   }
-  return parseJsonValue(value)
+  return out
+}
+
+/**
+ * Parses config text as JSON. A normal configuration is parsed by the strict parser
+ * exactly as before. Only when that fails is the text retried once after
+ * relaxConfigJSONText(). Anything else (unquoted text, an invalid escape, content
+ * after the top-level value, ...) stays a real error: the error of the original text
+ * is reported, so a failure never depends on the retry.
+ */
+export function parseConfigJSONValue(cleanedText: string): JsonValue {
+  const trimmed = cleanedText.trim()
+  if (trimmed === '') throw new TVBoxConfigError('emptyContent')
+  try {
+    return JSON.parse(trimmed) as JsonValue
+  } catch (error) {
+    try {
+      return JSON.parse(relaxConfigJSONText(trimmed)) as JsonValue
+    } catch {
+      throw invalidConfigJSONError(trimmed, error)
+    }
+  }
 }
 
 export function parseTVBoxConfigBytes(bytes: Uint8Array): TVBoxConfig {

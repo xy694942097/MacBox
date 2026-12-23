@@ -12,8 +12,8 @@ import {
   TVBoxConfig,
   TVBoxConfigError,
   decodeConfigTextFromBytes,
-  invalidConfigJSONError,
   normalizeConfigText,
+  parseConfigJSONValue,
   parseTVBoxConfigJSON
 } from './tvbox'
 
@@ -372,16 +372,7 @@ export function parseConfigDocumentJSON(json: JsonValue, baseURL?: string): Conf
 }
 
 export function parseConfigDocumentText(jsonString: string, baseURL?: string): ConfigDocument {
-  const cleaned = normalizeConfigText(jsonString)
-  const trimmed = cleaned.trim()
-  if (trimmed === '') throw new TVBoxConfigError('emptyContent')
-  let value: JsonValue
-  try {
-    value = JSON.parse(trimmed) as JsonValue
-  } catch (error) {
-    throw invalidConfigJSONError(trimmed, error)
-  }
-  return parseConfigDocumentJSON(value, baseURL)
+  return parseConfigDocumentJSON(parseConfigJSONValue(normalizeConfigText(jsonString)), baseURL)
 }
 
 export function parseConfigDocumentBytes(bytes: Uint8Array, baseURL?: string): ConfigDocument {
