@@ -1,4 +1,5 @@
-import type { CMSCategory, CMSPage, CMSPlaySource, CMSVideoDetail, CMSVideoSummary } from './cmsModels'
+import type { CMSCategory, CMSPage, CMSVideoSummary } from './cmsModels'
+import type { ResourceDetail, ResourcePlaySource } from './resourceDetail'
 import { buildHttpRequest, type HttpClient } from './http'
 import {
   asArray, asObject, decodeUtf8, getBool, getInt, getNonEmptyString, looseString, type JsonObject
@@ -244,9 +245,9 @@ export class HuyaClient {
     }
   }
 
-  async fetchDetail(id: string): Promise<CMSVideoDetail> {
+  async fetchDetail(id: string): Promise<ResourceDetail> {
     const { info, flv, hls } = await this.room(id)
-    const playSources: CMSPlaySource[] = []
+    const playSources: ResourcePlaySource[] = []
     // HLS first: measured public FLV URLs end their chunked response after roughly
     // half a second, so only HLS sustains a live session without re-resolving.
     if (hls.length > 0) {

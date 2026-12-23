@@ -1,4 +1,4 @@
-import type { CMSCategory, CMSPage, CMSVideoDetail, SiteCompatibility } from '../core'
+import type { CMSCategory, CMSPage, ResourceDetail, SiteCompatibility } from '../core'
 import { huyaCategories } from '../core/huya'
 import type { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import type { CMSCache } from './cmsCache'
@@ -28,7 +28,7 @@ export interface SourceAdapter {
   categories(siteId: string): Promise<CMSCategory[]>
   videos(query: SourceVideosQuery): Promise<CMSPage>
   search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage>
-  detail(query: SourceDetailQuery): Promise<CMSVideoDetail>
+  detail(query: SourceDetailQuery): Promise<ResourceDetail>
 }
 
 export interface SourceAdapterDependencies {
@@ -96,7 +96,7 @@ class AppleCMSAdapter implements SourceAdapter {
     )
   }
 
-  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+  async detail(query: SourceDetailQuery): Promise<ResourceDetail> {
     const videoId = requireString(query.videoId, '影片 ID', 200)
     const baseURL = this.deps.locator.resolveAppleCMSBaseURL(query.siteId)
     return cacheThenLoad(
@@ -127,7 +127,7 @@ class HuyaLiveAdapter implements SourceAdapter {
     return this.services.huya.search(keyword, page)
   }
 
-  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+  async detail(query: SourceDetailQuery): Promise<ResourceDetail> {
     const videoId = requireString(query.videoId, '影片 ID', 200)
     return this.services.huya.fetchDetail(videoId)
   }
@@ -153,7 +153,7 @@ class WoggCloudAdapter implements SourceAdapter {
       : this.services.wogg.search(keyword, signal)
   }
 
-  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+  async detail(query: SourceDetailQuery): Promise<ResourceDetail> {
     const videoId = requireString(query.videoId, '影片 ID', 200)
     return this.services.wogg.fetchDetail(videoId)
   }
@@ -208,7 +208,7 @@ class JSSpiderAdapter implements SourceAdapter {
     )
   }
 
-  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+  async detail(query: SourceDetailQuery): Promise<ResourceDetail> {
     const videoId = requireString(query.videoId, '影片 ID', 200)
     const key = spiderCacheKey(query.siteId)
     return cacheThenLoad(
@@ -268,7 +268,7 @@ class AndroidSpiderAdapter implements SourceAdapter {
     )
   }
 
-  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+  async detail(query: SourceDetailQuery): Promise<ResourceDetail> {
     const videoId = requireString(query.videoId, '影片 ID', 200)
     const key = spiderCacheKey(query.siteId)
     return cacheThenLoad(

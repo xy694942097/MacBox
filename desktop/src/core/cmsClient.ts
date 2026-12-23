@@ -9,9 +9,11 @@ import {
   buildHttpRequest,
   createFetchHttpClient
 } from './http'
-import { CMSError, CMSPage, CMSCategory, CMSVideoDetail } from './cmsModels'
+import { CMSError, CMSPage, CMSCategory } from './cmsModels'
+import type { ResourceDetail } from './resourceDetail'
 import { CMSRequestBuilder } from './cmsRequestBuilder'
-import { parseCMSCategories, parseCMSDetail, parseCMSList } from './cmsParsing'
+import { parseCMSCategories, parseCMSList } from './cmsParsing'
+import { parseResourceDetail } from './resourceDetailParsing'
 import { TVBoxConfig, TVBoxConfigError } from './tvbox'
 import { ConfigDocument, MultiRepoConfigError, MultiRepoLoader } from './multiRepo'
 
@@ -73,7 +75,7 @@ export class CMSClient {
     return parseCMSList(data, baseURL)
   }
 
-  async fetchDetail(baseURL: string, videoID: string): Promise<CMSVideoDetail> {
+  async fetchDetail(baseURL: string, videoID: string): Promise<ResourceDetail> {
     const id = videoID.trim()
     if (id === '') throw new CMSError('invalidVideoID')
     let primaryURL: string
@@ -85,7 +87,7 @@ export class CMSClient {
       throw new CMSError('invalidURL', error instanceof Error ? error.message : String(error))
     }
 
-    let primaryResult: { ok: true; detail: CMSVideoDetail } | { ok: false; error: unknown }
+    let primaryResult: { ok: true; detail: ResourceDetail } | { ok: false; error: unknown }
     try {
       primaryResult = { ok: true, detail: await this.fetchDetailOnce(primaryURL, baseURL) }
     } catch (error) {
@@ -121,9 +123,9 @@ export class CMSClient {
     return await this.fetchDetailOnce(legacyURL, baseURL)
   }
 
-  private async fetchDetailOnce(url: string, baseURL: string): Promise<CMSVideoDetail> {
+  private async fetchDetailOnce(url: string, baseURL: string): Promise<ResourceDetail> {
     const data = await this.fetch(url)
-    return parseCMSDetail(data, baseURL)
+    return parseResourceDetail(data, baseURL)
   }
 
   private async fetch(url: string, signal?: AbortSignal): Promise<Uint8Array> {

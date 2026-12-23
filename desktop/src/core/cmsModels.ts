@@ -1,8 +1,12 @@
-/**
- * CMS response/list/detail models and errors.
- */
+/** CMS list models and shared response errors. Detail aliases keep IPC and persisted data compatible. */
 
 import type { MediaFormat } from './media'
+
+export type {
+  ResourceDetail as CMSVideoDetail,
+  ResourceEpisode as CMSEpisode,
+  ResourcePlaySource as CMSPlaySource
+} from './resourceDetail'
 
 export interface CMSCategory {
   id: string
@@ -17,32 +21,6 @@ export interface CMSVideoSummary {
   year?: string
   typeName?: string
   categoryId?: string
-}
-
-export interface CMSEpisode {
-  /** Zero-based position inside its play source. */
-  id: number
-  title: string
-  rawURL: string
-}
-
-export interface CMSPlaySource {
-  /** Zero-based position inside the detail's play sources. */
-  id: number
-  name: string
-  episodes: CMSEpisode[]
-}
-
-export interface CMSVideoDetail {
-  summary: CMSVideoSummary
-  content?: string
-  director?: string
-  actors?: string
-  area?: string
-  language?: string
-  score?: string
-  updatedAt?: string
-  playSources: CMSPlaySource[]
 }
 
 export interface CMSPage<T extends CMSVideoSummary = CMSVideoSummary> {
