@@ -3,6 +3,7 @@ import type { CatalogPage, SourceCategory } from '../core/catalog'
 import { huyaCategories } from '../core/huya'
 import type { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import type { JSSpiderTarget } from './jsSpider'
+import type { CspSpiderTarget } from './cspSpider'
 import type { CMSCache } from './cmsCache'
 import type {
   CatalogBrowseQuery as SourceVideosQuery,
@@ -255,15 +256,38 @@ class AndroidSpiderAdapter implements SourceAdapter {
   async videos(query: SourceVideosQuery): Promise<CatalogPage> {
     const categoryId = optionalString(query.categoryId, 200)
     const page = requirePage(query.page)
-    const key = spiderCacheKey(query.siteId)
+    const target = this.deps.locator.resolveCspSpiderTarget(query.siteId)
+    if (categoryId || page > 1) return this.loadCategoryPage(query.siteId, target, categoryId, page)
+    return this.loadHomePage(query.siteId, target)
+  }
+
+  /** CatVod spiders keep homeVideoContent() empty; open on the first real category instead. */
+  private async loadHomePage(siteId: string, target: CspSpiderTarget): Promise<CatalogPage> {
+    const key = spiderCacheKey(siteId)
+    const home = await cacheThenLoad(
+      () => this.deps.cache.getVideos(key, undefined, 1),
+      (value) => this.deps.cache.setVideos(key, undefined, 1, value),
+      () => this.deps.services.cspSpider.videos(target, undefined, 1)
+    )
+    if (home.items.length > 0) return home
+    const firstCategory = (await this.categories(siteId))[0]
+    if (!firstCategory) return home
+    const categoryPage = await this.loadCategoryPage(siteId, target, firstCategory.id, 1)
+    // The hint stays off the cached category page: it describes this home request only.
+    return { ...categoryPage, fallbackCategory: firstCategory }
+  }
+
+  private loadCategoryPage(
+    siteId: string,
+    target: CspSpiderTarget,
+    categoryId: string | undefined,
+    page: number
+  ): Promise<CatalogPage> {
+    const key = spiderCacheKey(siteId)
     return cacheThenLoad(
       () => this.deps.cache.getVideos(key, categoryId, page),
       (value) => this.deps.cache.setVideos(key, categoryId, page, value),
-      () => this.deps.services.cspSpider.videos(
-        this.deps.locator.resolveCspSpiderTarget(query.siteId),
-        categoryId,
-        page
-      )
+      () => this.deps.services.cspSpider.videos(target, categoryId, page)
     )
   }
 
