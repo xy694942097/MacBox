@@ -8,6 +8,7 @@ import { PlaybackResolver } from '../src/main/playbackResolver'
 import type { SourceLocator } from '../src/main/sourceLocator'
 import type { SourceRuntimeServices } from '../src/main/sourceRuntime'
 import type { TemporaryPlaybackSessions } from '../src/main/temporaryPlayback'
+import { WoggEpisodeURL } from '../src/core/wogg'
 
 const headerMocks = vi.hoisted(() => ({
   begin: vi.fn(),
@@ -132,6 +133,46 @@ describe('PlaybackResolver', () => {
     expect(view.format).toEqual({ kind: 'remux' })
     expect(view.qualityLabel).toBe('4K · 无损转封装')
     expect(view.officialPreviewNotice).toContain('不重新编码或降低画质')
+  })
+
+  it('selects cloud credentials independently for different providers in one Wogg source', async () => {
+    const sender = senderWithID(11)
+    const quarkURL = WoggEpisodeURL.make('share-q', 'file-q', 'token-q', 'root', '01.mp4')
+    const aliyunURL = WoggEpisodeURL.makeAliyun('share-a', 'file-a', 'drive-a', '02.mp4', '1234')
+    const quarkOptions = { fixture: 'quark' }
+    const aliyunOptions = { fixture: 'aliyun' }
+    const getQuarkPlaybackOptions = vi.fn().mockResolvedValue(quarkOptions)
+    const getAliyunPlaybackOptions = vi.fn().mockResolvedValue(aliyunOptions)
+    const resolveEpisodePlayback = vi.fn((rawURL: string) => Promise.resolve({
+      provider: rawURL === quarkURL ? 'quark' : 'aliyun',
+      url: rawURL === quarkURL
+        ? 'https://cdn.example.test/quark.mp4'
+        : 'https://cdn.example.test/aliyun.mp4',
+      format: 'mp4',
+      qualityLabel: '1080P'
+    }))
+    const resolver = resolverWith({
+      locator: {
+        resolveSite: vi.fn(() => ({ compatibility: { kind: 'woggCloud' } })),
+        resolveWoggSiteId: vi.fn(() => 'wogg')
+      } as unknown as SourceLocator,
+      services: { wogg: { resolveEpisodePlayback } } as unknown as SourceRuntimeServices,
+      cloudAuth: {
+        getQuarkPlaybackOptions,
+        getAliyunPlaybackOptions
+      } as unknown as CloudAuthManager,
+      temporaryPlayback: { register: vi.fn(() => undefined) } as unknown as TemporaryPlaybackSessions
+    })
+
+    const quark = await resolver.resolve({ siteId: 'wogg', rawUrl: quarkURL }, sender)
+    const aliyun = await resolver.resolve({ siteId: 'wogg', rawUrl: aliyunURL }, sender)
+
+    expect(quark).toMatchObject({ provider: 'quark', format: { kind: 'mp4' } })
+    expect(aliyun).toMatchObject({ provider: 'aliyun', format: { kind: 'mp4' } })
+    expect(resolveEpisodePlayback).toHaveBeenNthCalledWith(1, quarkURL, quarkOptions)
+    expect(resolveEpisodePlayback).toHaveBeenNthCalledWith(2, aliyunURL, aliyunOptions)
+    expect(getQuarkPlaybackOptions).toHaveBeenCalledOnce()
+    expect(getAliyunPlaybackOptions).toHaveBeenCalledOnce()
   })
 
   it('revokes remux and request authorization even when temporary cleanup fails', async () => {

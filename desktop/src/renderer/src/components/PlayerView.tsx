@@ -12,10 +12,10 @@ import {
 import {
   classifyMediaURL,
   mediaFormatBadge,
-  resolveMediaURL,
   type MediaFormat
 } from '../../../core/media'
-import { huyaEpisodeFormat, huyaEpisodeRoom } from '../../../core/huya'
+import { describePlaybackResource } from '../../../core/playbackResource'
+import { huyaEpisodeFormat } from '../../../core/huya'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { DanmakuResult } from '../../../core/danmaku'
 import type { ResolvedPlaybackView, SiteView } from '../../../shared/ipc'
@@ -70,10 +70,6 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 function isWoggEpisode(rawURL: string): boolean {
   return WoggEpisodeURL.parse(rawURL) !== undefined
-}
-
-function episodeIsPlayable(rawURL: string): boolean {
-  return !!huyaEpisodeRoom(rawURL) || isWoggEpisode(rawURL) || resolveMediaURL(rawURL).ok
 }
 
 function formatFileSize(bytes: number): string {
@@ -553,11 +549,7 @@ export function PlayerView({
       lineFailuresRef.current = 0
       setAutoStep(0)
     }
-    const needsResolution =
-      isWoggEpisode(episode.rawURL) ||
-      site.compatibility.kind === 'huyaLive' ||
-      site.compatibility.kind === 'jsSpider' ||
-      site.compatibility.kind === 'androidSpider'
+    const resource = describePlaybackResource(episode.rawURL, site.compatibility.kind)
     // Watch this attempt only: `armed` skips the snapshot replayed on subscribe,
     // and `cancelled` drops events that arrive after the selection changed.
     // A live stream that reaches `ended` is also a failure: public live URLs are
@@ -581,7 +573,7 @@ export function PlayerView({
     })
     const run = async () => {
       try {
-        if (needsResolution) {
+        if (resource.resolution === 'deferred') {
           setResolving(true)
           const playback = await window.macbox.cmsResolvePlayback({
             siteId: site.id,
@@ -602,11 +594,8 @@ export function PlayerView({
           setResolvedInfo(playback)
           await loadResolvedPlayback(playback, episode.title)
         } else {
-          const resolved = resolveMediaURL(episode.rawURL)
-          const url = resolved.ok ? resolved.url : episode.rawURL
-          const format: MediaFormat = resolved.ok
-            ? resolved.format
-            : ({ kind: 'unsupported', reason: resolved.reason } as const)
+          const url = resource.resolution === 'ready' ? resource.url : episode.rawURL
+          const format: MediaFormat = resource.format
           const preferences = preferencesRef.current
           await engine.load({
             url,
@@ -806,9 +795,7 @@ export function PlayerView({
     const nextSource = detail.playSources[index]
     if (!nextSource) return
     const firstPlayable = nextSource.episodes.findIndex((item) =>
-      episodeIsPlayable(item.rawURL) ||
-      site.compatibility.kind === 'jsSpider' ||
-      site.compatibility.kind === 'androidSpider'
+      describePlaybackResource(item.rawURL, site.compatibility.kind).resolution !== 'unsupported'
     )
     void navigateAfterCleanup(index, firstPlayable >= 0 ? firstPlayable : 0)
   }

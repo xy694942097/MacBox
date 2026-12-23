@@ -1,0 +1,298 @@
+import type { CMSCategory, CMSPage, CMSVideoDetail, SiteCompatibility } from '../core'
+import { huyaCategories } from '../core/huya'
+import type { CMSCategoryFilterFallback } from './categoryFilterFallback'
+import type { CMSCache } from './cmsCache'
+import { spiderCacheKey, type SourceLocator } from './sourceLocator'
+import type { SourceRuntimeServices } from './sourceRuntime'
+import { optionalString, requirePage, requireString } from './validation'
+
+export interface SourceVideosQuery {
+  siteId: string
+  categoryId: unknown
+  page: unknown
+}
+
+export interface SourceSearchQuery {
+  siteId: string
+  keyword: unknown
+  page: unknown
+}
+
+export interface SourceDetailQuery {
+  siteId: string
+  videoId: unknown
+}
+
+/** Content operations for one source kind. Playback resources are selected separately per episode. */
+export interface SourceAdapter {
+  categories(siteId: string): Promise<CMSCategory[]>
+  videos(query: SourceVideosQuery): Promise<CMSPage>
+  search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage>
+  detail(query: SourceDetailQuery): Promise<CMSVideoDetail>
+}
+
+export interface SourceAdapterDependencies {
+  locator: SourceLocator
+  cache: CMSCache
+  services: SourceRuntimeServices
+  categoryFilterFallback: CMSCategoryFilterFallback
+}
+
+async function cacheThenLoad<T>(
+  read: () => Promise<T | undefined>,
+  write: (value: T) => Promise<boolean>,
+  load: () => Promise<T>
+): Promise<T> {
+  try {
+    const cached = await read()
+    if (cached !== undefined) return cached
+  } catch {
+    // Cache reads must never break a live request.
+  }
+  const value = await load()
+  try {
+    await write(value)
+  } catch {
+    // Cache writes must never break a live response.
+  }
+  return value
+}
+
+class AppleCMSAdapter implements SourceAdapter {
+  constructor(private readonly deps: SourceAdapterDependencies) {}
+
+  async categories(siteId: string): Promise<CMSCategory[]> {
+    const baseURL = this.deps.locator.resolveAppleCMSBaseURL(siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getCategories(baseURL),
+      (value) => this.deps.cache.setCategories(baseURL, value),
+      () => this.deps.services.cms.fetchCategories(baseURL)
+    )
+  }
+
+  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+    const categoryId = optionalString(query.categoryId, 200)
+    const page = requirePage(query.page)
+    const baseURL = this.deps.locator.resolveAppleCMSBaseURL(query.siteId)
+    return this.deps.categoryFilterFallback.load(baseURL, categoryId, page, (requestedCategoryId, requestedPage) =>
+      cacheThenLoad(
+        () => this.deps.cache.getVideos(baseURL, requestedCategoryId, requestedPage),
+        (value) => this.deps.cache.setVideos(baseURL, requestedCategoryId, requestedPage, value),
+        () => this.deps.services.cms.fetchVideos(baseURL, requestedCategoryId, requestedPage)
+      )
+    )
+  }
+
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+    const keyword = requireString(query.keyword, '搜索关键词', 200)
+    const page = requirePage(query.page)
+    const baseURL = this.deps.locator.resolveAppleCMSBaseURL(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getSearch(baseURL, keyword, page),
+      (value) => this.deps.cache.setSearch(baseURL, keyword, page, value),
+      () => signal === undefined
+        ? this.deps.services.cms.search(baseURL, keyword, page)
+        : this.deps.services.cms.search(baseURL, keyword, page, signal)
+    )
+  }
+
+  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+    const videoId = requireString(query.videoId, '影片 ID', 200)
+    const baseURL = this.deps.locator.resolveAppleCMSBaseURL(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getDetail(baseURL, videoId),
+      (value) => this.deps.cache.setDetail(baseURL, videoId, value),
+      () => this.deps.services.cms.fetchDetail(baseURL, videoId)
+    )
+  }
+}
+
+class HuyaLiveAdapter implements SourceAdapter {
+  constructor(private readonly services: SourceRuntimeServices) {}
+
+  async categories(): Promise<CMSCategory[]> {
+    return huyaCategories
+  }
+
+  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+    const categoryId = optionalString(query.categoryId, 200)
+    const page = requirePage(query.page)
+    return this.services.huya.fetchVideos(categoryId, page)
+  }
+
+  async search(query: SourceSearchQuery): Promise<CMSPage> {
+    const keyword = requireString(query.keyword, '搜索关键词', 200)
+    const page = requirePage(query.page)
+    // Public Huya room search is not cached because rooms change constantly.
+    return this.services.huya.search(keyword, page)
+  }
+
+  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+    const videoId = requireString(query.videoId, '影片 ID', 200)
+    return this.services.huya.fetchDetail(videoId)
+  }
+}
+
+class WoggCloudAdapter implements SourceAdapter {
+  constructor(private readonly services: SourceRuntimeServices) {}
+
+  async categories(): Promise<CMSCategory[]> {
+    return []
+  }
+
+  async videos(): Promise<CMSPage> {
+    // Keep this rejection ahead of category/page validation.
+    throw new Error('玩偶哥哥源仅支持搜索，不支持分类列表浏览')
+  }
+
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+    const keyword = requireString(query.keyword, '搜索关键词', 200)
+    requirePage(query.page)
+    return signal === undefined
+      ? this.services.wogg.search(keyword)
+      : this.services.wogg.search(keyword, signal)
+  }
+
+  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+    const videoId = requireString(query.videoId, '影片 ID', 200)
+    return this.services.wogg.fetchDetail(videoId)
+  }
+}
+
+class JSSpiderAdapter implements SourceAdapter {
+  constructor(private readonly deps: SourceAdapterDependencies) {}
+
+  async categories(siteId: string): Promise<CMSCategory[]> {
+    const key = spiderCacheKey(siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getCategories(key),
+      (value) => this.deps.cache.setCategories(key, value),
+      () => this.deps.services.jsSpider.categories(this.deps.locator.resolveJSSpiderTarget(siteId))
+    )
+  }
+
+  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+    const categoryId = optionalString(query.categoryId, 200)
+    const page = requirePage(query.page)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getVideos(key, categoryId, page),
+      (value) => this.deps.cache.setVideos(key, categoryId, page, value),
+      () => this.deps.services.jsSpider.videos(
+        this.deps.locator.resolveJSSpiderTarget(query.siteId),
+        categoryId,
+        page
+      )
+    )
+  }
+
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+    const keyword = requireString(query.keyword, '搜索关键词', 200)
+    const page = requirePage(query.page)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getSearch(key, keyword, page),
+      (value) => this.deps.cache.setSearch(key, keyword, page, value),
+      () => signal === undefined
+        ? this.deps.services.jsSpider.search(
+          this.deps.locator.resolveJSSpiderTarget(query.siteId),
+          keyword,
+          page
+        )
+        : this.deps.services.jsSpider.search(
+          this.deps.locator.resolveJSSpiderTarget(query.siteId),
+          keyword,
+          page,
+          signal
+        )
+    )
+  }
+
+  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+    const videoId = requireString(query.videoId, '影片 ID', 200)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getDetail(key, videoId),
+      (value) => this.deps.cache.setDetail(key, videoId, value),
+      () => this.deps.services.jsSpider.detail(this.deps.locator.resolveJSSpiderTarget(query.siteId), videoId)
+    )
+  }
+}
+
+class AndroidSpiderAdapter implements SourceAdapter {
+  constructor(private readonly deps: SourceAdapterDependencies) {}
+
+  async categories(siteId: string): Promise<CMSCategory[]> {
+    const key = spiderCacheKey(siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getCategories(key),
+      (value) => this.deps.cache.setCategories(key, value),
+      () => this.deps.services.cspSpider.categories(this.deps.locator.resolveCspSpiderTarget(siteId))
+    )
+  }
+
+  async videos(query: SourceVideosQuery): Promise<CMSPage> {
+    const categoryId = optionalString(query.categoryId, 200)
+    const page = requirePage(query.page)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getVideos(key, categoryId, page),
+      (value) => this.deps.cache.setVideos(key, categoryId, page, value),
+      () => this.deps.services.cspSpider.videos(
+        this.deps.locator.resolveCspSpiderTarget(query.siteId),
+        categoryId,
+        page
+      )
+    )
+  }
+
+  async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CMSPage> {
+    const keyword = requireString(query.keyword, '搜索关键词', 200)
+    const page = requirePage(query.page)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getSearch(key, keyword, page),
+      (value) => this.deps.cache.setSearch(key, keyword, page, value),
+      () => signal === undefined
+        ? this.deps.services.cspSpider.search(
+          this.deps.locator.resolveCspSpiderTarget(query.siteId),
+          keyword,
+          page
+        )
+        : this.deps.services.cspSpider.search(
+          this.deps.locator.resolveCspSpiderTarget(query.siteId),
+          keyword,
+          page,
+          signal
+        )
+    )
+  }
+
+  async detail(query: SourceDetailQuery): Promise<CMSVideoDetail> {
+    const videoId = requireString(query.videoId, '影片 ID', 200)
+    const key = spiderCacheKey(query.siteId)
+    return cacheThenLoad(
+      () => this.deps.cache.getDetail(key, videoId),
+      (value) => this.deps.cache.setDetail(key, videoId, value),
+      () => this.deps.services.cspSpider.detail(this.deps.locator.resolveCspSpiderTarget(query.siteId), videoId)
+    )
+  }
+}
+
+export type SourceAdapterRegistry = Record<SiteCompatibility['kind'], SourceAdapter>
+
+/** Explicit registry: no runtime registration, decorators or container lookup. */
+export function createSourceAdapterRegistry(
+  deps: SourceAdapterDependencies
+): SourceAdapterRegistry {
+  const appleCMS = new AppleCMSAdapter(deps)
+  return {
+    appleCMSJSON: appleCMS,
+    huyaLive: new HuyaLiveAdapter(deps.services),
+    woggCloud: new WoggCloudAdapter(deps.services),
+    jsSpider: new JSSpiderAdapter(deps),
+    androidSpider: new AndroidSpiderAdapter(deps),
+    // SourceLocator retains the established unsupported-source error and validation order.
+    unsupported: appleCMS
+  }
+}
