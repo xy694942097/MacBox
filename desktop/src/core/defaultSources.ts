@@ -4,7 +4,8 @@
  */
 
 import defaults from './defaultSources.json'
-import { parseTVBoxConfigJSON, TVBoxConfig } from './tvbox'
+import { parseConfigDocumentJSON } from './multiRepo'
+import { TVBoxConfig } from './tvbox'
 
 export interface PresetSourceDefinition {
   key: string
@@ -26,5 +27,7 @@ export const DEFAULT_SOURCES_JSON = defaults as PresetDefaultsFile
 export const DEFAULT_SOURCES_RAW = JSON.stringify(DEFAULT_SOURCES_JSON, null, 2)
 
 export function parseDefaultSources(): TVBoxConfig {
-  return parseTVBoxConfigJSON(DEFAULT_SOURCES_JSON as unknown as import('./jsonValue').JsonValue)
+  const document = parseConfigDocumentJSON(DEFAULT_SOURCES_JSON as unknown as import('./jsonValue').JsonValue)
+  if (document.kind !== 'config') throw new Error('内置配置必须是 TVBox 单配置文档')
+  return document.config
 }

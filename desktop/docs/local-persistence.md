@@ -28,6 +28,15 @@
 
 仓的原始配置和源定义都在 `configs` 内，因此离线重启也能恢复。别名只使用 `preferences.configAliases`，按整条配置（仓）的稳定 ID 保存，不按单个站点保存。
 
+## 配置解析与管理职责
+
+- `core/multiRepo.ts` 的 `ConfigDocumentParser` 是配置文档统一解析入口：先按响应/文件字节解码，再根据内容区分单配置和多仓目录，不根据 URL 后缀或 MIME 判断仓库类型。旧 `MultiRepoConfigParser`、`parseMultiRepoString` 等名称保留为兼容别名。
+- `MultiRepoLoader` 负责远程/本地传输、相对地址、最终重定向地址、递归深度、循环/重复检测和子仓失败隔离；`RemoteConfigService` 只是同一加载器的兼容门面。
+- `main/configCatalog.ts` 负责 `StoredConfig` 记录、配置/源 ID、父子树安装和刷新时的缓存替换。它是纯领域模块，不直接访问网络或磁盘。
+- `main/store.ts` 负责把远程添加、本地导入、预置仓和刷新编排到同一目录模块，并串行、原子地写入下述状态文件；播放、搜索和偏好仍由 `StateStore` 统一管理。
+
+这次职责拆分不改变 `version: 1` 的字段、配置/源 ID 算法或 Renderer IPC。逐源能力属性不属于配置文档结构，后续可在现有 `sites[]` 解析结果上独立扩展。
+
 ## 写入规则
 
 1. 每次仓/源配置、别名、偏好、搜索历史或播放进度变更后，由主进程立即持久化，不依赖退出时保存。

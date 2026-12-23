@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
+  ConfigDocumentParser,
   HttpClient,
   HttpRequestInit,
   HttpResponse,
@@ -41,6 +42,21 @@ function mockClient(handler: (url: string) => { status: number; body: string | U
 
 describe('MultiRepoConfigParser', () => {
   const base = 'https://root.example.com/dir/index.json'
+
+  it('uses the canonical document parser for both configs and directories', () => {
+    const config = ConfigDocumentParser.parseString(
+      '{"sites":[{"key":"a","name":"A","type":1,"api":"https://a.example.com/api.php/provide/vod/"}]}'
+    )
+    expect(config.kind).toBe('config')
+    const directory = ConfigDocumentParser.parseString(
+      '{"urls":["./child"]}',
+      'https://root.example.com/no-json-suffix'
+    )
+    expect(directory.kind).toBe('directory')
+    if (directory.kind === 'directory') {
+      expect(directory.directory.entries[0].resolvedURL).toBe('https://root.example.com/child')
+    }
+  })
 
   it('parses canonical FongMi urls array and resolves relative URLs', () => {
     const json = JSON.stringify({
