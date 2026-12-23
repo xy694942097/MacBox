@@ -61,6 +61,25 @@ const sampleSearchHTML = `
 </div></body></html>
 `
 
+const sampleHomeHTML = `
+<html><head><title>玩偶哥哥共享站</title></head><body>
+<nav><a class="nav-link" href="/vodtype/1.html">玩偶电影</a><a class="nav-link" href="/vodtype/2.html">玩偶剧集</a></nav>
+<div class="module-list"><div class="module-items">
+<div class="module-item"><div class="module-item-pic"><a href="/voddetail/136397.html" title="古乐风华录"><img data-src="https://img.example.com/home-a.jpg?x=1&amp;y=2"></a></div><div class="video-name"><a href="/voddetail/136397.html">古乐风华录</a></div><div class="module-item-text">完结</div></div>
+<div class="module-item featured"><div class="module-item-pic"><a href="/voddetail/84040.html" title="4K影片"><img data-src="https://img.example.com/home-b.jpg"></a></div><div class="module-item-text">4K</div></div>
+</div></div>
+</body></html>
+`
+
+const sampleCategoryHTML = `
+<html><head><title>玩偶剧集</title></head><body>
+<div class="search-stat">共 <strong class="mac_total">73</strong> 部</div>
+<div class="module-list"><div class="module-items">
+<div class="module-item"><div class="module-item-pic"><a href="/voddetail/136397.html" title="古乐风华录"><img data-src="https://img.example.com/home-a.jpg?x=1&amp;y=2"></a></div><div class="video-name"><a href="/voddetail/136397.html">古乐风华录</a></div><div class="module-item-text">完结</div><a href="/vodtype/2.html">玩偶剧集</a></div>
+</div></div><div id="page"><a href="/vodshow/2--------3---.html">下一页</a></div>
+</body></html>
+`
+
 const sampleDetailHTML = `
 <html><head><title>古乐风华录剧情介绍--玩偶哥哥共享站 维护中...</title></head><body>
 <div class="video-cover"><div class="module-item-cover"><div class="module-item-pic"><img class="lazyload" alt="古乐风华录" data-src="https://img.example.com/detail.jpg?a=1&amp;b=2" src="placeholder.jpg"></div></div></div>
@@ -76,6 +95,48 @@ const sampleDetailHTML = `
 `
 
 describe('Wogg HTML parser', () => {
+  it('parses source categories and homepage cards without inventing pagination', () => {
+    expect(WoggHTMLParser.parseCategories(sampleHomeHTML)).toEqual([
+      { id: '1', name: '玩偶电影' },
+      { id: '2', name: '玩偶剧集' }
+    ])
+    expect(WoggHTMLParser.parseVideos(sampleHomeHTML, 1, false)).toEqual({
+      items: [
+        {
+          id: '136397',
+          name: '古乐风华录',
+          posterURL: 'https://img.example.com/home-a.jpg?x=1&y=2',
+          remarks: '完结'
+        },
+        {
+          id: '84040',
+          name: '4K影片',
+          posterURL: 'https://img.example.com/home-b.jpg',
+          remarks: '4K'
+        }
+      ],
+      page: 1,
+      pageCount: 1
+    })
+  })
+
+  it('keeps category metadata and pagination on category pages', () => {
+    expect(WoggHTMLParser.parseVideos(sampleCategoryHTML, 2)).toEqual({
+      items: [{
+        id: '136397',
+        name: '古乐风华录',
+        posterURL: 'https://img.example.com/home-a.jpg?x=1&y=2',
+        remarks: '完结',
+        typeName: '玩偶剧集',
+        categoryId: '2'
+      }],
+      page: 2,
+      pageCount: 2,
+      total: 73,
+      limit: 72
+    })
+  })
+
   it('parses search results', () => {
     const items = WoggHTMLParser.parseSearch(sampleSearchHTML, 'https://www.wogg.net')
     expect(items).toHaveLength(2)
@@ -116,6 +177,38 @@ describe('Wogg HTML parser', () => {
 })
 
 describe('Wogg client', () => {
+  it('loads the real homepage for discovery and category URLs for browsing', async () => {
+    const mock = new MockHttpClient((request) => {
+      const path = pathOf(request)
+      if (path === '/') return httpText(sampleHomeHTML)
+      if (path === '/vodshow/2--------2---.html') return httpText(sampleCategoryHTML)
+      throw new Error(`Unexpected request: ${request.url}`)
+    })
+    const client = new WoggClient(mock, 'https://wogg.example.test')
+
+    await expect(client.categories()).resolves.toEqual([
+      { id: '1', name: '玩偶电影' },
+      { id: '2', name: '玩偶剧集' }
+    ])
+    const home = await client.videos(undefined, 1)
+    const category = await client.videos('2', 2)
+
+    expect(home.items.map((item) => item.name)).toEqual(['古乐风华录', '4K影片'])
+    expect(home.pageCount).toBe(1)
+    expect(category).toMatchObject({ page: 2, pageCount: 2, total: 73 })
+    expect(mock.requests.map((request) => request.url)).toEqual([
+      'https://wogg.example.test/',
+      'https://wogg.example.test/',
+      'https://wogg.example.test/vodshow/2--------2---.html'
+    ])
+    expect(mock.requests.every((request) => headerOf(request, 'cookie') === undefined)).toBe(true)
+  })
+
+  it('does not turn an unrecognized homepage into an empty catalog', async () => {
+    const client = new WoggClient(new MockHttpClient(() => httpText('<html>access denied</html>')))
+    await expect(client.videos(undefined, 1)).rejects.toThrow('未返回可识别的列表结构')
+  })
+
   it('reports Cloudflare/access checks without bypass and never sends cookies', async () => {
     const mock = new MockHttpClient(() =>
       httpText('<html lang="en"><head><title>Just a moment...</title></head><body>cloudflare cf-chl</body></html>', 403)

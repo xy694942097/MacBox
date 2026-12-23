@@ -10,7 +10,7 @@
 
 ## 2. 玩偶哥哥与公开分享协议
 
-- **Wogg**：`desktop/src/core/wogg.ts` 解析公开 HTML 搜索/详情与 `data-clipboard-text` 云盘链接；请求不携带 Cookie，遇到 Cloudflare 访问校验时明确报错且不绕过。站点按网络环境可能返回 403。
+- **Wogg**：`desktop/src/core/wogg.ts` 解析公开 HTML 首页、分类、搜索、详情与 `data-clipboard-text` 云盘链接；请求不携带 Cookie，遇到 Cloudflare 访问校验时明确报错且不绕过。站点按网络环境可能返回 403。
 - **夸克 / UC**：`desktop/src/core/shareCloudCore.ts` 实现公开分享 `token → detail → video_preview`；必须严格进行 RFC 3986 查询编码，并用同一个新 `stoken` 重新获取 `share_fid_token`。UC 使用 `play_info.duration` 作为实际预览时长。
 - **阿里云盘**：`desktop/src/core/aliyunClient.ts` 实现 `get_share_token → file/list → get_video_preview_play_info_by_share`；选择可用清晰度的预览地址，并对只读请求的瞬时 429 做有限退避。
 - 公开分享预览受官方时长/清晰度限制（常见约 2 分钟试看、部分 MP4 预览更短），不能据此宣称完整正片播放；未登录时保持只读。

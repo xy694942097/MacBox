@@ -133,12 +133,13 @@ class WoggCloudAdapter implements SourceAdapter {
   constructor(private readonly services: SourceRuntimeServices) {}
 
   async categories(): Promise<SourceCategory[]> {
-    return []
+    return this.services.wogg.categories()
   }
 
-  async videos(): Promise<CatalogPage> {
-    // Keep this rejection ahead of category/page validation.
-    throw new Error('玩偶哥哥源仅支持搜索，不支持分类列表浏览')
+  async videos(query: SourceVideosQuery): Promise<CatalogPage> {
+    const categoryId = optionalString(query.categoryId, 200)
+    const page = requirePage(query.page)
+    return this.services.wogg.videos(categoryId, page)
   }
 
   async search(query: SourceSearchQuery, signal?: AbortSignal): Promise<CatalogPage> {

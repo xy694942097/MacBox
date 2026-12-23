@@ -83,7 +83,7 @@ desktop/
       quarkClient.ts           夸克公开分享、单文件临时转存完整播放与精确清理客户端
       ucClient.ts              UC 公开分享只读客户端
       aliyunClient.ts          阿里云盘公开分享与单文件确认临时原画客户端
-      wogg.ts                  Wogg HTML 搜索/详情解析、wogg:// 选集与云盘解析
+      wogg.ts                  Wogg HTML 首页/分类/搜索/详情解析、wogg:// 选集与云盘解析
       redaction.ts             异常消息中的 token/Cookie/签名 URL 脱敏
       looseJson.ts             未知 JSON 值的安全读取辅助
       defaultSources.json      预置仓配置（三个 CMS 源 + 玩偶哥哥 Wogg 源）
@@ -150,7 +150,7 @@ desktop/
 - **播放控制**：倍速、快退/快进 10 秒、上一集/下一集、音量减/静音/滑块/音量加、全屏进入/退出状态与快捷键（空格、←/→、↑/↓、`[`/`]`、`D` 弹幕、`F`、`Esc` 退出全屏/返回详情）。
 - **内置弹幕（Item 124）**：默认使用 Bilibili 公开只读接口，自动按影片/季/集匹配；Canvas 以媒体时间渲染，支持开关、速度、字号、不透明度、显示区域和关键词重匹配。无需登录、密钥或手填源地址；公开源限流时不影响视频。详见 [`docs/danmaku.md`](docs/danmaku.md)。
 - **有界本地缓存（Item 85）**：仅缓存公共 Apple CMS 分类/列表/搜索/详情元数据与经来源 allowlist 校验的海报图片；总字节上限 64 MiB、单条 2 MiB、最多 500 条、元数据 TTL 10 分钟、海报 TTL 24 小时，按来源 SHA-256 隔离、版本化 schema、LRU 淘汰、启动/读写清理、损坏自动恢复、内存索引有界。绝不缓存完整影视、HLS 分片、`cmsResolvePlayback` 临时播放地址、Wogg/云盘数据或 token/cookie/认证响应。详见 [`docs/bounded-cache.md`](docs/bounded-cache.md)。
-- **Wogg**：公开 HTML 搜索/详情/云盘链接解析；仅支持搜索模式，不提供分类浏览；Cloudflare 403/访问校验明确报错且不绕过；选集解析夸克/阿里云盘/UC 公开分享并生成 `wogg://` 选集；若仅有不支持的网盘或全部解析失败给出明确错误。
+- **Wogg**：公开 HTML 首页、分类、搜索、详情与云盘链接解析；默认浏览显示真实首页，分类列表支持分页；Cloudflare 403/访问校验明确报错且不绕过；选集解析夸克/阿里云盘/UC 公开分享并生成 `wogg://` 选集；若仅有不支持的网盘或全部解析失败给出明确错误。
 - **云盘公开分享**：`QuarkClient`/`AliyunClient`/`UCClient` 实现 `CloudDriveShareProvider`，支持递归目录解析、可播放预览地址解析、清晰度标签、官方试看提示与网关错误映射；匿名分享解析保持只读，只有下述登录后的当前选集完整播放路线会建立受会话约束的新副本。
 - **夸克/阿里云盘官方扫码登录（Item 89/94/105）**：顶栏“云盘登录”打开统一设置中心的云盘面板，支持本地官方二维码渲染、等待/已扫码/过期/刷新/取消/错误与退出登录；凭证只经主进程并由 `safeStorage` 加密保存。夸克使用官方网页 QR + Web Cookie；阿里云盘使用 `passport.alipan.com` 官方消费者网页 QR，确认后获得消费者 access/refresh token，与需要自有应用审核的开放平台 OAuth/PKCE 是不同授权路径。
 - **阿里云盘单文件临时原画（逐文件确认）**：已登录时先只读尝试官方分享原画；仅当其明确不可用且本人网盘身份已就绪，才显示当前选集确切文件名、大小和一次性确认，不先加载公开两分钟预览，也绝不自动复制。用户点击“确认创建并播放”后，主进程原子消费一次性 challenge，再核对源文件 ID/名称/大小，以单个 `/file/copy` 到本人根目录，回读新 ID/名称/大小/目录；重复/并发点击、取消、过期或选择变化不会新增副本。按用户明确授权复用当前 AList 的公开客户端配置，将官方 Open 授权码及必要的 refresh token 发给 `api.alistgo.com` 换票，再调用官方 `openapi.alipan.com/adrive/v1.0/openFile/getDownloadUrl`；Open 令牌仅保留在主进程内存，不进入 safeStorage、IPC 或日志。退出、切集或播放结束仅清理该会话的新副本，失败保留可见错误与精确 ID；技术细节和清理结果放入默认折叠的诊断区。分享 token、目录、原画读取和副本元数据等只读请求遇到瞬时 429 时仅按 1.5 秒、3 秒退避最多两次；复制和删除绝不自动重试。
