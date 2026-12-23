@@ -1,4 +1,5 @@
-import { useMemo, useState, type JSX } from 'react'
+import { useId, useMemo, useState, type CSSProperties, type FocusEvent, type JSX, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { AppBootstrap, SiteView } from '../../../shared/ipc'
 import type {
   LibraryConfigMeta,
@@ -56,18 +57,45 @@ function siteStatusLabel(site: SiteView): string {
 
 export function SiteKindHelp({ site }: { site: Pick<SiteView, 'key' | 'name' | 'compatibility'> }): JSX.Element {
   const label = compatibilityBadgeText(site.compatibility)
-  const tooltip = `源类型：${label}\n${compatibilitySummaryText(site.compatibility)}`
+  const summary = compatibilitySummaryText(site.compatibility)
+  const tooltip = `源类型：${label}\n${summary}`
+  const tooltipId = useId()
+  const [tooltipStyle, setTooltipStyle] = useState<CSSProperties>()
+
+  const showTooltip = (event: MouseEvent<HTMLButtonElement> | FocusEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const width = 220
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+    const showBelow = rect.bottom + 120 < window.innerHeight
+    setTooltipStyle({
+      left,
+      top: showBelow ? rect.bottom + 6 : undefined,
+      bottom: showBelow ? undefined : window.innerHeight - rect.top + 6
+    })
+  }
+
   return (
-    <span
+    <button
+      type="button"
       className="site-kind-help"
-      role="img"
-      title={tooltip}
       aria-label={tooltip}
+      aria-describedby={tooltipStyle ? tooltipId : undefined}
       data-testid={`site-kind-help-${site.key || site.name}`}
       data-source-kind={site.compatibility.kind}
+      onMouseEnter={showTooltip}
+      onMouseLeave={() => setTooltipStyle(undefined)}
+      onFocus={showTooltip}
+      onBlur={() => setTooltipStyle(undefined)}
     >
       <Icon name="help" size={12} />
-    </span>
+      {tooltipStyle && createPortal(
+        <span id={tooltipId} className="site-kind-tooltip" role="tooltip" style={tooltipStyle} data-testid="site-kind-tooltip">
+          <strong>{label}</strong>
+          <span>{summary}</span>
+        </span>,
+        document.body
+      )}
+    </button>
   )
 }
 
@@ -555,8 +583,8 @@ export function Sidebar({
                             >
                               {site.compatibility.kind === 'jsSpider' && !site.spiderEnabled ? 'JS 待启用' : compatibilityBadgeText(site.compatibility)}
                             </span>
-                            <SiteKindHelp site={site} />
                           </button>
+                          <SiteKindHelp site={site} />
                           <div className="site-row-actions">
                             {site.compatibility.kind === 'jsSpider' && (
                               <button

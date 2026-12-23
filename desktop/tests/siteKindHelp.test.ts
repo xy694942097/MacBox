@@ -24,10 +24,11 @@ describe('site kind help', () => {
     const tooltip = `源类型：${label}\n${summary}`
 
     expect(markup).toContain('class="site-kind-help"')
+    expect(markup).toContain('<button type="button" class="site-kind-help"')
     expect(markup).toContain(`data-source-kind="${compatibility.kind}"`)
     expect(markup).toContain('data-testid="site-kind-help-fixture"')
-    expect(markup).toContain(`title="${tooltip}"`)
     expect(markup).toContain(`aria-label="${tooltip}"`)
+    expect(markup).not.toContain('title=')
     expect(markup).toContain('<svg')
   })
 
