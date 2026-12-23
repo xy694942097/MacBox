@@ -20,6 +20,41 @@ export interface DanmakuQuery {
 
 export type DanmakuMode = 'scroll' | 'top' | 'bottom'
 
+export type DanmakuPosition = 'top' | 'bottom'
+
+export const DANMAKU_DISPLAY_AREAS = [0.1, 0.2, 0.5] as const
+export const DANMAKU_POSITIONS = ['top', 'bottom'] as const
+
+/** The selected vertical band, in CSS pixels from the top of the video. */
+export interface DanmakuRegion {
+  top: number
+  height: number
+}
+
+export function danmakuRegion(
+  videoHeight: number,
+  displayArea: number,
+  position: DanmakuPosition
+): DanmakuRegion {
+  const height = videoHeight * displayArea
+  return {
+    top: position === 'bottom' ? videoHeight - height : 0,
+    height
+  }
+}
+
+/** Center of a text lane. Bottom-fixed comments stack upward inside the band. */
+export function danmakuCommentY(
+  region: DanmakuRegion,
+  lane: number,
+  lineHeight: number,
+  mode: DanmakuMode
+): number {
+  return mode === 'bottom'
+    ? region.top + region.height - (lane + 0.5) * lineHeight
+    : region.top + (lane + 0.5) * lineHeight
+}
+
 export interface DanmakuItem {
   /** Media timestamp in seconds. */
   time: number

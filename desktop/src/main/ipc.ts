@@ -9,7 +9,10 @@ import * as path from 'node:path'
 import { IPC_CHANNELS, IpcResult } from '../shared/ipc'
 import {
   BilibiliDanmakuProvider,
+  DANMAKU_DISPLAY_AREAS,
+  DANMAKU_POSITIONS,
   DanmakuQuery,
+  type DanmakuPosition,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
   SourceLibraryPreferencesPatch,
@@ -256,8 +259,16 @@ export function registerIpcHandlers(
       allowed.danmakuSpeed = requireFiniteNumber(record.danmakuSpeed, '弹幕速度', 0.5, 2)
     }
     if ('danmakuDisplayArea' in record) {
-      if (![0.25, 0.5, 1].includes(record.danmakuDisplayArea as number)) throw new Error('弹幕显示区域参数无效')
+      if (!(DANMAKU_DISPLAY_AREAS as readonly number[]).includes(record.danmakuDisplayArea as number)) {
+        throw new Error('弹幕显示区域参数无效')
+      }
       allowed.danmakuDisplayArea = record.danmakuDisplayArea as number
+    }
+    if ('danmakuPosition' in record) {
+      if (!DANMAKU_POSITIONS.includes(record.danmakuPosition as DanmakuPosition)) {
+        throw new Error('弹幕显示位置参数无效')
+      }
+      allowed.danmakuPosition = record.danmakuPosition as DanmakuPosition
     }
     await store.updatePlaybackPreferences(allowed)
     return store.bootstrapPayload()
