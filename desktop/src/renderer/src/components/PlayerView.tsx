@@ -41,7 +41,7 @@ import {
 import { PLAYBACK_RATE_OPTIONS } from '../../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from '../utils'
 import { DanmakuSettingsPanel } from './DanmakuSettingsPanel'
-import { DanmakuMatchSection } from './DanmakuMatchSection'
+import { DanmakuMatchSection, withDanmakuSourceHint } from './DanmakuMatchSection'
 import { EpisodeDrawer } from './EpisodeDrawer'
 import type { EpisodePresentation } from './EpisodeGrid'
 import { Icon } from './Icon'
@@ -560,7 +560,7 @@ export function PlayerView({
       })
       .catch((error) => {
         if (cancelled) return
-        setDanmakuError(toErrorMessage(error))
+        setDanmakuError(withDanmakuSourceHint(toErrorMessage(error), playbackPreferences.danmakuServers.length > 0))
         setDanmakuStatus('error')
       })
     return () => {
@@ -575,7 +575,8 @@ export function PlayerView({
     safeEpisodeIndex,
     playbackPreferences.danmakuEnabled,
     danmakuRetryToken,
-    danmakuKeyword
+    danmakuKeyword,
+    playbackPreferences.danmakuServers
   ])
 
   const cleanupResolvedSession = useCallback(async (sessionID: string) => {

@@ -10,9 +10,12 @@ import { IPC_CHANNELS, IpcResult } from '../shared/ipc'
 import {
   BilibiliDanmakuProvider,
   DANMAKU_DISPLAY_AREAS,
+  DanmakuSources,
+  DandanplayDanmakuProvider,
   DANMAKU_POSITIONS,
   DanmakuQuery,
   danmakuModesFrom,
+  danmakuServersFrom,
   type DanmakuPosition,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
@@ -59,7 +62,15 @@ export function registerIpcHandlers(
   const sourceLocator = new SourceLocator(store)
   const sourceGateway = new SourceGateway(sourceLocator, cache, sourceServices)
   const posterLoader = new PosterLoader(sourceLocator, cache, sourceServices.posterHttpClient)
-  const danmaku = new BilibiliDanmakuProvider(createFetchHttpClient({ maxBytes: 4 * 1024 * 1024 }))
+  const danmakuHttpClient = createFetchHttpClient({ maxBytes: 4 * 1024 * 1024 })
+  const danmaku = new DanmakuSources(
+    new BilibiliDanmakuProvider(danmakuHttpClient),
+    new DandanplayDanmakuProvider(danmakuHttpClient)
+  )
+  const applyDanmakuServers = (): void => {
+    danmaku.setServers(store.getPlaybackPreferences().danmakuServers)
+  }
+  applyDanmakuServers()
   const danmakuRequests = new Map<number, AbortController>()
   const scopedSearches = new Map<number, AbortController>()
   const credentialStore = new EncryptedFileCredentialStore(
@@ -280,7 +291,16 @@ export function registerIpcHandlers(
       }
       allowed.danmakuBlockedModes = modes
     }
+    if ('danmakuServers' in record) {
+      const servers = danmakuServersFrom(record.danmakuServers)
+      const requested = record.danmakuServers
+      if (!servers || !Array.isArray(requested) || servers.length !== requested.length) {
+        throw new Error('弹幕接口地址无效：每行填写一个 http/https 地址')
+      }
+      allowed.danmakuServers = servers
+    }
     await store.updatePlaybackPreferences(allowed)
+    applyDanmakuServers()
     return store.bootstrapPayload()
   })
 

@@ -99,7 +99,8 @@ describe('playback preferences', () => {
       danmakuSpeed: 1,
       danmakuDisplayArea: 0.5,
       danmakuPosition: 'top',
-      danmakuBlockedModes: []
+      danmakuBlockedModes: [],
+      danmakuServers: []
     })
   })
 

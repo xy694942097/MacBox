@@ -4556,6 +4556,28 @@ summary:focus-visible {
   gap: 6px;
 }
 
+/* Rows that carry a multi-line control stack the control under the description. */
+.settings-row-stacked {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.settings-hint-error {
+  margin-bottom: 0;
+  color: var(--danger);
+}
+
 .settings-range {
   width: 180px;
   accent-color: var(--accent);

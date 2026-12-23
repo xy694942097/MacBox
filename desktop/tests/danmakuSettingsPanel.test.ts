@@ -5,7 +5,8 @@ import { defaultPlaybackPreferences } from '../src/core/playbackHistory'
 import { DanmakuSettingsPanel } from '../src/renderer/src/components/DanmakuSettingsPanel'
 import {
   DanmakuMatchSection,
-  danmakuMatchStatusText
+  danmakuMatchStatusText,
+  withDanmakuSourceHint
 } from '../src/renderer/src/components/DanmakuMatchSection'
 
 function render(overrides: Partial<ReturnType<typeof defaultPlaybackPreferences>> = {}): string {
@@ -112,5 +113,16 @@ describe('DanmakuMatchSection', () => {
     )
     expect(html.indexOf('data-testid="danmaku-match-panel"')).toBeLessThan(html.indexOf('弹幕类型'))
     expect(html).toContain('凡人修仙传 · 凡人风起天南1重制版')
+  })
+})
+
+describe('source hint', () => {
+  it('points to the third-party setting only when it is empty and more sources could help', () => {
+    expect(withDanmakuSourceHint('未找到与“X”匹配的公开弹幕，可修改匹配关键词', false)).toBe(
+      '未找到与“X”匹配的公开弹幕，可修改匹配关键词。可在 设置 → 播放 → 第三方弹幕接口 添加更多来源'
+    )
+    expect(withDanmakuSourceHint('Bilibili 公开接口暂时限流，请稍后重试', false)).toContain('第三方弹幕接口')
+    expect(withDanmakuSourceHint('未找到与“X”匹配的公开弹幕，可修改匹配关键词', true)).not.toContain('第三方')
+    expect(withDanmakuSourceHint('弹幕匹配选集无效', false)).toBe('弹幕匹配选集无效')
   })
 })

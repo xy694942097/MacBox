@@ -131,6 +131,9 @@ describe('Bilibili provider', () => {
     const client: HttpClient = {
       send: async (request) => {
         requests.push(request)
+        if (request.url.includes('/finger/spi')) {
+          return response(JSON.stringify({ code: 0, data: { b_3: 'guest-identifier-123456' } }))
+        }
         if (request.url.includes('/search/type')) {
           return response(JSON.stringify({ code: 0, data: { result: [
             { title: '<em class="keyword">凡人修仙传</em>', season_id: 28747, season_type_name: '国创' }
@@ -156,7 +159,77 @@ describe('Bilibili provider', () => {
     })
     expect(first.comments[0]).toMatchObject({ time: 0.239, text: '我来看重制版了' })
     await provider.load(query)
-    expect(requests).toHaveLength(3)
+    expect(requests).toHaveLength(4)
     expect(requests.every((request) => request.url.startsWith('https://') && !request.url.includes('1080p'))).toBe(true)
+  })
+
+  function bilibiliClient(statuses: number[], spiFails = false) {
+    const requests: HttpRequestInit[] = []
+    const client: HttpClient = {
+      send: async (request) => {
+        requests.push(request)
+        if (request.url.includes('/finger/spi')) {
+          if (spiFails) throw new Error('offline')
+          return response(JSON.stringify({ code: 0, data: { b_3: 'guest-identifier-123456', b_4: 'other' } }))
+        }
+        const status = statuses.shift() ?? 200
+        if (status !== 200) return { status, body: new Uint8Array() }
+        if (request.url.includes('/search/type')) {
+          return response(JSON.stringify({ code: 0, data: { result: [
+            { title: '凡人修仙传', season_id: 28747, season_type_name: '国创' }
+          ] } }))
+        }
+        if (request.url.includes('/pgc/view/web/season')) {
+          return response(JSON.stringify({ code: 0, result: { title: '凡人修仙传', episodes: [{ title: '1', cid: 1 }] } }))
+        }
+        return response('<i><d p="1,1,25,16777215,0,0,x,1">hi</d></i>')
+      }
+    }
+    return { requests, client }
+  }
+
+  it('sends the anonymous guest cookie with every Bilibili request', async () => {
+    const { requests, client } = bilibiliClient([])
+    const provider = new BilibiliDanmakuProvider(client, { minRequestIntervalMs: 0 })
+    const result = await provider.load({ title: '凡人修仙传', episodeNumber: 1 })
+    expect(result.comments).toHaveLength(1)
+    const api = requests.filter((request) => !request.url.includes('/finger/spi'))
+    expect(api).toHaveLength(3)
+    for (const request of api) {
+      expect(request.headers?.Cookie).toMatch(/^buvid3=guest-identifier-123456; b_nut=\d+$/)
+    }
+    // The guest cookie is fetched once and then reused.
+    await provider.load({ title: '凡人修仙传', episodeNumber: 1 })
+    expect(requests.filter((request) => request.url.includes('/finger/spi'))).toHaveLength(1)
+  })
+
+  it('retries a rate-limited search once with a fresh guest cookie', async () => {
+    const { requests, client } = bilibiliClient([412, 200, 200, 200])
+    const provider = new BilibiliDanmakuProvider(client, { minRequestIntervalMs: 0 })
+    const result = await provider.load({ title: '凡人修仙传', episodeNumber: 1 })
+    expect(result.matchedTitle).toBe('凡人修仙传')
+    expect(requests.filter((request) => request.url.includes('/finger/spi'))).toHaveLength(2)
+    expect(requests.filter((request) => request.url.includes('/search/type'))).toHaveLength(2)
+  })
+
+  it('gives up with a clear message when Bilibili keeps rate limiting', async () => {
+    const { client } = bilibiliClient([412, 412])
+    const provider = new BilibiliDanmakuProvider(client, { minRequestIntervalMs: 0 })
+    await expect(provider.load({ title: '凡人修仙传', episodeNumber: 1 })).rejects.toThrow('Bilibili 公开接口暂时限流')
+  })
+
+  it('keeps working without a guest cookie when the fingerprint service is unreachable', async () => {
+    const { requests, client } = bilibiliClient([], true)
+    const provider = new BilibiliDanmakuProvider(client, { minRequestIntervalMs: 0 })
+    const result = await provider.load({ title: '凡人修仙传', episodeNumber: 1 })
+    expect(result.comments).toHaveLength(1)
+    expect(requests.every((request) => request.headers?.Cookie === undefined)).toBe(true)
+  })
+
+  it('does not rank a later season alongside the first one', () => {
+    expect(scoreDanmakuCandidate('斗破苍穹', '斗破苍穹 动态漫')).toBeGreaterThan(
+      scoreDanmakuCandidate('斗破苍穹', '斗破苍穹 动态漫 第五季')
+    )
+    expect(scoreDanmakuCandidate('斗破苍穹', '斗破苍穹 动态漫 第五季')).toBeLessThan(55)
   })
 })

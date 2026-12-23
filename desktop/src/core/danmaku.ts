@@ -1,14 +1,14 @@
 /**
  * Built-in Bilibili public, read-only danmaku provider.
  *
- * No account, cookie, signing key or private credential is used. The three
+ * No account, login cookie, signing key or private credential is used. The
  * endpoints are the same public JSON/XML resources used by Bilibili's web
  * pages. Their shapes are documented by the community bilibili-API-collect
  * project. Only fixed HTTPS endpoints are constructed here; callers cannot
  * turn this provider into an arbitrary URL fetcher.
  */
 
-import type { HttpClient, HttpRequestInit } from './http'
+import type { HttpClient, HttpRequestInit, HttpResponse } from './http'
 
 export interface DanmakuQuery {
   title: string
@@ -77,7 +77,8 @@ export interface DanmakuItem {
 }
 
 export interface DanmakuResult {
-  source: 'bilibili'
+  /** `dandanplay` servers are the third-party ones configured by the user. */
+  source: 'bilibili' | 'dandanplay'
   sourceName: string
   matchedTitle: string
   matchedEpisodeTitle: string
@@ -95,6 +96,11 @@ const SEARCH_TTL_MS = 6 * 60 * 60 * 1000
 const SEASON_TTL_MS = 6 * 60 * 60 * 1000
 const COMMENTS_TTL_MS = 30 * 60 * 1000
 const BILIBILI_PAGE = 'https://www.bilibili.com/'
+// Issues the anonymous visitor identifiers that every browser receives on its
+// first visit to bilibili.com. No account is involved.
+const BILIBILI_FINGERPRINT_URL = 'https://api.bilibili.com/x/frontend/finger/spi'
+const GUEST_COOKIE_TTL_MS = 6 * 60 * 60 * 1000
+const RATE_LIMITED_MESSAGE = 'Bilibili 公开接口暂时限流，请稍后重试'
 // Electron is Chromium. A normal browser-compatible UA is required by this
 // public web endpoint; it does not represent a logged-in user or carry cookies.
 const PUBLIC_WEB_USER_AGENT =
@@ -353,8 +359,11 @@ export function scoreDanmakuCandidate(
   if (!query || !candidate) return -1
   let score = query === candidate ? 120 : candidate.startsWith(query) ? 90 : candidate.includes(query) ? 70 : query.includes(candidate) && candidate.length >= 2 ? 55 : -1
   if (score < 0) return score
+  // A season number in the result only matters when the user asked for another season.
+  // Otherwise 斗破苍穹 第五季 would rank as high as the untitled first season.
   const candidateSeason = extractSeasonNumber(candidateTitle)
   if (seasonNumber > 1) score += candidateSeason === seasonNumber ? 45 : candidateSeason === 1 ? -35 : 0
+  else if (candidateSeason > 1) score -= 35
   if (candidate.length > query.length) score -= Math.min(15, candidate.length - query.length)
   return score
 }
@@ -367,6 +376,43 @@ export function selectDanmakuEpisode(
   if (exact >= 0) return exact
   const longTitle = episodes.findIndex((episode) => extractEpisodeNumber(episode.longTitle, -1) === episodeNumber)
   return longTitle >= 0 ? longTitle : episodeNumber - 1
+}
+
+export interface PreparedDanmakuQuery {
+  keyword: string
+  episodeNumber: number
+  seasonNumber: number
+}
+
+/** Validates a query and derives what both providers need for matching. */
+export function prepareDanmakuQuery(rawQuery: DanmakuQuery): PreparedDanmakuQuery {
+  if (!rawQuery || typeof rawQuery.title !== 'string') throw new Error('弹幕匹配标题无效')
+  if (!Number.isInteger(rawQuery.episodeNumber) || rawQuery.episodeNumber < 1 || rawQuery.episodeNumber > 10000) {
+    throw new Error('弹幕匹配选集无效')
+  }
+  const keyword = cleanMediaTitle(rawQuery.keyword?.trim() || rawQuery.title)
+  if (!keyword) throw new Error('没有可用于弹幕匹配的标题')
+  return {
+    keyword,
+    episodeNumber: extractEpisodeNumber(rawQuery.episodeTitle, rawQuery.episodeNumber),
+    seasonNumber: extractSeasonNumber(rawQuery.title, rawQuery.episodeTitle)
+  }
+}
+
+export function danmakuNotFoundMessage(keyword: string): string {
+  return `未找到与“${keyword}”匹配的公开弹幕，可修改匹配关键词`
+}
+
+/** The best title match, or undefined when nothing is similar enough. */
+export function pickDanmakuCandidate<T extends { title: string }>(
+  keyword: string,
+  candidates: T[],
+  seasonNumber: number
+): T | undefined {
+  return candidates
+    .map((candidate) => ({ candidate, score: scoreDanmakuCandidate(keyword, candidate.title, seasonNumber) }))
+    .filter((entry) => entry.score >= 55)
+    .sort((left, right) => right.score - left.score)[0]?.candidate
 }
 
 export interface BilibiliDanmakuProviderOptions {
@@ -382,6 +428,7 @@ export class BilibiliDanmakuProvider {
   private readonly minRequestIntervalMs: number
   private lastRequestAt = 0
   private requestQueue: Promise<void> = Promise.resolve()
+  private guestCookieValue: { value: string; expiresAt: number } | null = null
 
   constructor(private readonly httpClient: HttpClient, options: BilibiliDanmakuProviderOptions = {}) {
     this.now = options.now ?? Date.now
@@ -416,19 +463,59 @@ export class BilibiliDanmakuProvider {
     await run
   }
 
+  /**
+   * Bilibili's risk control rejects an unidentified client every few requests
+   * with HTTP 412, which used to fail roughly half of all searches. Sending the
+   * anonymous guest cookie removed that in testing (see docs/danmaku.md). The
+   * cookie is held in memory only and is never written to disk or logged.
+   */
+  private async guestCookie(signal?: AbortSignal, refresh = false): Promise<string | undefined> {
+    if (!refresh && this.guestCookieValue && this.guestCookieValue.expiresAt > this.now()) return this.guestCookieValue.value
+    await this.throttle(signal)
+    try {
+      const response = await this.httpClient.send({
+        url: BILIBILI_FINGERPRINT_URL,
+        timeoutMs: 12_000,
+        signal,
+        accept: 'application/json',
+        userAgent: PUBLIC_WEB_USER_AGENT,
+        headers: { Referer: BILIBILI_PAGE }
+      })
+      if (response.status < 200 || response.status >= 300 || response.body.length > 64 * 1024) return undefined
+      const data = asRecord(asRecord(JSON.parse(new TextDecoder('utf-8').decode(response.body)))?.data)
+      // The value is an anonymous device identifier made of plain characters.
+      // Anything else is not something we should send back.
+      const buvid = typeof data?.b_3 === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(data.b_3) ? data.b_3 : undefined
+      if (!buvid) return undefined
+      const value = `buvid3=${buvid}; b_nut=${Math.floor(this.now() / 1000)}`
+      this.guestCookieValue = { value, expiresAt: this.now() + GUEST_COOKIE_TTL_MS }
+      return value
+    } catch {
+      // Without the guest cookie requests still work, only less reliably.
+      return undefined
+    }
+  }
+
+  /** Sends one Bilibili request; a rate-limited one is retried once with a fresh guest cookie. */
+  private async send(request: HttpRequestInit, signal?: AbortSignal, refreshCookie = false): Promise<HttpResponse> {
+    const cookie = await this.guestCookie(signal, refreshCookie)
+    const response = await this.httpClient.send({
+      ...request,
+      signal,
+      headers: { Referer: BILIBILI_PAGE, ...(cookie ? { Cookie: cookie } : {}) }
+    })
+    const rateLimited = response.status === 412 || response.status === 429
+    // The refreshed cookie is what makes the retry different, so it must not be skipped.
+    if (!rateLimited || refreshCookie || signal?.aborted) return response
+    return this.send(request, signal, true)
+  }
+
   private async getJSON(url: string, maxBytes: number, signal?: AbortSignal): Promise<unknown> {
     await this.throttle(signal)
-    const request: HttpRequestInit = {
-      url,
-      timeoutMs: 12_000,
-      signal,
-      accept: 'application/json',
-      userAgent: PUBLIC_WEB_USER_AGENT,
-      headers: { Referer: BILIBILI_PAGE }
-    }
-    const response = await this.httpClient.send(request)
+    const request: HttpRequestInit = { url, timeoutMs: 12_000, accept: 'application/json', userAgent: PUBLIC_WEB_USER_AGENT }
+    const response = await this.send(request, signal)
     if (response.status < 200 || response.status >= 300) {
-      if (response.status === 412 || response.status === 429) throw new Error('Bilibili 公开接口暂时限流，请稍后重试')
+      if (response.status === 412 || response.status === 429) throw new Error(RATE_LIMITED_MESSAGE)
       throw new Error(`Bilibili 公开接口返回 HTTP ${response.status}`)
     }
     if (response.body.length > maxBytes) throw new Error('Bilibili 响应内容过大')
@@ -476,14 +563,12 @@ export class BilibiliDanmakuProvider {
     const cached = this.commentsCache.get(key)
     if (cached) return cached
     await this.throttle(signal)
-    const response = await this.httpClient.send({
+    const response = await this.send({
       url: `https://comment.bilibili.com/${cid}.xml`,
       timeoutMs: 12_000,
-      signal,
       accept: 'text/xml, application/xml',
-      userAgent: PUBLIC_WEB_USER_AGENT,
-      headers: { Referer: BILIBILI_PAGE }
-    })
+      userAgent: PUBLIC_WEB_USER_AGENT
+    }, signal)
     if (response.status < 200 || response.status >= 300) throw new Error(`Bilibili 弹幕返回 HTTP ${response.status}`)
     if (response.body.length > 4 * 1024 * 1024) throw new Error('Bilibili 弹幕响应过大')
     const items = parseBilibiliDanmakuXML(new TextDecoder('utf-8').decode(response.body))
@@ -492,20 +577,10 @@ export class BilibiliDanmakuProvider {
   }
 
   async load(rawQuery: DanmakuQuery, signal?: AbortSignal): Promise<DanmakuResult> {
-    if (!rawQuery || typeof rawQuery.title !== 'string') throw new Error('弹幕匹配标题无效')
-    if (!Number.isInteger(rawQuery.episodeNumber) || rawQuery.episodeNumber < 1 || rawQuery.episodeNumber > 10000) {
-      throw new Error('弹幕匹配选集无效')
-    }
-    const keyword = cleanMediaTitle(rawQuery.keyword?.trim() || rawQuery.title)
-    if (!keyword) throw new Error('没有可用于弹幕匹配的标题')
-    const episodeNumber = extractEpisodeNumber(rawQuery.episodeTitle, rawQuery.episodeNumber)
-    const seasonNumber = extractSeasonNumber(rawQuery.title, rawQuery.episodeTitle)
+    const { keyword, episodeNumber, seasonNumber } = prepareDanmakuQuery(rawQuery)
     const candidates = await this.search(keyword, signal)
-    const selected = candidates
-      .map((candidate) => ({ candidate, score: scoreDanmakuCandidate(keyword, candidate.title, seasonNumber) }))
-      .filter((entry) => entry.score >= 55)
-      .sort((left, right) => right.score - left.score)[0]?.candidate
-    if (!selected) throw new Error(`未找到与“${keyword}”匹配的公开弹幕，可修改匹配关键词`)
+    const selected = pickDanmakuCandidate(keyword, candidates, seasonNumber)
+    if (!selected) throw new Error(danmakuNotFoundMessage(keyword))
     const season = await this.season(selected.seasonId, signal)
     const episodeIndex = selectDanmakuEpisode(season.episodes, episodeNumber)
     const episode = season.episodes[episodeIndex]
