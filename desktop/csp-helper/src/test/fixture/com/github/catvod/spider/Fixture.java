@@ -68,6 +68,11 @@ public final class Fixture extends Spider {
             value += ":" + pm.getPackageInfo(context.getPackageName(), 0).packageName;
             return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(value) + "}]}";
         }
+        if ("package-manager-signature".equals(extend)) {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            android.content.pm.Signature[] signatures = pm.getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_SIGNATURES).signatures;
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote("signatures:" + signatures.length) + "}]}";
+        }
         if ("inert-tls-factory".equals(extend)) {
             try {
                 javax.net.ssl.SSLContext ssl = javax.net.ssl.SSLContext.getInstance("TLS");

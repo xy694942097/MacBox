@@ -244,6 +244,15 @@ describe.skipIf(!existsSync(dexFixture))('real repository-owned DEX fixture', ()
     ])
   }, 20_000)
 
+  it('exposes an empty PackageInfo.signatures so signature checks link without fabrication', async () => {
+    // Regression: spiders that read PackageInfo.signatures for an anti-tamper check
+    // hit NoSuchFieldError. The sandbox returns an empty array, never a fake identity.
+    const service = new CspSpiderService()
+    expect(await service.categories(await realTarget('package-manager-signature'))).toEqual([
+      { id: 'movie', name: 'signatures:0' }
+    ])
+  }, 20_000)
+
   it('keeps Android shared preferences in process memory only', async () => {
     const service = new CspSpiderService()
     expect(await service.categories(await realTarget('preferences'))).toEqual([{ id: 'movie', name: '内存首选项' }])
