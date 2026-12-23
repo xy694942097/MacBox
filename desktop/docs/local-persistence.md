@@ -32,10 +32,13 @@
 
 - `core/multiRepo.ts` 的 `ConfigDocumentParser` 是配置文档统一解析入口：先按响应/文件字节解码，再根据内容区分单配置和多仓目录，不根据 URL 后缀或 MIME 判断仓库类型。旧 `MultiRepoConfigParser`、`parseMultiRepoString` 等名称保留为兼容别名。
 - `MultiRepoLoader` 负责远程/本地传输、相对地址、最终重定向地址、递归深度、循环/重复检测和子仓失败隔离；`RemoteConfigService` 只是同一加载器的兼容门面。
-- `main/configCatalog.ts` 负责 `StoredConfig` 记录、配置/源 ID、父子树安装和刷新时的缓存替换。它是纯领域模块，不直接访问网络或磁盘。
+- `main/configCatalog.ts` 负责 `StoredConfig` 记录、配置 ID、父子树安装和刷新时的缓存替换。它是纯领域模块，不直接访问网络或磁盘。
+- `main/sourceIdentity.ts` 负责源 ID 及旧 ID 迁移。源 ID 由配置 ID、JSON 编码后的 `key` 和 `api` 组成，不含列表位置或显示名称；相同 `key + api` 的重复条目按出现次序添加后缀。
 - `main/store.ts` 负责把远程添加、本地导入、预置仓和刷新编排到同一目录模块，并串行、原子地写入下述状态文件；播放、搜索和偏好仍由 `StateStore` 统一管理。
 
-这次职责拆分不改变 `version: 1` 的字段、配置/源 ID 算法或既有 Renderer IPC。逐源能力由 `core/sourceCapabilities.ts` 根据已解析的 site 和本地适配器实时推导，分类、浏览、搜索、详情和播放的本地支持情况放在 `capabilities.operations`；原始声明继续保留在 `SiteView` 原有的 `searchable`、`quickSearch`、`filterable` 字段中，不重复复制。Spider 操作为 `runtime-dependent`，只有逐源授权后才可由产品入口使用。
+状态协议继续保持 `version: 1`。启动时会把旧的“配置 ID + 数组下标 + key/api/name”源 ID 迁移到新 ID，同时更新当前选择、隐藏源、搜索范围、源排序、Spider 授权和播放记录；播放记录会按新 `siteId` 重新计算主键。无法匹配的旧 ID 原样保留，不会猜测对应关系。
+
+逐源能力由 `core/sourceCapabilities.ts` 根据已解析的 site 和本地适配器实时推导，分类、浏览、搜索、详情和播放的本地支持情况放在 `capabilities.operations`；原始声明继续保留在 `SiteView` 原有的 `searchable`、`quickSearch`、`filterable` 字段中，不重复复制。Spider 操作为 `runtime-dependent`，只有逐源授权后才可由产品入口使用。
 
 `StateStore` 只在生成 `SiteView` 时附加这份派生能力，主进程搜索范围和 Renderer 浏览入口读取同一模型。能力不写入 `configs[].sites[]` 或其他持久化字段，避免原始声明更新后派生数据过期，也无需迁移旧状态。
 

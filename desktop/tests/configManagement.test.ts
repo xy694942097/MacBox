@@ -172,4 +172,36 @@ describe('configuration catalog management', () => {
     expect(refreshed.sites[0].id).toBe(cachedSite.id)
     expect(refreshed.sites[0].name).toBe('本地 CMS')
   })
+
+  it('keeps source IDs and authorization when refresh reorders and renames entries', async () => {
+    const configPath = path.join(stateDir, 'reorder.json')
+    const js = { key: 'public-js', name: '原始 JS', type: 3, api: './rule.js', searchable: 1 }
+    const cms = { key: 'cms', name: 'CMS', type: 1, api: 'https://cms.example.test/api.php/provide/vod/' }
+    await writeFile(configPath, JSON.stringify({ sites: [js, cms] }))
+
+    const store = new StateStore(unusedNetworkClient)
+    await store.init()
+    await store.importLocalConfig(configPath)
+    const initial = store.bootstrapPayload()
+    const initialJS = initial.sites.find((site) => site.key === js.key)!
+    const initialCMS = initial.sites.find((site) => site.key === cms.key)!
+    await store.setSpiderEnabled(initialJS.id, true)
+    await store.selectSite(initialJS.id)
+    await store.updatePreferences({ searchSourceIds: [initialJS.id] })
+
+    await writeFile(configPath, JSON.stringify({ sites: [cms, { ...js, name: '改名 JS' }] }))
+    await store.refreshConfigs()
+    const refreshed = store.bootstrapPayload()
+    const refreshedJS = refreshed.sites.find((site) => site.key === js.key)!
+    const refreshedCMS = refreshed.sites.find((site) => site.key === cms.key)!
+    expect(refreshed.sites.map((site) => site.key)).toEqual([cms.key, js.key])
+    expect(refreshedJS).toMatchObject({
+      id: initialJS.id,
+      name: '改名 JS',
+      spiderEnabled: true
+    })
+    expect(refreshedCMS.id).toBe(initialCMS.id)
+    expect(refreshed.selectedSiteId).toBe(initialJS.id)
+    expect(refreshed.preferences.searchSourceIds).toEqual([initialJS.id])
+  })
 })

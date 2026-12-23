@@ -64,9 +64,9 @@ import {
   installConfigTree,
   isStoredConfigCandidate,
   normalizeStoredConfig,
-  siteEntryId,
   storedConfigFromTVBox
 } from './configCatalog'
+import { migrateLegacySiteIds, siteEntryIds } from './sourceIdentity'
 
 export type { ConfigOrigin, StoredConfig } from './configCatalog'
 
@@ -218,6 +218,7 @@ export class StateStore {
           if (typeof parsed.selectedSiteId === 'string') {
             this.state.selectedSiteId = parsed.selectedSiteId
           }
+          migrateLegacySiteIds(configs, this.state)
           loaded = true
         }
       } catch {
@@ -355,26 +356,27 @@ export class StateStore {
     return true
   }
 
-  private allSites(): Array<{ config: StoredConfig; index: number; site: TVBoxSite }> {
-    const result: Array<{ config: StoredConfig; index: number; site: TVBoxSite }> = []
+  private allSites(): Array<{ id: string; config: StoredConfig; index: number; site: TVBoxSite }> {
+    const result: Array<{ id: string; config: StoredConfig; index: number; site: TVBoxSite }> = []
     for (const config of this.state.configs) {
       if (config.role !== 'config' || !this.effectiveEnabled(config)) continue
-      config.sites.forEach((site, index) => result.push({ config, index, site }))
+      const ids = siteEntryIds(config)
+      config.sites.forEach((site, index) => {
+        result.push({ id: ids[index], config, index, site })
+      })
     }
     return result
   }
 
-  findSite(siteId: string): { config: StoredConfig; index: number; site: TVBoxSite } | undefined {
-    return this.allSites().find(
-      ({ config, index, site }) => siteEntryId(config.id, index, site) === siteId
-    )
+  findSite(siteId: string): { id: string; config: StoredConfig; index: number; site: TVBoxSite } | undefined {
+    return this.allSites().find((item) => item.id === siteId)
   }
 
   /** Includes disabled configs so selection reconciliation can compare the old and new warehouse. */
   private warehouseIdForSiteId(siteId: string | undefined): string | undefined {
     if (!siteId) return undefined
     for (const config of this.state.configs) {
-      if (config.sites.some((site, index) => siteEntryId(config.id, index, site) === siteId)) {
+      if (siteEntryIds(config).includes(siteId)) {
         return sourceIdForRepository(config.id, this.state.configs)
       }
     }
@@ -456,8 +458,7 @@ export class StateStore {
   }
 
   private descriptorSites(): LibrarySiteDescriptor[] {
-    return this.allSites().map(({ config, index, site }) => {
-      const id = siteEntryId(config.id, index, site)
+    return this.allSites().map(({ id, config, site }) => {
       return {
         id,
         configId: config.id,
@@ -521,9 +522,9 @@ export class StateStore {
   }
 
   getSiteViews(): SiteView[] {
-    return this.allSites().map(({ config, index, site }) => {
+    return this.allSites().map(({ id, config, site }) => {
       const view: SiteView = {
-        id: siteEntryId(config.id, index, site),
+        id,
         configId: config.id,
         configName: config.name,
         key: site.key,
@@ -688,7 +689,7 @@ export class StateStore {
     const removedSiteIds = new Set<string>()
     for (const item of this.state.configs) {
       if (!ids.has(item.id)) continue
-      item.sites.forEach((site, index) => removedSiteIds.add(siteEntryId(item.id, index, site)))
+      siteEntryIds(item).forEach((id) => removedSiteIds.add(id))
     }
     this.state.configs = this.state.configs.filter((item) => !ids.has(item.id))
     this.cleanupPreferencesForRemoved(ids, removedSiteIds)
