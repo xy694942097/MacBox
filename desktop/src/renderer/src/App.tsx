@@ -373,12 +373,6 @@ export default function App(): JSX.Element {
 
   const handleSetSpiderEnabled = async (siteId: string, enabled: boolean) => {
     setActionError(undefined)
-    if (
-      enabled &&
-      !window.confirm(
-        '启用后，MacBox 才会下载并在主进程 QuickJS/WASM 沙箱中运行此源的远程 JS。脚本可经受限网络桥访问公开 HTTP(S) 地址；仅当播放规则返回 parse/jx 时，播放页才会在临时隔离网页中解析。两者都没有文件、进程、Shell、Node 或云盘凭证权限。请仅启用你信任的源。'
-      )
-    ) return
     try {
       let next = await api.setSpiderEnabled(siteId, enabled)
       if (enabled) next = await api.selectSite(siteId)

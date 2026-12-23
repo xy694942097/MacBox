@@ -834,7 +834,7 @@ button:disabled {
 }
 
 .site-badge.warn {
-  background: var(--text-tertiary);
+  background: var(--warning);
   border: none;
 }
 

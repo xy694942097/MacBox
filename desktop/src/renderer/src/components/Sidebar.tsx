@@ -12,7 +12,8 @@ import {
   SourceLibraryQuery,
   buildSidebarGroups,
   effectiveSiteFilter,
-  isSiteStatusOk,
+  siteBadgeClass,
+  siteStatus,
   sidebarFilterCounts
 } from '../../../core/sourceLibrary'
 import { compatibilityBadgeText, compatibilitySummaryText } from '../../../core/tvbox'
@@ -42,8 +43,15 @@ const SORT_OPTIONS: Array<{ mode: SiteSortMode; label: string }> = [
   { mode: 'availability', label: '可用' }
 ]
 
-function siteBadgeClass(site: SiteView): string {
-  return isSiteStatusOk(site) ? 'badge ok' : 'badge bad'
+function siteStatusLabel(site: SiteView): string {
+  switch (siteStatus(site)) {
+    case 'ok':
+      return '稳定'
+    case 'testing':
+      return '测试中'
+    case 'unsupported':
+      return '不支持'
+  }
 }
 
 function groupVisibleKey(group: SidebarSiteGroup): string {
@@ -73,7 +81,7 @@ export function Sidebar({
         key: site.key,
         api: site.api,
         isSupported: site.compatibility.kind !== 'unsupported',
-        statusOk: isSiteStatusOk(site)
+        status: siteStatus(site)
       })),
     [bootstrap.sites]
   )
@@ -506,6 +514,7 @@ export function Sidebar({
                       const displayName = site.name
                       const tooltip = [
                         site.name,
+                        `状态：${siteStatusLabel(site)}`,
                         compatibilitySummaryText(site.compatibility),
                         site.key ? `key：${site.key}` : '',
                         site.api
@@ -522,7 +531,11 @@ export function Sidebar({
                             title={tooltip}
                           >
                             <span className="site-name">{displayName}</span>
-                            <span className={`${siteBadgeClass(site)} site-badge`}>
+                            <span
+                              className={`${siteBadgeClass(site)} site-badge`}
+                              title={siteStatusLabel(site)}
+                              aria-label={siteStatusLabel(site)}
+                            >
                               {site.compatibility.kind === 'jsSpider' && !site.spiderEnabled ? 'JS 待启用' : compatibilityBadgeText(site.compatibility)}
                             </span>
                           </button>

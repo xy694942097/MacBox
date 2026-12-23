@@ -375,18 +375,30 @@ describe('SourceLibraryQuery', () => {
     expect(byAvailability.map((site) => site.isSupported)).toEqual([true, false])
   })
 
-  it('sorts green OK statuses before supported non-OK and unsupported sites', () => {
+  it('sorts green OK, yellow testing and gray unsupported statuses in order', () => {
     const statusSites: LibrarySiteDescriptor[] = [
-      { id: 'unsupported', configId: 'preset', configName: '预置', name: 'Unsupported', key: '', api: '', isSupported: false, statusOk: false },
-      { id: 'disabled-js', configId: 'preset', configName: '预置', name: 'Disabled JS', key: '', api: '', isSupported: true, statusOk: false },
-      { id: 'cloud', configId: 'preset', configName: '预置', name: 'Cloud', key: '', api: '', isSupported: true, statusOk: false },
-      { id: 'huya', configId: 'preset', configName: '预置', name: 'Huya', key: '', api: '', isSupported: true, statusOk: true },
-      { id: 'js', configId: 'preset', configName: '预置', name: 'JS', key: '', api: '', isSupported: true, statusOk: true },
-      { id: 'cms', configId: 'preset', configName: '预置', name: 'CMS', key: '', api: '', isSupported: true, statusOk: true }
+      { id: 'unsupported', configId: 'preset', configName: '预置', name: 'Unsupported', key: '', api: '', isSupported: false, status: 'unsupported' },
+      { id: 'disabled-js', configId: 'preset', configName: '预置', name: 'Disabled JS', key: '', api: '', isSupported: true, status: 'testing' },
+      { id: 'cloud', configId: 'preset', configName: '预置', name: 'Cloud', key: '', api: '', isSupported: true, status: 'testing' },
+      { id: 'huya', configId: 'preset', configName: '预置', name: 'Huya', key: '', api: '', isSupported: true, status: 'ok' },
+      { id: 'js', configId: 'preset', configName: '预置', name: 'JS', key: '', api: '', isSupported: true, status: 'testing' },
+      { id: 'cms', configId: 'preset', configName: '预置', name: 'CMS', key: '', api: '', isSupported: true, status: 'ok' }
     ]
     expect(
       SourceLibraryQuery.ordered(statusSites, 'preset', prefs({ sortMode: 'availability' })).map((site) => site.id)
-    ).toEqual(['cms', 'huya', 'js', 'cloud', 'disabled-js', 'unsupported'])
+    ).toEqual(['cms', 'huya', 'cloud', 'disabled-js', 'js', 'unsupported'])
+  })
+
+  it('maps legacy descriptors to three-state availability sorting', () => {
+    const legacySites: LibrarySiteDescriptor[] = [
+      { id: 'legacy-unsupported', configId: 'preset', configName: '预置', name: 'Unsupported', key: '', api: '', isSupported: false },
+      { id: 'legacy-disabled', configId: 'preset', configName: '预置', name: 'Disabled', key: '', api: '', isSupported: true, statusOk: false },
+      { id: 'legacy-stable', configId: 'preset', configName: '预置', name: 'Stable', key: '', api: '', isSupported: true, statusOk: true },
+      { id: 'legacy-supported', configId: 'preset', configName: '预置', name: 'Supported', key: '', api: '', isSupported: true }
+    ]
+    expect(
+      SourceLibraryQuery.ordered(legacySites, 'preset', prefs({ sortMode: 'availability' })).map((site) => site.id)
+    ).toEqual(['legacy-stable', 'legacy-supported', 'legacy-disabled', 'legacy-unsupported'])
   })
 
   it('moves a visible site relative to its visible neighbor without disturbing filtered sites', () => {

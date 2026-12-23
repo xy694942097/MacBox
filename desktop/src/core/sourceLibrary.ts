@@ -1,4 +1,4 @@
-import { requiresSpiderAuthorization, type SiteCompatibility } from './tvbox'
+import { type SiteCompatibility } from './tvbox'
 
 /**
  * Pure source-library presentation helpers. This module has no Electron, React
@@ -14,13 +14,37 @@ export type AppAccentTheme = 'blue' | 'violet' | 'teal' | 'amber'
 export type SearchScopeMode = 'follow' | 'custom'
 export type SiteSelectionMode = 'single' | 'all'
 
-/** Green/OK sidebar status, shared by badge styling and availability sorting. */
+export type SiteStatus = 'ok' | 'testing' | 'unsupported'
+
+/** Stable sources are green, experimental sources are yellow, and unsupported sources are gray. */
+export function siteStatus(site: { compatibility: SiteCompatibility }): SiteStatus {
+  switch (site.compatibility.kind) {
+    case 'appleCMSJSON':
+    case 'huyaLive':
+      return 'ok'
+    case 'androidSpider':
+    case 'jsSpider':
+    case 'woggCloud':
+      return 'testing'
+    case 'unsupported':
+      return 'unsupported'
+  }
+}
+
+/** Compatibility helper for callers that only need to distinguish stable/OK sources. */
 export function isSiteStatusOk(site: { compatibility: SiteCompatibility; spiderEnabled?: boolean }): boolean {
-  return (
-    site.compatibility.kind === 'appleCMSJSON' ||
-    site.compatibility.kind === 'huyaLive' ||
-    (requiresSpiderAuthorization(site.compatibility) && Boolean(site.spiderEnabled))
-  )
+  return siteStatus(site) === 'ok'
+}
+
+export function siteBadgeClass(site: { compatibility: SiteCompatibility }): string {
+  switch (siteStatus(site)) {
+    case 'ok':
+      return 'badge ok'
+    case 'testing':
+      return 'badge warn'
+    case 'unsupported':
+      return 'badge bad'
+  }
 }
 
 export const CONFIG_ALIAS_MAX_LENGTH = 80
@@ -222,9 +246,11 @@ export interface LibrarySiteDescriptor {
   key: string
   api: string
   isSupported: boolean
-  /** Green/OK display status; legacy descriptors without it fall back to isSupported for sorting. */
+  /** Three-state display status shared by badge styling and availability sorting. */
+  status?: SiteStatus
+  /** Legacy green/OK display status; false supported descriptors fall back to testing. */
   statusOk?: boolean
-  /** False for a recognized JS Spider until the user explicitly enables that source. */
+  /** False for a recognized JS/Android Spider until the user explicitly enables that source. */
   isSelectable?: boolean
 }
 
@@ -497,6 +523,17 @@ function manualOrdered(
   return result
 }
 
+const SITE_STATUS_RANK: Record<SiteStatus, number> = { ok: 0, testing: 1, unsupported: 2 }
+
+function descriptorStatus(descriptor: LibrarySiteDescriptor): SiteStatus {
+  if (descriptor.status !== undefined) return descriptor.status
+  if (descriptor.statusOk !== undefined) {
+    if (descriptor.statusOk) return 'ok'
+    return descriptor.isSupported ? 'testing' : 'unsupported'
+  }
+  return descriptor.isSupported ? 'ok' : 'unsupported'
+}
+
 function ordered(
   descriptors: LibrarySiteDescriptor[],
   configurationId: string,
@@ -512,10 +549,8 @@ function ordered(
       })
     case 'availability':
       return [...descriptors].sort((lhs, rhs) => {
-        const lhsStatusOk = lhs.statusOk ?? lhs.isSupported
-        const rhsStatusOk = rhs.statusOk ?? rhs.isSupported
-        if (lhsStatusOk !== rhsStatusOk) return lhsStatusOk ? -1 : 1
-        if (lhs.isSupported !== rhs.isSupported) return lhs.isSupported ? -1 : 1
+        const statusDifference = SITE_STATUS_RANK[descriptorStatus(lhs)] - SITE_STATUS_RANK[descriptorStatus(rhs)]
+        if (statusDifference !== 0) return statusDifference
         if (lhs.name !== rhs.name) return compareNames(lhs.name, rhs.name)
         return lhs.id < rhs.id ? -1 : lhs.id > rhs.id ? 1 : 0
       })
