@@ -124,6 +124,13 @@ public final class Fixture extends Spider {
                 .build();
             return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote("multipart:" + body.contentType().toString()) + "}]}";
         }
+        if ("okhttp-proxy".equals(extend)) {
+            OkHttpClient client = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
+            Request request = new Request.Builder().url("https://example.com/proxy.txt").build();
+            try (Response response = client.newCall(request).execute()) {
+                return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(response.body().string()) + "}]}";
+            }
+        }
         if ("echo-me".equals(extend)) {
             return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":\"ext-resolved\"}]}";
         }

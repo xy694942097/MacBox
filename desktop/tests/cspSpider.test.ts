@@ -268,6 +268,18 @@ describe.skipIf(!existsSync(dexFixture))('real repository-owned DEX fixture', ()
     expect(categories[0].name).toMatch(/^multipart:multipart\/form-data; boundary=macbox-/)
   }, 20_000)
 
+  it('links an OkHttp builder proxy call without a real socket', async () => {
+    // Regression: a spider calling Builder.proxy() hit NoSuchMethodError; the facade
+    // accepts the call but the host bridge (not a socket) does the transport.
+    const httpClient: HttpClient = {
+      send: async (request) => ({ status: 200, headers: {}, body: new TextEncoder().encode(request.url) })
+    }
+    const service = new CspSpiderService({ httpClient })
+    expect(await service.categories(await realTarget('okhttp-proxy'))).toEqual([
+      { id: 'movie', name: 'https://example.com/proxy.txt' }
+    ])
+  }, 20_000)
+
   it('links android.os.Environment with no real external storage', async () => {
     const service = new CspSpiderService()
     expect(await service.categories(await realTarget('environment'))).toEqual([{ id: 'movie', name: 'removed:external' }])

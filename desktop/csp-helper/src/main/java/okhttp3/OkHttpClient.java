@@ -84,6 +84,8 @@ public final class OkHttpClient {
         public Builder followSslRedirects(boolean value) { return this; }
         public Builder retryOnConnectionFailure(boolean value) { return this; }
         public Builder dns(Dns value) { return this; }
+        public Builder proxy(java.net.Proxy value) { return this; }
+        public Builder proxySelector(java.net.ProxySelector value) { return this; }
         public Builder hostnameVerifier(javax.net.ssl.HostnameVerifier value) { return this; }
         public Builder sslSocketFactory(javax.net.ssl.SSLSocketFactory value, javax.net.ssl.X509TrustManager manager) { return this; }
         public OkHttpClient build() { return new OkHttpClient(this); }
