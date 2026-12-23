@@ -12,7 +12,8 @@
   },
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "npm run typecheck && electron-vite build",
+    "build": "npm run build:spider-assets && npm run typecheck && electron-vite build",
+    "build:spider-assets": "node scripts/build-spider-assets.mjs",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
@@ -50,6 +51,8 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "cheerio": "1.0.0-rc.12",
+    "crypto-js": "4.2.0",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",

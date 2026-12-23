@@ -15,6 +15,7 @@ import { promisify } from 'node:util'
 import ts from 'typescript'
 import {
   classifyDiagnostic,
+  classifyPlaybackStartFailure,
   isSourceStoppingError,
   sanitizeDiagnostic,
   summarizeAuditResults
@@ -734,10 +735,9 @@ async function auditEntry(entry, context) {
     } catch (error) {
       const timedOut = error instanceof StageTimeout
       const engineFailed = error?.playbackEngineFailed === true
-      const responseFailure = playbackHttpResponses.find((response) => response.status >= 400)
       const diagnostic = timedOut
         ? { code: 'playback-start-not-verified', signature: 'playback-start-not-verified', message: sanitizeDiagnostic(error) }
-        : classifyDiagnostic(responseFailure ? `${error.message}; HTTP ${responseFailure.status}` : error)
+        : classifyPlaybackStartFailure(error, playbackHttpResponses)
       result.stages.playbackStart = {
         status: timedOut ? 'not-verified' : 'failed',
         durationMs: Date.now() - startStarted,

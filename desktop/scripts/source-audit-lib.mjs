@@ -55,6 +55,15 @@ export function isSourceStoppingError(error) {
   return ['access-restricted', 'rate-limited', 'auth-required-or-not-verified'].includes(error?.code)
 }
 
+/** A captured media HTTP failure is more specific than a generic HTML5 engine error. */
+export function classifyPlaybackStartFailure(error, httpResponses = []) {
+  const responseFailure = httpResponses.find((response) => response.status >= 400)
+  if (!responseFailure) return classifyDiagnostic(error)
+  // Put the observed response status first so an HTTP number inside the engine's
+  // own message cannot override the actual failed media request.
+  return classifyDiagnostic(`HTTP ${responseFailure.status} ${responseFailure.resourceType}; ${error instanceof Error ? error.message : String(error)}`)
+}
+
 export function summarizeAuditResults(results, metadata = {}) {
   const summarizeCohort = (cohort) => {
     const rows = results.filter((result) => result.cohort === cohort)
