@@ -260,12 +260,12 @@ describe('desktop local persistence protocol', () => {
     expect(site.compatibility.kind).toBe('jsSpider')
     expect(site.spiderEnabled).toBe(false)
     expect(first.selectedSiteId).toBeUndefined()
-    expect(store.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.isSupported).toBe(false)
+    expect(store.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.searchAvailable).toBe(false)
 
     await store.setSpiderEnabled(site.id, true)
     await store.selectSite(site.id)
     expect(store.isSpiderEnabled(site.id)).toBe(true)
-    expect(store.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.isSupported).toBe(true)
+    expect(store.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.searchAvailable).toBe(true)
 
     const restored = new StateStore()
     await restored.init()
@@ -273,7 +273,7 @@ describe('desktop local persistence protocol', () => {
     expect(restored.bootstrapPayload().sites.find((item) => item.id === site.id)?.spiderEnabled).toBe(true)
     await restored.setSpiderEnabled(site.id, false)
     expect(restored.bootstrapPayload().selectedSiteId).toBeUndefined()
-    expect(restored.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.isSupported).toBe(false)
+    expect(restored.scopedSearchInputs().repositories.find((item) => item.id === site.id)?.searchAvailable).toBe(false)
   })
 
   it('migrates Application Support state and credentials to ~/.macbox without deleting or overwriting', async () => {

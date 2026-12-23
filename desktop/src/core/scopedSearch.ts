@@ -27,8 +27,8 @@ export interface SearchRepositoryInput {
   id: string
   configId: string
   name: string
-  searchable: boolean
-  isSupported: boolean
+  /** Includes both adapter support and any required Spider authorization. */
+  searchAvailable: boolean
 }
 
 export interface ScopedSearchTarget {
@@ -90,8 +90,7 @@ export function buildSearchSources(
   if (!currentWarehouseId) return []
   return repositories.filter(
     (repository) =>
-      repository.searchable &&
-      repository.isSupported &&
+      repository.searchAvailable &&
       sourceIdForRepository(repository.configId, sources) === currentWarehouseId
   )
 }
@@ -140,7 +139,7 @@ export function buildScopedSearchTargets(
   const sourceMap = new Map(sources.map((source) => [source.id, source]))
   const result: ScopedSearchTarget[] = []
   for (const repository of repositories) {
-    if (!repository.searchable || !repository.isSupported || !requested.has(repository.id)) continue
+    if (!repository.searchAvailable || !requested.has(repository.id)) continue
     const sourceId = sourceIdForRepository(repository.configId, sources)
     if (!sourceId || sourceId !== currentWarehouseId) continue
     const source = sourceMap.get(sourceId)

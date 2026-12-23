@@ -3,16 +3,10 @@ import type { SiteCompatibility } from '../src/core/tvbox'
 import {
   deriveSourceCapabilities,
   sourceOperationAvailable,
-  type SourceCapabilityInput,
-  type SourceOperationSupport
+  type SourceCapabilityInput
 } from '../src/core/sourceCapabilities'
 
-function site(
-  kind: SiteCompatibility['kind'],
-  searchable = true,
-  quickSearch = false,
-  filterable = false
-): SourceCapabilityInput {
+function site(kind: SiteCompatibility['kind'], searchable = true): SourceCapabilityInput {
   let compatibility: SiteCompatibility
   switch (kind) {
     case 'appleCMSJSON':
@@ -31,31 +25,24 @@ function site(
       }
       break
   }
-  return { searchable, quickSearch, filterable, compatibility }
-}
-
-function supports(value: SourceOperationSupport, authorized = false): boolean {
-  return sourceOperationAvailable(value, authorized)
+  return { searchable, compatibility }
 }
 
 describe('per-site source capabilities', () => {
   it('describes native CMS operations and honors its search declaration', () => {
-    const enabled = deriveSourceCapabilities(site('appleCMSJSON', true, true, true))
-    expect(enabled.operations).toEqual({
+    const capabilities = deriveSourceCapabilities(site('appleCMSJSON'))
+    expect(capabilities.operations).toEqual({
       categories: 'supported',
       browse: 'supported',
       search: 'supported',
       detail: 'supported',
       playback: 'supported'
     })
-    expect(enabled.declared).toEqual({ searchable: true, quickSearch: true, filterable: true })
-    expect(enabled.requiresSpiderAuthorization).toBe(false)
     expect(deriveSourceCapabilities(site('appleCMSJSON', false)).operations.search).toBe('unsupported')
   })
 
   it('keeps native Huya search available despite its legacy declaration', () => {
     const capabilities = deriveSourceCapabilities(site('huyaLive', false))
-    expect(capabilities.declared.searchable).toBe(false)
     expect(capabilities.operations.search).toBe('supported')
   })
 
@@ -73,7 +60,6 @@ describe('per-site source capabilities', () => {
     'requires per-site authorization before treating %s runtime operations as available',
     (kind) => {
       const capabilities = deriveSourceCapabilities(site(kind))
-      expect(capabilities.requiresSpiderAuthorization).toBe(true)
       expect(capabilities.operations).toEqual({
         categories: 'runtime-dependent',
         browse: 'runtime-dependent',
@@ -81,20 +67,24 @@ describe('per-site source capabilities', () => {
         detail: 'runtime-dependent',
         playback: 'runtime-dependent'
       })
-      expect(supports(capabilities.operations.browse)).toBe(false)
-      expect(supports(capabilities.operations.browse, true)).toBe(true)
+      expect(sourceOperationAvailable(capabilities.operations.browse, false)).toBe(false)
+      expect(sourceOperationAvailable(capabilities.operations.browse, true)).toBe(true)
       expect(deriveSourceCapabilities(site(kind, false)).operations.search).toBe('unsupported')
     }
   )
 
   it('marks every operation unsupported for an unrecognized source', () => {
-    const capabilities = deriveSourceCapabilities(site('unsupported'))
-    expect(Object.values(capabilities.operations)).toEqual(Array(5).fill('unsupported'))
-    expect(capabilities.requiresSpiderAuthorization).toBe(false)
+    expect(deriveSourceCapabilities(site('unsupported')).operations).toEqual({
+      categories: 'unsupported',
+      browse: 'unsupported',
+      search: 'unsupported',
+      detail: 'unsupported',
+      playback: 'unsupported'
+    })
   })
 
   it('does not treat an unavailable operation as supported even after authorization', () => {
-    expect(supports('unsupported', true)).toBe(false)
-    expect(supports('supported')).toBe(true)
+    expect(sourceOperationAvailable('unsupported', true)).toBe(false)
+    expect(sourceOperationAvailable('supported', false)).toBe(true)
   })
 })

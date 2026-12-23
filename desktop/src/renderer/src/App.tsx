@@ -99,10 +99,10 @@ export default function App(): JSX.Element {
         id: site.id,
         configId: site.configId,
         name: site.name,
-        searchable: site.capabilities.operations.search !== 'unsupported',
-        isSupported:
-          site.compatibility.kind !== 'unsupported' &&
-          (!requiresSpiderAuthorization(site.compatibility) || site.spiderEnabled === true)
+        searchAvailable: sourceOperationAvailable(
+          site.capabilities.operations.search,
+          site.spiderEnabled === true
+        )
       })) ?? [],
     [bootstrap?.sites]
   )

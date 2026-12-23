@@ -51,6 +51,7 @@ import {
   requiresSpiderAuthorization,
   selectionCandidates,
   sourceIdForRepository,
+  sourceOperationAvailable,
   upsertPlaybackProgress
 } from '../core'
 import {
@@ -411,7 +412,10 @@ export class StateStore {
     }
   }
 
-  scopedSearchInputs(): { sources: SearchSourceInput[]; repositories: SearchRepositoryInput[] } {
+  scopedSearchInputs(sites: SiteView[] = this.getSiteViews()): {
+    sources: SearchSourceInput[]
+    repositories: SearchRepositoryInput[]
+  } {
     const aliases = this.getPreferences().configAliases
     return {
       sources: this.state.configs.map((config) => {
@@ -423,19 +427,15 @@ export class StateStore {
           ...(config.parentId ? { parentId: config.parentId } : {})
         }
       }),
-      repositories: this.allSites().map(({ config, index, site }) => {
-        const id = siteEntryId(config.id, index, site)
-        const capabilities = deriveSourceCapabilities(site)
-        return {
-          id,
-          configId: config.id,
-          name: site.name,
-          searchable: capabilities.operations.search !== 'unsupported',
-          isSupported:
-            isSupportedSite(site) &&
-            (!requiresSpiderAuthorization(site.compatibility) || this.isSpiderEnabled(id))
-        }
-      })
+      repositories: sites.map((site) => ({
+        id: site.id,
+        configId: site.configId,
+        name: site.name,
+        searchAvailable: sourceOperationAvailable(
+          site.capabilities.operations.search,
+          site.spiderEnabled === true
+        )
+      }))
     }
   }
 

@@ -369,8 +369,8 @@ export function registerIpcHandlers(
     const abortOnDestroy = (): void => controller.abort()
     event.sender.once('destroyed', abortOnDestroy)
     try {
-      const { sources, repositories } = store.scopedSearchInputs()
       const bootstrap = store.bootstrapPayload()
+      const { sources, repositories } = store.scopedSearchInputs(bootstrap.sites)
       const currentRepositoryConfigId = bootstrap.sites.find(
         (site) => site.id === bootstrap.selectedSiteId
       )?.configId

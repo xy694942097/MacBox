@@ -5,6 +5,12 @@ import type { SiteView } from '../src/shared/ipc'
 import { isSiteStatusOk, siteBadgeClass, siteStatus } from '../src/core/sourceLibrary'
 
 function site(compatibility: SiteCompatibility, spiderEnabled?: boolean): SiteView {
+  const source = {
+    searchable: true,
+    quickSearch: true,
+    filterable: true,
+    compatibility
+  }
   return {
     id: 'site',
     configId: 'config',
@@ -12,16 +18,8 @@ function site(compatibility: SiteCompatibility, spiderEnabled?: boolean): SiteVi
     key: 'site',
     name: 'Site',
     api: '',
-    searchable: true,
-    quickSearch: true,
-    filterable: true,
-    compatibility,
-    capabilities: deriveSourceCapabilities({
-      searchable: true,
-      quickSearch: true,
-      filterable: true,
-      compatibility
-    }),
+    ...source,
+    capabilities: deriveSourceCapabilities(source),
     ...(spiderEnabled === undefined ? {} : { spiderEnabled })
   }
 }
