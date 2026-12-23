@@ -30,6 +30,8 @@ import {
 import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
 import { CloudAuthManager } from './cloudAuth'
 import { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
+import { shouldRemuxCloudPlayback } from './mediaRemux'
+import { createBundledMediaRemuxService } from './mediaTools'
 import { CMSCache, normalizePosterURL } from './cmsCache'
 import { CMSCategoryFilterFallback } from './categoryFilterFallback'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
@@ -115,9 +117,13 @@ export function registerIpcHandlers(
   const scopedSearches = new Map<number, AbortController>()
   const monitoredSpiderSenders = new WeakSet<IpcMainInvokeEvent['sender']>()
   function beginSpiderPlayback(event: IpcMainInvokeEvent): number {
+    mediaRemux?.revokeOwner(event.sender.id)
     if (!monitoredSpiderSenders.has(event.sender)) {
       monitoredSpiderSenders.add(event.sender)
-      event.sender.once('destroyed', () => destroySpiderPlaybackHeaders(event.sender.id))
+      event.sender.once('destroyed', () => {
+        mediaRemux?.revokeOwner(event.sender.id)
+        destroySpiderPlaybackHeaders(event.sender.id)
+      })
     }
     return beginSpiderPlaybackResolution(event.sender.id)
   }
@@ -132,6 +138,7 @@ export function registerIpcHandlers(
   const cloudAuth = new CloudAuthManager({ httpClient, credentialStore })
   const temporaryPlayback = new TemporaryPlaybackSessions()
   const cloudMediaRequests = new CloudMediaRequestAuthorizer(session.defaultSession.webRequest)
+  const mediaRemux = createBundledMediaRemuxService()
 
   const handle = <T>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) => {
     ipcMain.handle(channel, async (event, ...args): Promise<IpcResult<T>> => {
@@ -739,16 +746,42 @@ export function registerIpcHandlers(
       ? await cloudAuth.getQuarkPlaybackOptions()
       : await cloudAuth.getAliyunPlaybackOptions()
     const info = await wogg.resolveEpisodePlayback(rawUrl, options)
-    return presentPlayback(info)
+    return presentPlayback(info, event.sender.id)
   })
 
   handle(IPC_CHANNELS.cmsClearSpiderPlayback, async (event) => {
+    mediaRemux?.revokeOwner(event.sender.id)
     clearSpiderPlaybackHeaders(event.sender.id)
   })
 
-  function presentPlayback(info: import('../core').CloudDrivePlaybackInfo): ResolvedPlaybackView {
+  async function presentPlayback(info: import('../core').CloudDrivePlaybackInfo, ownerID: number): Promise<ResolvedPlaybackView> {
     const temporaryView = temporaryPlayback.register(info)
-    if (temporaryView && info.mediaRequestHeaders) {
+    const format = mediaFormatForCloudPlayback(info)
+    let resolvedFormat = format
+    const display = cloudProviderLabel(info.provider)
+    let qualityLabel =
+      info.qualityLabel ||
+      (info.width && info.height
+        ? `${info.width}×${info.height}`
+        : `${display}在线播放`)
+    let url = info.url
+    let notice = info.notice ?? cloudPreviewNotice(info.provider)
+    if (shouldRemuxCloudPlayback(info) && format.kind === 'unsupported') {
+      if (!mediaRemux) {
+        format.reason = '当前安装包缺少 FFmpeg/FFprobe 组件，无法对 MKV 进行无损转封装'
+      } else {
+        try {
+          const remux = await mediaRemux.createSession(info.url, info.mediaRequestHeaders ?? {}, ownerID, temporaryView?.sessionID)
+          url = remux.url
+          resolvedFormat = { kind: 'remux' }
+          qualityLabel += ' · 无损转封装'
+          notice += ' MKV 中的 H.264/AAC 仅转封装为 fMP4，不重新编码或降低画质；内嵌 ASS/SSA 字幕和额外音轨暂不显示。'
+        } catch (error) {
+          if (temporaryView) await temporaryPlayback.cleanup(temporaryView.sessionID).catch(() => undefined)
+          throw error
+        }
+      }
+    } else if (temporaryView && info.mediaRequestHeaders) {
       try {
         cloudMediaRequests.authorize(temporaryView.sessionID, info.url, info.mediaRequestHeaders)
       } catch (error) {
@@ -756,19 +789,12 @@ export function registerIpcHandlers(
         throw error
       }
     }
-    const format = mediaFormatForCloudPlayback(info)
-    const display = cloudProviderLabel(info.provider)
-    const qualityLabel =
-      info.qualityLabel ||
-      (info.width && info.height
-        ? `${info.width}×${info.height}`
-        : `${display}在线播放`)
     const view: ResolvedPlaybackView = {
       provider: info.provider,
-      url: info.url,
-      format,
+      url,
+      format: resolvedFormat,
       qualityLabel,
-      officialPreviewNotice: info.notice ?? cloudPreviewNotice(info.provider)
+      officialPreviewNotice: notice
     }
     if (info.resolution !== undefined) view.resolution = info.resolution
     if (info.width !== undefined) view.width = info.width
@@ -787,6 +813,7 @@ export function registerIpcHandlers(
     try {
       return await temporaryPlayback.cleanup(id)
     } finally {
+      mediaRemux?.revoke(id)
       cloudMediaRequests.revoke(id)
     }
   })

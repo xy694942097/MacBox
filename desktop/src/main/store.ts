@@ -109,13 +109,13 @@ export const PLAYBACK_CAPABILITIES: PlaybackCapabilities = {
   html5: {
     available: true,
     hlsJs: true,
-    formats: ['mp4', 'm3u8', 'flv']
+    formats: ['mp4', 'm3u8', 'flv', 'mkv-remux']
   },
   libmpv: {
     available: false,
     planned: true,
     reason:
-      '当前使用 HTML5 + hls.js + mpegts.js 播放 MP4/M3U8/FLV；libmpv 原生嵌入入口已预留但尚未接入，MKV/ASS 等格式当前明确不支持。'
+      '当前使用 HTML5 + hls.js + mpegts.js，并支持夸克 MKV 的 H.264/AAC 无损转封装；libmpv 原生嵌入入口已预留，ASS/SSA 字幕和其他编码尚未接入。'
   }
 }
 

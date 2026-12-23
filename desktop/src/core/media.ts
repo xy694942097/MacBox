@@ -7,6 +7,7 @@ export type MediaFormat =
   | { kind: 'mp4' }
   | { kind: 'm3u8' }
   | { kind: 'flv' }
+  | { kind: 'remux' }
   | { kind: 'httpOther' }
   | { kind: 'unsupported'; reason: string }
 
@@ -37,6 +38,8 @@ export function mediaFormatBadge(format: MediaFormat): string {
       return 'M3U8'
     case 'flv':
       return 'FLV'
+    case 'remux':
+      return 'MKV→MP4'
     case 'httpOther':
       return 'HTTP'
     case 'unsupported':
