@@ -393,9 +393,13 @@ async function handleProxyRequest(request: http.IncomingMessage, response: http.
     if (isManifest && (upstream.statusCode !== 200 || request.method !== 'GET')) {
       // A partial or HEAD playlist cannot be rewritten safely. Returning it to
       // hls.js would expose absolute public URLs to Chromium after cleanup.
+      // The status of a refused playlist is passed on unchanged, so the player and
+      // audits see the real reason (403, 404, ...) instead of a generic 502.
+      const status = upstream.statusCode
+      const refused = status !== undefined && status >= 400
       upstream.destroy()
       bodyStream.destroy()
-      response.writeHead(502, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' })
+      response.writeHead(refused ? status : 502, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' })
       response.end('Unsafe Spider HLS response')
       return
     }

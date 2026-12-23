@@ -188,6 +188,21 @@ describe('Spider playback proxy', () => {
     expect(network.open).toHaveBeenCalledTimes(1)
   })
 
+  it.each([403, 404, 500])(
+    'reports a playlist the upstream refused with HTTP %i as that status and without its content',
+    async (status) => {
+      network.open.mockImplementation(() => upstream(
+        status,
+        { 'content-type': 'application/vnd.apple.mpegurl' },
+        '#EXTM3U\nhttps://cdn.example.net/segment.ts\n'
+      ))
+      const ticket = createSpiderPlaybackTicket('https://media.example.com/index.m3u8', {})
+      const response = await fetch(await createSpiderPlaybackProxyURL(ticket))
+      expect(response.status).toBe(status)
+      expect(await response.text()).not.toContain('cdn.example.net')
+    }
+  )
+
   it('preserves ordinary partial media responses and forwards the renderer User-Agent', async () => {
     network.open.mockImplementation(() => upstream(
       206,
