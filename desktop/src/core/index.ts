@@ -21,6 +21,7 @@ export * from './ucClient'
 export * from './wogg'
 export * from './defaultSources'
 
+export * from './sourceCapabilities'
 export * from './sourceLibrary'
 export * from './playbackHistory'
 export * from './scopedSearch'

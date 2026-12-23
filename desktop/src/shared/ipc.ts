@@ -19,6 +19,7 @@ import type {
   ScopedSearchResult,
   SearchHistoryEntry,
   SiteCompatibility,
+  SourceCapabilities,
   SourceLibraryPreferences,
   SourceLibraryPreferencesPatch
 } from '../core'
@@ -80,6 +81,8 @@ export interface SiteView {
   quickSearch: boolean
   filterable: boolean
   compatibility: SiteCompatibility
+  /** Derived per-site capabilities; never inferred from repository structure. */
+  capabilities: SourceCapabilities
   /** Present for JS Spider sources; false forbids loading any rule script. */
   spiderEnabled?: boolean
 }

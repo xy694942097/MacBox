@@ -35,7 +35,9 @@
 - `main/configCatalog.ts` 负责 `StoredConfig` 记录、配置/源 ID、父子树安装和刷新时的缓存替换。它是纯领域模块，不直接访问网络或磁盘。
 - `main/store.ts` 负责把远程添加、本地导入、预置仓和刷新编排到同一目录模块，并串行、原子地写入下述状态文件；播放、搜索和偏好仍由 `StateStore` 统一管理。
 
-这次职责拆分不改变 `version: 1` 的字段、配置/源 ID 算法或 Renderer IPC。逐源能力属性不属于配置文档结构，后续可在现有 `sites[]` 解析结果上独立扩展。
+这次职责拆分不改变 `version: 1` 的字段、配置/源 ID 算法或既有 Renderer IPC。逐源能力由 `core/sourceCapabilities.ts` 根据已解析的 site 和本地适配器实时推导：原始声明保留在 `capabilities.declared`，分类、浏览、搜索、详情和播放的本地支持情况放在 `capabilities.operations`。Spider 操作为 `runtime-dependent`，只有逐源授权后才可由产品入口使用。
+
+`StateStore` 只在生成 `SiteView` 时附加这份派生能力，主进程搜索范围和 Renderer 浏览入口读取同一模型。能力不写入 `configs[].sites[]` 或其他持久化字段，避免原始声明更新后派生数据过期，也无需迁移旧状态。
 
 ## 写入规则
 

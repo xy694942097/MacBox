@@ -36,6 +36,7 @@ import {
   configParentMap,
   createFetchHttpClient,
   defaultPlaybackPreferences,
+  deriveSourceCapabilities,
   isSupportedSite,
   normalizeConfigAlias,
   normalizePlaybackHistory,
@@ -424,13 +425,12 @@ export class StateStore {
       }),
       repositories: this.allSites().map(({ config, index, site }) => {
         const id = siteEntryId(config.id, index, site)
+        const capabilities = deriveSourceCapabilities(site)
         return {
           id,
           configId: config.id,
           name: site.name,
-          // The native Huya adapter implements public room search itself, so the
-          // rule's own `searchable` flag (the drpy2 rule has no search) does not hide it.
-          searchable: site.searchable || site.compatibility.kind === 'huyaLive',
+          searchable: capabilities.operations.search !== 'unsupported',
           isSupported:
             isSupportedSite(site) &&
             (!requiresSpiderAuthorization(site.compatibility) || this.isSpiderEnabled(id))
@@ -532,7 +532,8 @@ export class StateStore {
         searchable: site.searchable,
         quickSearch: site.quickSearch,
         filterable: site.filterable,
-        compatibility: site.compatibility
+        compatibility: site.compatibility,
+        capabilities: deriveSourceCapabilities(site)
       }
       if (site.type !== undefined) view.type = site.type
       if (requiresSpiderAuthorization(site.compatibility)) view.spiderEnabled = this.isSpiderEnabled(view.id)
