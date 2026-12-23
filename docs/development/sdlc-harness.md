@@ -139,7 +139,10 @@ owner consent, destructive or external actions still require authorization, and
 these boundaries to complete delivery.
 
 For Electron changes, after merging through either lane, install and verify locally
-as appropriate under the existing practice, backing up current runtime data first.
+with `npm --prefix desktop run install:mac`. It updates the checkout to `origin/main`,
+builds the app, keeps the previous `/Applications/MacBox.app` and a copy of `desktop-state.json`
+under `~/Library/Application Support/MacBoxBackups/`, and relaunches MacBox if it was running;
+it refuses when the checkout differs from `origin/main` or the app does not quit.
 Report the actual installation/verification evidence and any steps that could not
 be run; never claim an unverified result.
 

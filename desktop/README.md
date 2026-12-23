@@ -174,6 +174,7 @@ npm ci
 npm test        # 共享 Core 单元测试（默认跳过真实网络测试）
 npm run build   # typecheck + electron-vite build 到 out/
 npm run package:mac   # 生成 release/mac-arm64/MacBox.app（不安装到 /Applications）
+npm run install:mac   # 拉取最新 origin/main、打包、备份并替换 /Applications/MacBox.app，然后重新启动
 npm run dist:mac      # 生成 macOS zip（electron-builder）
 npm run verify:real   # 构建后运行一次真实 CMS 核心播放与控制验证并输出 artifacts/
 npm run verify:cache  # 构建后运行一次真实公共 CMS 有界缓存 miss/hit 冒烟

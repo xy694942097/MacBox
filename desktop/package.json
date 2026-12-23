@@ -19,6 +19,7 @@
     "build:csp": "node scripts/build-csp-helper.mjs",
     "test:csp": "npm run build:csp && vitest run tests/cspSpider.test.ts",
     "package:mac": "node scripts/check-media-tools.cjs darwin arm64 && npm run build:csp && npm run build && electron-builder --mac --dir --publish never",
+    "install:mac": "bash scripts/install-latest-mac.sh",
     "package:win": "node scripts/check-media-tools.cjs win32 x64 && npm run build:csp && npm run build && electron-builder --win --x64 --publish never",
     "verify:real": "npm run build && node scripts/verify-real-playback.mjs",
     "verify:cache": "npm run build && node scripts/verify-cache-smoke.mjs",
