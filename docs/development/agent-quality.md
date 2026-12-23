@@ -24,6 +24,7 @@
 - **轻量优先，边界清楚。** 默认做最小可复用版本；fast 只做预检、静态/类型检查、核心单测、必要构建和一次真实 smoke；重型 UI、真实源矩阵、云盘写入和打包必须显式 opt-in。release 只做 dry-run，永不自动 push、打 tag、发布 Release 或写云盘。
 - **测试点到即止。** 只跑和改动直接相关的聚焦测试与一次轻量 smoke，不为了形式重跑桌面全量、UI、真实源矩阵或云盘测试；真实协议与播放主流程优先，skip 不是通过，环境受阻如实报告，不伪造通过。
 - **多 worktree 隔离。** 每个 worktree 是独立候选；只动自己负责的 Harness/文档/文件，不跨工作区合并或复制未提交源码，不改 desktop/ 或别人的 desktop-build.yml；证据绑定 worktree root、branch、head 和 dirty。
+- **新 worktree 从远端 main 起。** 每次新建 worktree 前先 `git fetch origin`，从最新 `origin/main` checkout；不从过时的本地 `main` 或其他功能分支派生。
 - **默认只读，动作要授权（限巡检/审查工具）。** `sweep`/`review` 等只读检查不发外部消息、不收集密钥、不接 Langfuse/Grok 或任何外部服务、不建定时任务、不自动改代码或 commit/push/PR。该限制不适用于已授权开发任务的交付；destructive/外部动作和云盘写入仍需相应授权。
 - **验证完成自动交付。** 已授权开发的改动通过所需聚焦验证后，Agent 必须自动提交自己的文件，fetch/rebase 到最新 `origin/main`，必要时复验；小改动 non-force push 到 `origin main`，大需求推分支、开 PR 并在验证通过后自动合入（PR 描述和收尾 comment 要写详细，供以后查询）；不等主人说“提交/合入 main”，不把完成品留在 worktree 未提交。失败或不安全时停止并如实报告，完整流程见 `docs/development/sdlc-harness.md`。
 - **灰色地带交给人判断，不硬找毛病。** 巡检最多报 3 个明确问题；灰色地带给 2-3 个具体例子和证据路径，只提建议问题并等待主人判断；没有值得报告的问题就明确 `All clear`，不硬找 nit。

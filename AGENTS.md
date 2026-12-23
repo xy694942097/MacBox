@@ -18,6 +18,12 @@ docs/development/sdlc-harness.md. If a push or merge is rejected, fetch/rebase/r
 as needed and retry; never force-push. Do not wait for “提交/合入 main” or leave completed
 work uncommitted in a worktree. Report the commit hash, files, and actual evidence.
 
+## Worktree creation rule
+
+Every new worktree must be created from the latest remote `main`: run `git fetch origin`
+and use `origin/main` as the base branch. Never create a new worktree from a stale local
+`main` or another feature branch.
+
 Stop and report blockers when verification fails, conflicts cannot be resolved
 safely, or a safety/privacy boundary applies. Destructive/external actions still
 need authorization; cloud-drive writes require explicit per-file owner consent.

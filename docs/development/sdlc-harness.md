@@ -54,6 +54,9 @@ when present.
 
 ## Multiple worktrees / parallel agents
 
+- **Every new worktree starts from remote `main`.** Run `git fetch origin` and
+  create/checkout the new worktree from the latest `origin/main`; never base it on
+  a stale local `main` or another feature branch.
 - **Each worktree is its own candidate.** Run the script from that worktree (its
   default `--root` is the parent of `scripts/sdlc`) or pass `--root <worktree>`.
   `preflight` prints `root`, branch, head and dirty state; reports record them too.
