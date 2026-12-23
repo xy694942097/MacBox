@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createFetchHttpClient, type HttpClient } from '../src/core'
+import { createFetchHttpClient } from '../src/core'
 import { JSSpiderService, type JSSpiderTarget } from '../src/main/jsSpider'
 
 const enabled = process.env.MACBOX_LIVE_SPIDER === '1'
@@ -12,22 +12,10 @@ const publicTarget: JSSpiderTarget = {
   configURL
 }
 
-// The rule imports TVBox's built-in assets:// Cheerio/CryptoJS modules, which
-// are absent from the configuration repository. This opt-in test explicitly
-// maps only those requests to pinned plain-JavaScript canonical TVBox assets.
-// Production has no implicit third-party dependency fallback.
-const sourceRoot = new URL('.', configURL).toString()
-const assetRoot = 'https://raw.githubusercontent.com/takagen99/Box/1398df9e517205d996df40a7d3b369b3c272f8f9/app/src/main/assets/js/lib/'
-const assetURLs = new Map([
-  [`${sourceRoot}js/lib/cheerio.min.js`, `${assetRoot}cheerio.min.js`],
-  [`${sourceRoot}js/lib/crypto-js.js`, `${assetRoot}crypto-js.js`]
-])
-const fetchClient = createFetchHttpClient({ maxBytes: 2 * 1024 * 1024 })
-const httpClient: HttpClient = {
-  send(request) {
-    return fetchClient.send({ ...request, url: assetURLs.get(request.url) ?? request.url })
-  }
-}
+// The rule imports TVBox's built-in assets:// Cheerio/CryptoJS modules. MacBox
+// supplies those exact names from pinned local packages; no repository fallback
+// or third-party asset host is involved.
+const httpClient = createFetchHttpClient({ maxBytes: 2 * 1024 * 1024 })
 
 // Explicit opt-in executes public remote JavaScript only inside JSSpiderService's
 // fresh QuickJS/WASM sandbox. No credentials, playback URLs or page bodies are logged.

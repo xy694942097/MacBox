@@ -2,10 +2,11 @@
  * QuickJS/WASM execution for explicitly enabled TVBox type=3 JavaScript
  * Spiders. This file is Electron-main only: guest code receives no Node,
  * filesystem, process, shell, credential or IPC objects. Its sole host
- * capability is a bounded HTTP(S) function.
+ * capabilities are bounded HTTP(S) and WebCrypto-style secure random bytes.
  */
 
 import * as fs from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { isIP } from 'node:net'
 import * as path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -41,6 +42,15 @@ import {
   sanitizeSpiderPlaybackHeaders,
   type SpiderPlaybackHeaders
 } from './spiderPlayback'
+import cheerioAsset from './spiderAssets/generated/cheerio.min.js?raw'
+import cryptoAsset from './spiderAssets/generated/crypto-js.js?raw'
+
+const BUILTIN_SPIDER_ASSETS = new Map([
+  ['assets://js/lib/cheerio.min.js', cheerioAsset],
+  ['assets://js/vendor/cheerio.min.js', cheerioAsset],
+  ['assets://js/lib/crypto-js.js', cryptoAsset],
+  ['assets://js/vendor/crypto-js.js', cryptoAsset]
+])
 
 // The Node tsconfig intentionally excludes DOM; declare only the WASM surface
 // used here instead of pulling browser fetch/body types into main-process code.
@@ -446,12 +456,9 @@ export class JSSpiderService {
     const resolveReference = async (reference: string, baseModule?: string): Promise<string> => {
       checkDeadline()
       if (reference.startsWith('assets://')) {
-        const assetPath = reference.slice('assets://'.length).replace(/^\/+/, '')
-        if (target.configURL) return new URL(assetPath, target.configURL).toString()
-        if (target.configPath) {
-          return pathToFileURL(path.resolve(path.dirname(target.configPath), assetPath)).toString()
-        }
-        throw new Error('assets:// 依赖缺少配置根目录')
+        // Match FongMi's local runtime assets. The loader accepts only the exact
+        // compatibility libraries above; unknown names never use a config host.
+        return reference
       }
       if (/^https?:\/\//i.test(reference)) return assertSpiderHttpURL(reference).toString()
       if (reference.startsWith('file://')) {
@@ -525,7 +532,10 @@ export class JSSpiderService {
       scriptCount += 1
       if (scriptCount > this.limits.maxScripts) throw new Error('Spider 依赖脚本数量超过限制')
       let bytes: Uint8Array
-      if (/^https?:\/\//i.test(id)) {
+      const builtinAsset = BUILTIN_SPIDER_ASSETS.get(id)
+      if (builtinAsset !== undefined) {
+        bytes = new TextEncoder().encode(builtinAsset)
+      } else if (/^https?:\/\//i.test(id)) {
         const url = assertSpiderHttpURL(id)
         const { response } = await sendWithRedirects({
           url: url.toString(),
@@ -538,6 +548,8 @@ export class JSSpiderService {
           throw new Error(`Spider 脚本下载失败：HTTP ${response.status}（${url.pathname}）`)
         }
         bytes = response.body
+      } else if (id.startsWith('assets://')) {
+        throw new Error('Spider 内置资产不存在')
       } else if (id.startsWith('file://')) {
         bytes = await readBoundedLocalFile(
           await resolveLocal(fileURLPath(new URL(id))),
@@ -672,6 +684,14 @@ export class JSSpiderService {
         global.dispose()
       }
 
+      context.newFunction('__macboxRandomBytes', (lengthHandle) => {
+        const length = context!.dump(lengthHandle)
+        if (typeof length !== 'number' || !Number.isInteger(length) || length < 0 || length > 65_536) {
+          throw new Error('Spider 随机字节长度无效')
+        }
+        return context!.newString(randomBytes(length).toString('hex'))
+      }).consume((handle) => context!.setProp(global, '__macboxRandomBytes', handle))
+
       // drpy2 delegates relative URL handling to TVBox's synchronous joinUrl host API.
       context.newFunction('__macboxJoinUrl', (baseHandle, relativeHandle) => {
         const base = String(context!.dump(baseHandle) ?? '')
@@ -688,29 +708,77 @@ export class JSSpiderService {
         }
       }).consume((handle) => context!.setProp(global, '__macboxJoinUrl', handle))
 
-      const evalJs = async (code: string, filename: string, options?: ContextEvalOptions): Promise<QuickJSHandle> => {
-        checkDeadline()
-        const result = await context!.evalCodeAsync(code, filename, options)
-        if (result.error) {
-          const dumped = result.error.consume((handle) => context!.dump(handle)) as unknown
-          const errorMessage = dumped && typeof dumped === 'object' && 'message' in dumped
-            ? String((dumped as { message: unknown }).message)
-            : String(dumped)
-          const stack = dumped && typeof dumped === 'object' && 'stack' in dumped
-            ? String((dumped as { stack: unknown }).stack)
-            : ''
-          const message = stack && stack !== errorMessage ? `${errorMessage}\n${stack}` : errorMessage
-          const diagnostic = message.replace(/https?:\/\/[^\s)]+/g, (value) => {
-            try {
-              return new URL(value).pathname
-            } catch {
-              return '[script]'
-            }
-          })
-          throw publicError(diagnostic, 'Spider 脚本执行失败')
-        }
-        return result.value
+      const throwScriptError = (errorHandle: QuickJSHandle): never => {
+        const dumped = errorHandle.consume((handle) => context!.dump(handle)) as unknown
+        const errorMessage = dumped && typeof dumped === 'object' && 'message' in dumped
+          ? String((dumped as { message: unknown }).message)
+          : String(dumped)
+        const stack = dumped && typeof dumped === 'object' && 'stack' in dumped
+          ? String((dumped as { stack: unknown }).stack)
+          : ''
+        const message = stack && stack !== errorMessage ? `${errorMessage}\n${stack}` : errorMessage
+        const diagnostic = message.replace(/https?:\/\/[^\s)]+/g, (value) => {
+          try {
+            return new URL(value).pathname
+          } catch {
+            return '[script]'
+          }
+        })
+        throw publicError(diagnostic, 'Spider 脚本执行失败')
       }
+      const awaitWithDeadline = async <T,>(operation: Promise<T>): Promise<T> => {
+        checkDeadline()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let onAbort: (() => void) | undefined
+        const interrupted = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Spider ${methodLabel(method)}执行超时`)), Math.max(1, deadline - Date.now()))
+          onAbort = () => reject(new Error('Spider 操作已取消'))
+          signal?.addEventListener('abort', onAbort, { once: true })
+        })
+        try {
+          return await Promise.race([operation, interrupted])
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+          if (onAbort) signal?.removeEventListener('abort', onAbort)
+        }
+      }
+      const evalJs = async (
+        code: string,
+        filename: string,
+        options?: ContextEvalOptions,
+        awaitResult = false
+      ): Promise<QuickJSHandle> => {
+        checkDeadline()
+        let result = await context!.evalCodeAsync(code, filename, options)
+        if (!result.error && awaitResult) {
+          const settled = context!.resolvePromise(result.value)
+          result.value.dispose()
+          const jobs = runtime!.executePendingJobs()
+          if (jobs.error) throwScriptError(jobs.error)
+          result = await awaitWithDeadline(settled)
+        }
+        if ('value' in result) return result.value
+        return throwScriptError(result.error)
+      }
+
+      const cryptoHandle = await evalJs(`
+        const secureRandomBytes = globalThis.__macboxRandomBytes;
+        delete globalThis.__macboxRandomBytes;
+        globalThis.crypto = {
+          getRandomValues(array) {
+            if (!ArrayBuffer.isView(array) || array instanceof DataView) {
+              throw new TypeError('Spider crypto.getRandomValues 需要 TypedArray');
+            }
+            const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
+            const hex = secureRandomBytes(bytes.length);
+            for (let index = 0; index < bytes.length; index += 1) {
+              bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+            }
+            return array;
+          }
+        };
+      `, 'macbox:crypto')
+      cryptoHandle.dispose()
 
       const hostGlobalsHandle = await evalJs(`
         globalThis.console = { log(){}, warn(){}, error(){}, info(){}, debug(){} };
@@ -773,11 +841,10 @@ export class JSSpiderService {
         };
         globalThis.http.get = function(url, options) { return http(url, Object.assign({}, options || {}, { method: 'GET' })); };
         globalThis.http.post = function(url, options) { return http(url, Object.assign({}, options || {}, { method: 'POST' })); };
-        globalThis.__macboxCall = function(name, argsJSON) {
+        globalThis.__macboxCall = async function(name, argsJSON) {
           const api = globalThis.__macboxSpider;
           if (!api || typeof api[name] !== 'function') throw new Error('Spider 缺少 ' + name + '() 方法');
-          const value = api[name].apply(api, JSON.parse(argsJSON));
-          if (value && typeof value.then === 'function') throw new Error('异步 Promise Spider 方法暂不支持');
+          const value = await api[name].apply(api, JSON.parse(argsJSON));
           if (value === undefined || value === null) return '{}';
           return typeof value === 'string' ? value : JSON.stringify(value);
         };
@@ -882,7 +949,9 @@ export class JSSpiderService {
       }
       const result = await evalJs(
         `__macboxCall(${JSON.stringify(method)}, ${JSON.stringify(argsJSON)})`,
-        `macbox:call-${method}`
+        `macbox:call-${method}`,
+        undefined,
+        true
       )
       const output = result.consume((handle) => context!.dump(handle))
       const raw = typeof output === 'string' ? output : JSON.stringify(output)
