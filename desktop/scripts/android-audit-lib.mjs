@@ -46,6 +46,8 @@ export function classifyDiagnostic(value) {
     code = 'helper-environment-missing'
   } else if (/jar 下载失败|jar 超过|jar 为空|jar 路径不是|越出所属配置目录/i.test(message)) {
     code = 'jar-fetch-failure'
+  } else if (/ext 配置/i.test(message)) {
+    code = 'config-ext-fetch-failure'
   } else if (/md5|校验值/i.test(message)) {
     code = 'jar-md5-mismatch'
   } else if (/csp_ 爬虫|必须是有效的 csp_|缺少 jar\/dex 地址/i.test(message)) {
@@ -56,8 +58,10 @@ export function classifyDiagnostic(value) {
     code = 'helper-shim-incompatibility'
   } else if (/classnotfoundexception:\s*android\./i.test(message)) {
     code = 'helper-shim-incompatibility'
-  } else if (/classformaterror|verifyerror|unsupportedclassversionerror/i.test(message)) {
+  } else if (/classformaterror|verifyerror|unsupportedclassversionerror|dexexceptionhandler|com\.googlecode\.d2j/i.test(message)) {
     code = 'jar-conversion-failure'
+  } else if (/native android/i.test(message)) {
+    code = 'native-android-unsupported'
   } else if (/classnotfoundexception/i.test(message)) {
     code = 'jar-missing-class'
   } else if (/stringindexoutofboundsexception|nullpointerexception|arrayindexoutofboundsexception|indexoutofboundsexception|classcastexception|numberformatexception|illegalstateexception|illegalargumentexception/i.test(message)) {

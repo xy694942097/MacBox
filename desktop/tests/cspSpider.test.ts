@@ -8,6 +8,7 @@ import { createPinnedSpiderHttpClient, createPinnedSpiderLookup, resolvePublicSp
 import {
   CspSpiderService,
   CSP_HELPER_MAX_HEAP,
+  isExtReference,
   parseCspJarDescriptor,
   validateCspAPI,
   type CspHelperCommandContext,
@@ -54,6 +55,17 @@ describe('CspSpiderService', () => {
       md5: '0123456789abcdef0123456789abcdef'
     })
     expect(() => parseCspJarDescriptor('./fixture.jar;md5;bad')).toThrow('MD5')
+  })
+
+  it('treats ext as a config reference only when it names a path or URL', () => {
+    expect(isExtReference('./libs/c/热播之家.json')).toBe(true)
+    expect(isExtReference('../config.txt')).toBe(true)
+    expect(isExtReference('https://example.com/site.json')).toBe(true)
+    expect(isExtReference('assets://libs/site.json')).toBe(true)
+    expect(isExtReference('movie.yaml')).toBe(true)
+    expect(isExtReference('cid=1&type_name=电影')).toBe(false)
+    expect(isExtReference('')).toBe(false)
+    expect(isExtReference('/tmp/must-survive.txt')).toBe(false)
   })
 
   it('runs the complete Spider model in a separate child process', async () => {
@@ -233,6 +245,56 @@ describe.skipIf(!existsSync(dexFixture))('real repository-owned DEX fixture', ()
     const service = new CspSpiderService({ httpClient })
     expect(await service.categories(await realTarget('okhttp-network'))).toEqual([{ id: 'movie', name: 'OkHttp 外观宿主网络' }])
     expect(requests).toEqual(['https://example.com/category.txt'])
+  }, 20_000)
+
+  it('runs okhttp3 interceptors for real before the bridge hop', async () => {
+    const seenHeaders: Record<string, string>[] = []
+    const httpClient: HttpClient = {
+      send: async (request) => {
+        seenHeaders.push(request.headers ?? {})
+        return { status: 200, headers: {}, body: new TextEncoder().encode('拦截器生效') }
+      }
+    }
+    const service = new CspSpiderService({ httpClient })
+    expect(await service.categories(await realTarget('okhttp-interceptor'))).toEqual([{ id: 'movie', name: '拦截器生效' }])
+    expect(seenHeaders).toHaveLength(1)
+    // OkHttp stores header names case-insensitively (lowercased); the bridge keeps that canonical form.
+    expect(seenHeaders[0]['x-fixture']).toBe('intercepted')
+  }, 20_000)
+
+  it('encodes a real multipart/form-data body with a boundary', async () => {
+    const service = new CspSpiderService()
+    const categories = await service.categories(await realTarget('okhttp-multipart'))
+    expect(categories[0].name).toMatch(/^multipart:multipart\/form-data; boundary=macbox-/)
+  }, 20_000)
+
+  it('links android.os.Environment with no real external storage', async () => {
+    const service = new CspSpiderService()
+    expect(await service.categories(await realTarget('environment'))).toEqual([{ id: 'movie', name: 'removed:external' }])
+  }, 20_000)
+
+  it('links WebViewClient defaults and the helper user agent without rendering', async () => {
+    const service = new CspSpiderService()
+    expect(await service.categories(await realTarget('webview-client'))).toEqual([{ id: 'movie', name: 'webview-client:false' }])
+    expect(await service.categories(await realTarget('webview-settings'))).toEqual([
+      { id: 'movie', name: 'ua:MacBox/0.3 (Android Spider isolated helper)' }
+    ])
+  }, 20_000)
+
+  it('fails loudly instead of faking WebView or Dialog UI', async () => {
+    const service = new CspSpiderService()
+    await expect(service.detail(await realTarget(), 'attack:webview')).rejects.toThrow('Native Android WebView')
+    await expect(service.detail(await realTarget(), 'attack:dialog')).rejects.toThrow('Native Android Dialog')
+  }, 20_000)
+
+  it('resolves an ext file reference to its content before Spider.init', async () => {
+    // Regression: configs put a JSON path in `ext` (e.g. ./libs/c/x.json) and the
+    // app must pass the referenced content, not the raw path; passing the path
+    // made XBPQ init() do substring(0, -1) on it.
+    const target = await realTarget('./fixture-ext.json')
+    await fs.writeFile(path.join(path.dirname(target.configPath!), 'fixture-ext.json'), 'echo-me')
+    const service = new CspSpiderService()
+    expect(await service.categories(target)).toEqual([{ id: 'movie', name: 'ext-resolved' }])
   }, 20_000)
 
   it('links a Spider calling context.getPackageManager() early', async () => {
