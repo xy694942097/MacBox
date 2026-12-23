@@ -24,6 +24,7 @@ export function siteStatus(site: { compatibility: SiteCompatibility }): SiteStat
       return 'ok'
     case 'androidSpider':
     case 'jsSpider':
+    case 'pythonSpider':
     case 'woggCloud':
       return 'testing'
     case 'unsupported':

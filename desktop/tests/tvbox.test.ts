@@ -98,14 +98,19 @@ describe('TVBoxConfigParser', () => {
         expect(site.compatibility).toEqual({ kind: 'androidSpider' })
         return
       }
+      if (index === 2) {
+        expect(site.compatibility).toEqual({ kind: 'pythonSpider' })
+        return
+      }
       expect(site.compatibility.kind).toBe('unsupported')
       if (site.compatibility.kind === 'unsupported') {
         expect(site.compatibility.reason.kind).toBe(expectedKinds[index])
       }
     })
-    expect(config.sites.filter(isSupportedSite)).toHaveLength(3)
+    expect(config.sites.filter(isSupportedSite)).toHaveLength(4)
     expect(compatibilityBadgeText(cmsA.compatibility)).toBe('CMS JSON')
     expect(compatibilityBadgeText(config.sites[2].compatibility)).toBe('Android Spider')
+    expect(compatibilityBadgeText(config.sites[4].compatibility)).toBe('Python Spider')
     expect(compatibilitySummaryText(cmsA.compatibility)).toContain('cms.example.com')
   })
 
@@ -169,11 +174,42 @@ describe('TVBoxConfigParser', () => {
     expect(config.sites[1].compatibility).toEqual({ kind: 'androidSpider' })
     expect(compatibilityBadgeText(config.sites[1].compatibility)).toBe('Android Spider')
     expect(config.sites[2].compatibility).toEqual({ kind: 'jsSpider' })
-    expect(config.sites[3].compatibility.kind).toBe('unsupported')
-    if (config.sites[3].compatibility.kind === 'unsupported') {
-      expect(config.sites[3].compatibility.reason.message).toContain('不会下载或执行')
-    }
+    expect(config.sites[3].compatibility).toEqual({ kind: 'pythonSpider' })
     expect(config.sites[4].compatibility.kind).toBe('huyaLive')
+  })
+
+  it('recognizes only a per-site .py entry point as a Python Spider', () => {
+    const config = parseTVBoxConfigText(JSON.stringify({
+      spider: 'https://example.com/shared.py',
+      sites: [
+        { key: 'py_type3', name: 'type 3', type: 3, api: './spider/电影.py', ext: { host: 'https://example.com' } },
+        { key: 'py_query', name: '带查询串', type: 3, api: 'https://example.com/a/b.py?v=2', ext: './ext.json' },
+        { key: 'py_word', name: 'python 类型', type: 'python', api: 'https://example.com/a.py' },
+        { key: 'py_short', name: 'py 类型', type: 'py', api: 'https://example.com/a.PY' },
+        { key: 'py_wrong_type', name: 'type 1', type: 1, api: 'https://example.com/a.py' },
+        { key: 'py_not_script', name: 'py 前缀', type: 3, api: 'https://example.com/python' },
+        { key: 'py_inherited', name: '继承根脚本', type: 3, api: 'https://example.com/api.php/provide/vod/' },
+        { key: 'py_in_path', name: '路径里有 py', type: 3, api: 'https://example.com/py/index.html' }
+      ]
+    }))
+    const kinds = config.sites.map((site) => site.compatibility)
+    expect(kinds[0]).toEqual({ kind: 'pythonSpider' })
+    expect(kinds[1]).toEqual({ kind: 'pythonSpider' })
+    expect(kinds[2]).toEqual({ kind: 'pythonSpider' })
+    expect(kinds[3]).toEqual({ kind: 'pythonSpider' })
+    expect(kinds[4].kind).toBe('unsupported')
+    expect(kinds[5].kind).toBe('unsupported')
+    expect(kinds[6].kind).toBe('unsupported')
+    expect(kinds[7].kind).toBe('unsupported')
+    if (kinds[6].kind === 'unsupported') {
+      expect(kinds[6].reason.kind).toBe('pythonSpider')
+      expect(kinds[6].reason.message).toContain('没有独立的 .py 入口')
+    }
+    // An object ext reaches the script as the same JSON the config declared.
+    expect(config.sites[0].ext).toBe('{"host":"https://example.com"}')
+    expect(config.sites[1].ext).toBe('./ext.json')
+    expect(classifySite('py_type3', '3', './spider/电影.py', undefined, undefined, undefined)).toEqual({ kind: 'pythonSpider' })
+    expect(classifySite('py_word', 'Python', 'https://example.com/a.py', undefined, undefined, undefined)).toEqual({ kind: 'pythonSpider' })
   })
 
   it('accepts UTF-8 BOM and skips non-object entries with warnings', () => {

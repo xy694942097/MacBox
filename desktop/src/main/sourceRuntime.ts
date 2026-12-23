@@ -3,6 +3,7 @@ import { HuyaClient } from '../core/huya'
 import { DEFAULT_POSTER_MAX_BYTES } from './cache'
 import { CspSpiderService } from './cspSpider'
 import { JSSpiderService } from './jsSpider'
+import { PythonSpiderService } from './pythonSpider'
 import { sniffSpiderPlayback } from './spiderSniffer'
 
 export interface SourceRuntimeServices {
@@ -13,6 +14,7 @@ export interface SourceRuntimeServices {
   wogg: WoggClient
   jsSpider: JSSpiderService
   cspSpider: CspSpiderService
+  pythonSpider: PythonSpiderService
 }
 
 /** Composition root for the existing source services; no adapter behavior lives here. */
@@ -27,6 +29,7 @@ export function createSourceRuntimeServices(): SourceRuntimeServices {
     })),
     wogg: new WoggClient(httpClient),
     jsSpider: new JSSpiderService({ sniffer: sniffSpiderPlayback }),
-    cspSpider: new CspSpiderService({ sniffer: sniffSpiderPlayback })
+    cspSpider: new CspSpiderService({ sniffer: sniffSpiderPlayback }),
+    pythonSpider: new PythonSpiderService({ sniffer: sniffSpiderPlayback })
   }
 }

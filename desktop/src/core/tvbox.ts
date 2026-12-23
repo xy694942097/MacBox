@@ -41,10 +41,13 @@ export type SiteCompatibility =
   | { kind: 'woggCloud'; baseURL: string }
   | { kind: 'jsSpider' }
   | { kind: 'androidSpider' }
+  | { kind: 'pythonSpider' }
   | { kind: 'unsupported'; reason: SiteUnsupportedReason }
 
 export function requiresSpiderAuthorization(compatibility: SiteCompatibility): boolean {
-  return compatibility.kind === 'jsSpider' || compatibility.kind === 'androidSpider'
+  return compatibility.kind === 'jsSpider' ||
+    compatibility.kind === 'androidSpider' ||
+    compatibility.kind === 'pythonSpider'
 }
 
 export interface TVBoxSite {
@@ -140,6 +143,8 @@ export function compatibilityBadgeText(compatibility: SiteCompatibility): string
       return 'JS Spider'
     case 'androidSpider':
       return 'Android Spider'
+    case 'pythonSpider':
+      return 'Python Spider'
     case 'unsupported':
       return '不支持'
   }
@@ -165,6 +170,8 @@ export function compatibilitySummaryText(compatibility: SiteCompatibility): stri
       return 'JS/drpy2 Spider · 沙箱隔离 · 需逐源启用'
     case 'androidSpider':
       return 'Android/DEX Spider · 独立 Java 17 进程 · 需逐源启用'
+    case 'pythonSpider':
+      return 'Python Spider · 独立沙箱进程 · 需逐源启用'
     case 'unsupported':
       return `不支持 · ${compatibility.reason.code}`
   }
@@ -418,6 +425,17 @@ export function classifySite(
   // metadata does not make a drpy2/JS source a DEX spider, and is never loaded.
   if (lowerType === '3' && isJavaScript(lowerAPI)) return { kind: 'jsSpider' }
 
+  // A per-site Python script is likewise the executable entry point: type=3
+  // with an api that points at one .py file. Everything else that merely
+  // mentions Python (shared root spider, py_ key, python in a JAR path) stays
+  // unsupported because there is no single script to run.
+  if (
+    (lowerType === '3' || lowerType === 'python' || lowerType === 'py') &&
+    pathBeforeQuery(lowerAPI).endsWith('.py')
+  ) {
+    return { kind: 'pythonSpider' }
+  }
+
   if (isJarOrDex(lowerAPI) || isJarOrDex(lowerJar)) {
     return {
       kind: 'unsupported',
@@ -441,7 +459,7 @@ export function classifySite(
       reason: {
         kind: 'pythonSpider',
         code: 'Python 爬虫',
-        message: '该站点依赖 Python Spider 脚本；MacBox 不内置 Python 运行时，也不会下载或执行该脚本。'
+        message: '该站点声明了 Python Spider，但没有独立的 .py 入口（需要 type=3 且 api 指向 .py 脚本），当前版本不会执行。'
       }
     }
   }
@@ -468,7 +486,7 @@ export function classifySite(
         reason: {
           kind: 'pythonSpider',
           code: 'Python 爬虫',
-          message: '该站点继承的根 spider 是 Python 脚本；MacBox 不内置 Python 运行时，也不会下载或执行它。'
+          message: '该站点继承的根 spider 是 Python 脚本，但没有独立的 .py 入口（需要 type=3 且 api 指向 .py 脚本），当前版本不会执行。'
         }
       }
     }
@@ -572,6 +590,11 @@ function parseSite(object: JsonObject, _index: number, rootSpider?: string): TVB
   const ext = getNonEmptyString(object, 'ext')
   const inheritedSpider = jar === undefined ? rootSpider : undefined
   const compatibility = classifySite(key, rawType, api, jar, ext, inheritedSpider)
+  // Python Spider entries carry their ext as an object; keep it as compact
+  // JSON so the script receives the same value the configuration declared.
+  const objectExt = compatibility.kind === 'pythonSpider' && ext === undefined && asObject(object.ext) !== undefined
+    ? JSON.stringify(object.ext)
+    : undefined
   const site: TVBoxSite = {
     key,
     name,
@@ -585,6 +608,7 @@ function parseSite(object: JsonObject, _index: number, rootSpider?: string): TVB
   if (jar !== undefined) site.jar = jar
   if (inheritedSpider !== undefined) site.spider = inheritedSpider
   if (ext !== undefined) site.ext = ext
+  else if (objectExt !== undefined) site.ext = objectExt
   return site
 }
 

@@ -20,7 +20,7 @@ function episodeIsPlayable(rawURL: string, sourceKind: SourceKind): boolean {
 function episodePresentation(rawURL: string, sourceKind: SourceKind): EpisodePresentation {
   const resource = describePlaybackResource(rawURL, sourceKind)
   if (resource.resolution === 'deferred') {
-    if (resource.kind === 'jsSpider' || resource.kind === 'androidSpider') {
+    if (resource.kind === 'jsSpider' || resource.kind === 'androidSpider' || resource.kind === 'pythonSpider') {
       return { playable: true, tooltip: '播放时由已启用的 Spider 解析公开播放地址' }
     }
     if (resource.kind === 'huyaLive') {

@@ -208,7 +208,7 @@ export interface TemporaryPlaybackCleanupView {
 }
 
 export interface ResolvedPlaybackView {
-  provider: CloudDriveProviderKind | 'huya' | 'jsSpider' | 'androidSpider'
+  provider: CloudDriveProviderKind | 'huya' | 'jsSpider' | 'androidSpider' | 'pythonSpider'
   /** Temporary official playback URL. Kept in renderer memory, never logged. */
   url: string
   format: MediaFormat
