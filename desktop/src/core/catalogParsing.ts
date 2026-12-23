@@ -1,7 +1,7 @@
 /** Tolerant source-category, resource-summary and Catalog-page parsing. */
 
 import type { CatalogPage, CatalogResourceSummary, SourceCategory } from './catalog'
-import { CMSError } from './cmsModels'
+import { SourceError } from './sourceError'
 import { JsonObject, JsonValue, asArray, asObject, getInt, isNull, nonEmptyString } from './jsonValue'
 import { checkApiError, decodeJson, firstString, resolveURLString } from './cmsParsingShared'
 
@@ -27,7 +27,7 @@ export function parseSourceCategories(input: Uint8Array | string): SourceCategor
   let rawItems: JsonValue[]
   if (classValue !== undefined) {
     const array = asArray(classValue)
-    if (!array) throw new CMSError('invalidResponse', 'class 字段不是数组')
+    if (!array) throw new SourceError('invalidResponse', 'class 字段不是数组')
     rawItems = array
   } else if (asArray(root.data)) {
     rawItems = asArray(root.data) as JsonValue[]
@@ -60,7 +60,7 @@ interface LocatedList {
 function locateList(root: JsonObject): LocatedList | undefined {
   if ('list' in root) {
     const array = asArray(root.list)
-    if (!array) throw new CMSError('invalidResponse', 'list 字段不是数组')
+    if (!array) throw new SourceError('invalidResponse', 'list 字段不是数组')
     return { elements: array, metadataContainer: root }
   }
   if ('data' in root) {
@@ -71,12 +71,12 @@ function locateList(root: JsonObject): LocatedList | undefined {
     if (dataObject) {
       if ('list' in dataObject) {
         const listArray = asArray(dataObject.list)
-        if (!listArray) throw new CMSError('invalidResponse', 'data.list 字段不是数组')
+        if (!listArray) throw new SourceError('invalidResponse', 'data.list 字段不是数组')
         return { elements: listArray, metadataContainer: dataObject }
       }
       if ('videos' in dataObject) {
         const videosArray = asArray(dataObject.videos)
-        if (!videosArray) throw new CMSError('invalidResponse', 'data.videos 字段不是数组')
+        if (!videosArray) throw new SourceError('invalidResponse', 'data.videos 字段不是数组')
         return { elements: videosArray, metadataContainer: dataObject }
       }
       return undefined
@@ -86,7 +86,7 @@ function locateList(root: JsonObject): LocatedList | undefined {
   const resultObject = asObject(root.result)
   if (resultObject && 'list' in resultObject) {
     const listArray = asArray(resultObject.list)
-    if (!listArray) throw new CMSError('invalidResponse', 'result.list 字段不是数组')
+    if (!listArray) throw new SourceError('invalidResponse', 'result.list 字段不是数组')
     return { elements: listArray, metadataContainer: resultObject }
   }
   return undefined
@@ -157,8 +157,8 @@ export function parseCatalogPage(input: Uint8Array | string, baseURL?: string): 
     rawItems = []
   } else {
     const error = nonEmptyString(root.error) ?? nonEmptyString(root.err)
-    if (error !== undefined) throw new CMSError('apiError', error)
-    throw new CMSError('invalidResponse', '响应缺少 list 数组')
+    if (error !== undefined) throw new SourceError('apiError', error)
+    throw new SourceError('invalidResponse', '响应缺少 list 数组')
   }
 
   const items: CatalogResourceSummary[] = []
@@ -167,7 +167,7 @@ export function parseCatalogPage(input: Uint8Array | string, baseURL?: string): 
     if (summary) items.push(summary)
   }
   if (rawItems.length > 0 && items.length === 0) {
-    throw new CMSError('invalidResponse', '列表条目缺少可识别的影片字段（需要 id 与名称）')
+    throw new SourceError('invalidResponse', '列表条目缺少可识别的影片字段（需要 id 与名称）')
   }
 
   const page = Math.max(

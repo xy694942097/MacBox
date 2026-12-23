@@ -2,7 +2,7 @@
 
 import { htmlToPlain } from './htmlText'
 import { JsonObject, JsonValue, asObject, getInt, looseString, nonEmptyString } from './jsonValue'
-import { CMSError } from './cmsModels'
+import { SourceError } from './sourceError'
 
 export function decodeJson(input: Uint8Array | string): JsonObject {
   let text: string
@@ -10,7 +10,7 @@ export function decodeJson(input: Uint8Array | string): JsonObject {
     text = input
   } else {
     if (!input || input.length === 0) {
-      throw new CMSError('invalidJSON', '响应内容为空')
+      throw new SourceError('invalidJSON', '响应内容为空')
     }
     let decoded = new TextDecoder('utf-8').decode(input)
     // If UTF-8 produced mostly replacement chars, try UTF-16 fallback.
@@ -26,7 +26,7 @@ export function decodeJson(input: Uint8Array | string): JsonObject {
   }
   if (text.startsWith('\uFEFF')) text = text.slice(1)
   let trimmed = text.trim()
-  if (trimmed === '') throw new CMSError('invalidJSON', '响应内容为空')
+  if (trimmed === '') throw new SourceError('invalidJSON', '响应内容为空')
 
   // JSONP wrappers such as `callback({...});`
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
@@ -44,12 +44,12 @@ export function decodeJson(input: Uint8Array | string): JsonObject {
   if (first !== '{' && first !== '[') {
     const lower = trimmed.toLowerCase()
     if (lower.startsWith('<!doctype html') || lower.startsWith('<html') || lower.startsWith('<')) {
-      throw new CMSError('invalidJSON', '接口返回了 HTML 页面而不是 JSON（可能是错误页、防盗链或接口地址错误）')
+      throw new SourceError('invalidJSON', '接口返回了 HTML 页面而不是 JSON（可能是错误页、防盗链或接口地址错误）')
     }
     if (trimmed.length <= 120 && !trimmed.includes('\n')) {
-      throw new CMSError('apiError', `接口返回：${trimmed}`)
+      throw new SourceError('apiError', `接口返回：${trimmed}`)
     }
-    throw new CMSError('invalidJSON', '接口返回内容不是 JSON（格式错误）')
+    throw new SourceError('invalidJSON', '接口返回内容不是 JSON（格式错误）')
   }
 
   let parsed: JsonValue
@@ -57,10 +57,10 @@ export function decodeJson(input: Uint8Array | string): JsonObject {
     parsed = JSON.parse(trimmed) as JsonValue
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new CMSError('invalidJSON', `JSON 解析失败（${detail}）`)
+    throw new SourceError('invalidJSON', `JSON 解析失败（${detail}）`)
   }
   const root = asObject(parsed)
-  if (!root) throw new CMSError('invalidJSON', 'JSON 根节点不是对象')
+  if (!root) throw new SourceError('invalidJSON', 'JSON 根节点不是对象')
   return root
 }
 
@@ -90,12 +90,12 @@ export function checkApiError(root: JsonObject): void {
   if (getInt(root, 'code') === 0) {
     const message =
       nonEmptyString(root.msg) ?? nonEmptyString(root.message) ?? nonEmptyString(root.error) ?? 'code=0'
-    throw new CMSError('apiError', message)
+    throw new SourceError('apiError', message)
   }
   const hasAnyKnown = 'list' in root || 'class' in root || 'classes' in root || 'data' in root
   if (!hasAnyKnown) {
     const error = nonEmptyString(root.error) ?? nonEmptyString(root.err)
-    if (error !== undefined) throw new CMSError('apiError', error)
+    if (error !== undefined) throw new SourceError('apiError', error)
   }
 }
 

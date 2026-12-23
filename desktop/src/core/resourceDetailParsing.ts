@@ -1,5 +1,5 @@
 import { parseCatalogResourceSummary } from './catalogParsing'
-import { CMSError } from './cmsModels'
+import { SourceError } from './sourceError'
 import { checkApiError, decodeJson, firstString } from './cmsParsingShared'
 import { htmlToPlain } from './htmlText'
 import { asArray, asObject, looseString, type JsonObject, type JsonValue } from './jsonValue'
@@ -19,24 +19,24 @@ function locateDetail(root: JsonObject): JsonValue | undefined {
       if (asObject(listValue)) {
         return listValue
       }
-      throw new CMSError('invalidResponse', 'list 字段不是数组或对象')
+      throw new SourceError('invalidResponse', 'list 字段不是数组或对象')
     }
-    if (array.length === 0) throw new CMSError('emptyDetail', '接口未返回该影片详情')
+    if (array.length === 0) throw new SourceError('emptyDetail', '接口未返回该影片详情')
     return array[0]
   }
   if ('data' in root) {
     const dataValue = root.data
     const array = asArray(dataValue)
     if (array) {
-      if (array.length === 0) throw new CMSError('emptyDetail', '接口未返回该影片详情')
+      if (array.length === 0) throw new SourceError('emptyDetail', '接口未返回该影片详情')
       return array[0]
     }
     const dataObject = asObject(dataValue)
     if (dataObject) {
       if ('list' in dataObject) {
         const listArray = asArray(dataObject.list)
-        if (!listArray) throw new CMSError('invalidResponse', 'data.list 字段不是数组')
-        if (listArray.length === 0) throw new CMSError('emptyDetail', '接口未返回该影片详情')
+        if (!listArray) throw new SourceError('invalidResponse', 'data.list 字段不是数组')
+        if (listArray.length === 0) throw new SourceError('emptyDetail', '接口未返回该影片详情')
         return listArray[0]
       }
       if (looksLikeVideo(dataObject)) return dataObject
@@ -121,11 +121,11 @@ export function parseResourceDetail(input: Uint8Array | string, baseURL?: string
   checkApiError(root)
 
   const videoValue = locateDetail(root)
-  if (videoValue === undefined) throw new CMSError('invalidResponse', '响应缺少影片详情')
+  if (videoValue === undefined) throw new SourceError('invalidResponse', '响应缺少影片详情')
   const object = asObject(videoValue)
-  if (!object) throw new CMSError('invalidResponse', '影片详情不是 JSON 对象')
+  if (!object) throw new SourceError('invalidResponse', '影片详情不是 JSON 对象')
   const summary = parseCatalogResourceSummary(videoValue, baseURL)
-  if (!summary) throw new CMSError('invalidResponse', '详情缺少影片 ID 或名称')
+  if (!summary) throw new SourceError('invalidResponse', '详情缺少影片 ID 或名称')
 
   const detail: ResourceDetail = {
     summary,
