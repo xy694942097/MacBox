@@ -32,6 +32,7 @@ import {
 } from '../../../core/playerChrome'
 import { PLAYBACK_RATE_OPTIONS } from '../../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from '../utils'
+import { DanmakuSettingsPanel } from './DanmakuSettingsPanel'
 import { EpisodeGrid } from './EpisodeGrid'
 import { Icon } from './Icon'
 
@@ -153,6 +154,7 @@ export function PlayerView({
   const [danmakuRetryToken, setDanmakuRetryToken] = useState(0)
   const [danmakuKeyword, setDanmakuKeyword] = useState('')
   const [danmakuKeywordDraft, setDanmakuKeywordDraft] = useState('')
+  const [danmakuPanelOpen, setDanmakuPanelOpen] = useState(false)
 
   // Refs mirror the latest render values for timers and window-level events.
   const isFullscreenRef = useRef(false)
@@ -163,6 +165,7 @@ export function PlayerView({
   const clickTimerRef = useRef<number | null>(null)
   const pointerHeldRef = useRef(false)
   const keyboardFocusRef = useRef(false)
+  const danmakuPanelOpenRef = useRef(false)
   isFullscreenRef.current = isFullscreen
   snapshotStateRef.current = snapshot.state
 
@@ -204,7 +207,8 @@ export function PlayerView({
       elementFullscreen: isFullscreenRef.current,
       playbackState: snapshotStateRef.current,
       controlsFocused: controlsHaveFocus(),
-      pointerActive: pointerHeldRef.current
+      // An open danmaku panel must not fade away with the controls.
+      pointerActive: pointerHeldRef.current || danmakuPanelOpenRef.current
     })
   }, [controlsHaveFocus])
 
@@ -461,6 +465,27 @@ export function PlayerView({
   }, [isFullscreen, snapshot.state, applyControlsVisible, clearHideTimer, scheduleHide])
 
   useEffect(() => clearHideTimer, [clearHideTimer])
+
+  const setDanmakuPanel = (open: boolean) => {
+    danmakuPanelOpenRef.current = open
+    setDanmakuPanelOpen(open)
+  }
+
+  // Pressing anywhere outside the player controls dismisses the danmaku panel.
+  useEffect(() => {
+    if (!danmakuPanelOpen) return
+    const closeOnOutsidePress = (event: PointerEvent) => {
+      if (controlsRef.current?.contains(event.target as Node)) return
+      setDanmakuPanel(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePress)
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePress)
+  }, [danmakuPanelOpen])
+
+  // Once the panel closes, fullscreen playback may hide the controls again.
+  useEffect(() => {
+    if (!danmakuPanelOpen && isFullscreenRef.current && controlsVisibleRef.current) scheduleHide()
+  }, [danmakuPanelOpen, scheduleHide])
 
   // Releasing a drag (for example the seek or volume range) restarts idle timer.
   useEffect(() => {
@@ -814,6 +839,13 @@ export function PlayerView({
       )
       if (event.key === 'Tab' || activeIsAdjustable) keyboardFocusRef.current = true
       if (isFullscreenRef.current) revealControls()
+      // Esc dismisses the danmaku panel first; the next press leaves fullscreen
+      // or the player as usual.
+      if (event.key === 'Escape' && danmakuPanelOpen) {
+        event.preventDefault()
+        setDanmakuPanel(false)
+        return
+      }
       // Esc must always leave fullscreen, even when a control (for example
       // the speed <select>) still owns focus after a mouse click.
       if (event.key === 'Escape' && (document.fullscreenElement || isFullscreenRef.current)) {
@@ -1207,6 +1239,24 @@ export function PlayerView({
                 >
                   弹幕
                 </button>
+                <button
+                  type="button"
+                  className={`player-btn danmaku-settings-btn${danmakuPanelOpen ? ' active' : ''}`}
+                  onClick={() => setDanmakuPanel(!danmakuPanelOpen)}
+                  title="弹幕设置"
+                  aria-label="弹幕设置"
+                  aria-expanded={danmakuPanelOpen}
+                  aria-haspopup="dialog"
+                  data-testid="danmaku-settings-toggle"
+                >
+                  <Icon name="chevron-down" size={13} />
+                </button>
+                {danmakuPanelOpen && (
+                  <DanmakuSettingsPanel
+                    preferences={playbackPreferences}
+                    onUpdate={onUpdatePlaybackPreferences}
+                  />
+                )}
                 <button
                   type="button"
                   className="player-btn fullscreen-btn"

@@ -24,5 +24,9 @@
     "electron.vite.config.ts",
     "vitest.config.mts"
   ],
-  "exclude": ["tests/episodeGrid.test.ts", "tests/categoryFilterFallbackUi.test.ts"]
+  "exclude": [
+    "tests/episodeGrid.test.ts",
+    "tests/categoryFilterFallbackUi.test.ts",
+    "tests/danmakuSettingsPanel.test.ts"
+  ]
 }
