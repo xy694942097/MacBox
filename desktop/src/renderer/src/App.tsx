@@ -24,6 +24,7 @@ import { formatTime, toErrorMessage } from './utils'
 import { compatibilityBadgeText, requiresSpiderAuthorization } from '../../core/tvbox'
 import { sourceOperationAvailable } from '../../core/sourceCapabilities'
 import { useBrowseContent } from './useBrowseContent'
+import { ResourceDetailLoader } from './resourceDetailLoader'
 
 type ViewName = 'browse' | 'detail' | 'player'
 
@@ -59,6 +60,9 @@ export default function App(): JSX.Element {
   const [detailSiteId, setDetailSiteId] = useState<string | undefined>()
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | undefined>()
+  const [detailLoader] = useState(
+    () => new ResourceDetailLoader((query) => api.cmsDetail(query))
+  )
   const [playerState, setPlayerState] = useState<{ sourceIndex: number; episodeIndex: number } | null>(null)
 
   const [searchScopeOpen, setSearchScopeOpen] = useState(false)
@@ -72,7 +76,6 @@ export default function App(): JSX.Element {
   const [playbackHistoryOpen, setPlaybackHistoryOpen] = useState(false)
   const [pendingResume, setPendingResume] = useState<PlaybackHistoryEntry | null>(null)
 
-  const detailSeqRef = useRef(0)
   const playbackSeqRef = useRef(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
@@ -307,26 +310,43 @@ export default function App(): JSX.Element {
     setSearchHistoryIndex(-1)
   }
 
+  const loadDetail = useCallback(async (
+    summary: CMSVideoSummary,
+    repositoryId: string,
+    resume?: PlaybackHistoryEntry,
+    isActive?: () => boolean
+  ) => {
+    await detailLoader.load(
+      { siteId: repositoryId, videoId: summary.id, resume, isActive },
+      {
+        onStart: () => {
+          setSelectedSummary(summary)
+          setDetail(null)
+          setDetailSiteId(repositoryId)
+          setDetailError(undefined)
+          setDetailLoading(true)
+          setPlayerState(null)
+          setView('detail')
+        },
+        onSuccess: (result) => {
+          setDetail(result)
+          if (resume) {
+            setPlayerState({ sourceIndex: resume.sourceIndex, episodeIndex: resume.episodeIndex })
+            setView('player')
+          }
+        },
+        onError: setDetailError,
+        onFinish: () => {
+          setDetailLoading(false)
+          if (resume) setPendingResume(null)
+        }
+      }
+    )
+  }, [detailLoader])
+
   const openDetail = async (summary: CMSVideoSummary, repositoryId = selectedSite?.id) => {
     if (!repositoryId || !bootstrap?.sites.some((site) => site.id === repositoryId)) return
-    const seq = ++detailSeqRef.current
-    setSelectedSummary(summary)
-    setDetail(null)
-    setDetailSiteId(repositoryId)
-    setDetailError(undefined)
-    setDetailLoading(true)
-    setPlayerState(null)
-    setView('detail')
-    try {
-      const result = await api.cmsDetail({ siteId: repositoryId, videoId: summary.id })
-      if (seq !== detailSeqRef.current) return
-      setDetail(result)
-    } catch (error) {
-      if (seq !== detailSeqRef.current) return
-      setDetailError(toErrorMessage(error))
-    } finally {
-      if (seq === detailSeqRef.current) setDetailLoading(false)
-    }
+    await loadDetail(summary, repositoryId)
   }
 
   const handleQuickResume = async (entry: PlaybackHistoryEntry) => {
@@ -351,46 +371,17 @@ export default function App(): JSX.Element {
   useEffect(() => {
     const entry = pendingResume
     if (!entry || !selectedSite || selectedSite.id !== entry.siteId) return
-    const seq = ++detailSeqRef.current
     let cancelled = false
-    setSelectedSummary({ id: entry.videoId, name: entry.videoTitle })
-    setDetail(null)
-    setDetailSiteId(entry.siteId)
-    setDetailError(undefined)
-    setDetailLoading(true)
-    setPlayerState(null)
-    setView('detail')
-    const run = async () => {
-      try {
-        const result = await api.cmsDetail({ siteId: entry.siteId, videoId: entry.videoId })
-        if (cancelled || seq !== detailSeqRef.current) return
-        const source = result.playSources[entry.sourceIndex]
-        if (!source || source.name.trim() !== entry.sourceName.trim()) {
-          throw new Error(`原线路“${entry.sourceName}”已变化，未播放其他线路。`)
-        }
-        const episode = source.episodes[entry.episodeIndex]
-        if (!episode || episode.title.trim() !== entry.episodeTitle.trim()) {
-          throw new Error(`原选集“${entry.episodeTitle}”已变化或下线，未播放其他选集。`)
-        }
-        setDetail(result)
-        setPlayerState({ sourceIndex: entry.sourceIndex, episodeIndex: entry.episodeIndex })
-        setView('player')
-      } catch (error) {
-        if (!cancelled && seq === detailSeqRef.current) {
-          setDetailError(`无法快速续播：${toErrorMessage(error)}`)
-        }
-      } finally {
-        if (!cancelled && seq === detailSeqRef.current) {
-          setDetailLoading(false)
-          setPendingResume(null)
-        }
-      }
-    }
-    void run()
+    void loadDetail(
+      { id: entry.videoId, name: entry.videoTitle },
+      entry.siteId,
+      entry,
+      () => !cancelled
+    )
     return () => {
       cancelled = true
     }
-  }, [pendingResume, selectedSite?.id])
+  }, [loadDetail, pendingResume, selectedSite?.id])
 
   const applyBootstrap = (next: AppBootstrap) => {
     setBootstrap(next)
