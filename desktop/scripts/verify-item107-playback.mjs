@@ -134,14 +134,6 @@ async function main() {
     }, null, { timeout: 30_000, polling: 100 })
 
     await page.getByTestId('rate-select').selectOption('1.5')
-    // The HLS forward buffer is a global preference and lives in the settings center.
-    await page.click('[data-testid="open-settings"]')
-    await page.waitForSelector('[data-testid="settings-center"]', { timeout: 10_000 })
-    await page.click('[data-testid="settings-tab-playback"]')
-    await page.fill('[data-testid="settings-forward-buffer"]', '45')
-    await page.press('[data-testid="settings-forward-buffer"]', 'Enter')
-    await page.click('[data-testid="settings-close"]')
-    await page.waitForSelector('[data-testid="settings-center"]', { state: 'detached', timeout: 10_000 })
     const duration = await page.locator('video[data-engine="html5"]').evaluate((video) => video.duration)
     const target = Math.max(1, Math.min(12, duration * 0.3))
     await setRange(page, 'seek-slider', target)
@@ -159,8 +151,23 @@ async function main() {
     await page.mouse.move(seekBox.x - 30, seekBox.y - 40)
     await page.getByTestId('seek-preview').waitFor({ state: 'detached', timeout: 5_000 })
     evidence.steps.seekPreview = previewText
+    // The play/pause button decides from the reported playback state, so wait
+    // until the engine has settled after the seek before pausing.
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="player-status"]')?.dataset.state === 'playing',
+      null,
+      { timeout: 15_000 }
+    )
     await page.getByTestId('play-pause').click()
     await page.waitForFunction(() => document.querySelector('video[data-engine="html5"]')?.paused === true)
+    // The HLS forward buffer is a global preference and lives in the settings center.
+    await page.click('[data-testid="open-settings"]')
+    await page.waitForSelector('[data-testid="settings-center"]', { timeout: 10_000 })
+    await page.click('[data-testid="settings-tab-playback"]')
+    await page.fill('[data-testid="settings-forward-buffer"]', '45')
+    await page.press('[data-testid="settings-forward-buffer"]', 'Enter')
+    await page.click('[data-testid="settings-close"]')
+    await page.waitForSelector('[data-testid="settings-center"]', { state: 'detached', timeout: 10_000 })
 
     const before = await readStateWhen(
       stateDir,
