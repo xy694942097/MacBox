@@ -9,6 +9,7 @@ import {
 } from '../core'
 import type { CloudAuthManager } from './cloudAuth'
 import type { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
+import { describePlaybackResource } from '../core/playbackResource'
 import { shouldRemuxCloudPlayback, type MediaRemuxService } from './mediaRemux'
 import type { SourceLocator } from './sourceLocator'
 import type { SourceRuntimeServices } from './sourceRuntime'
@@ -47,8 +48,9 @@ export class PlaybackResolver {
   async resolve(query: PlaybackQuery, sender: WebContents): Promise<ResolvedPlaybackView> {
     const { siteId, rawUrl } = query
     const site = this.deps.locator.resolveSite(siteId)
+    const resource = describePlaybackResource(rawUrl, site.compatibility.kind)
     const playbackGeneration = this.beginPlayback(sender)
-    if (site.compatibility.kind === 'jsSpider') {
+    if (resource.kind === 'jsSpider') {
       const flag = optionalString(query.flag, 300) ?? ''
       const videoId = optionalString(query.videoId, 200)
       const playback = await this.deps.services.jsSpider.play(
@@ -66,7 +68,7 @@ export class PlaybackResolver {
         officialPreviewNotice: ''
       }
     }
-    if (site.compatibility.kind === 'androidSpider') {
+    if (resource.kind === 'androidSpider') {
       const flag = optionalString(query.flag, 300) ?? ''
       const videoId = optionalString(query.videoId, 200)
       const playback = await this.deps.services.cspSpider.play(
@@ -84,7 +86,7 @@ export class PlaybackResolver {
         officialPreviewNotice: ''
       }
     }
-    if (site.compatibility.kind === 'huyaLive') {
+    if (resource.kind === 'huyaLive') {
       // The temporary line URL is resolved here and only kept in renderer memory.
       const resolved = await this.deps.services.huya.resolvePlayback(rawUrl)
       return {

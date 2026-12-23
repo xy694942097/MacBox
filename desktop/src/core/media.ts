@@ -11,6 +11,9 @@ export type MediaFormat =
   | { kind: 'httpOther' }
   | { kind: 'unsupported'; reason: string }
 
+export type DirectMediaFormat = Extract<MediaFormat, { kind: 'mp4' | 'm3u8' | 'flv' | 'httpOther' }>
+type UnsupportedMediaFormat = Extract<MediaFormat, { kind: 'unsupported' }>
+
 const UNSUPPORTED_EXTENSIONS = new Set([
   'avi',
   'mkv',
@@ -84,7 +87,7 @@ export function classifyMediaURL(rawURL: string): MediaFormat {
   return classifyUrl(url)
 }
 
-function classifyUrl(url: URL): MediaFormat {
+function classifyUrl(url: URL): DirectMediaFormat | UnsupportedMediaFormat {
   const scheme = url.protocol.replace(/:$/, '').toLowerCase()
   if (!scheme) return { kind: 'unsupported', reason: '播放地址缺少协议' }
   if (scheme !== 'http' && scheme !== 'https') {
@@ -110,7 +113,7 @@ function classifyUrl(url: URL): MediaFormat {
 }
 
 export type MediaResolveResult =
-  | { ok: true; url: string; format: MediaFormat }
+  | { ok: true; url: string; format: DirectMediaFormat }
   | { ok: false; reason: string }
 
 export function resolveMediaURL(rawURL: string): MediaResolveResult {

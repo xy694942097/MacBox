@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { TVBoxSite } from '../src/core'
+import { huyaCategories } from '../src/core/huya'
 import type { CMSCache } from '../src/main/cmsCache'
 import { SourceGateway } from '../src/main/sourceGateway'
 import { SourceLocator, type SourceLocatorStore } from '../src/main/sourceLocator'
@@ -117,5 +118,79 @@ describe('SourceGateway', () => {
 
     await gateway.search({ siteId: 'cms', keyword: 'keyword', page: 1 })
     expect(search).toHaveBeenCalledWith('https://cms.example.test/api.php', 'keyword', 1)
+  })
+
+  it('routes Huya content operations to the native live adapter without caching', async () => {
+    const page = { items: [], page: 2, pageCount: 3 }
+    const detail = { summary: { id: '123', name: 'Room' }, playSources: [] }
+    const fetchVideos = vi.fn().mockResolvedValue(page)
+    const search = vi.fn().mockResolvedValue(page)
+    const fetchDetail = vi.fn().mockResolvedValue(detail)
+    const gateway = new SourceGateway(
+      locatorFor(site('huyaLive')),
+      cacheWith({}),
+      servicesWith({ huya: { fetchVideos, search, fetchDetail } })
+    )
+
+    await expect(gateway.categories('huya')).resolves.toBe(huyaCategories)
+    await expect(gateway.videos({ siteId: 'huya', categoryId: '1', page: 2 })).resolves.toBe(page)
+    await expect(gateway.search({ siteId: 'huya', keyword: 'room', page: 2 })).resolves.toBe(page)
+    await expect(gateway.detail({ siteId: 'huya', videoId: '123' })).resolves.toBe(detail)
+    expect(fetchVideos).toHaveBeenCalledWith('1', 2)
+    expect(search).toHaveBeenCalledWith('room', 2)
+    expect(fetchDetail).toHaveBeenCalledWith('123')
+  })
+
+  it('routes Wogg search and detail while preserving scoped-search cancellation', async () => {
+    const page = { items: [], page: 1, pageCount: 1 }
+    const detail = { summary: { id: 'cloud', name: 'Cloud' }, playSources: [] }
+    const search = vi.fn().mockResolvedValue(page)
+    const fetchDetail = vi.fn().mockResolvedValue(detail)
+    const gateway = new SourceGateway(
+      locatorFor(site('woggCloud')),
+      cacheWith({}),
+      servicesWith({ wogg: { search, fetchDetail } })
+    )
+    const controller = new AbortController()
+
+    await expect(gateway.categories('wogg')).resolves.toEqual([])
+    await expect(gateway.search(
+      { siteId: 'wogg', keyword: 'cloud', page: 1 },
+      controller.signal
+    )).resolves.toBe(page)
+    await expect(gateway.detail({ siteId: 'wogg', videoId: 'cloud' })).resolves.toBe(detail)
+    expect(search).toHaveBeenCalledWith('cloud', controller.signal)
+    expect(fetchDetail).toHaveBeenCalledWith('cloud')
+  })
+
+  it('keeps Android Spider authorization, cache keys and search argument order', async () => {
+    const result = { items: [], page: 3, pageCount: 4 }
+    const search = vi.fn().mockResolvedValue(result)
+    const getSearch = vi.fn().mockResolvedValue(undefined)
+    const setSearch = vi.fn().mockResolvedValue(true)
+    const gateway = new SourceGateway(
+      locatorFor(site('androidSpider')),
+      cacheWith({ getSearch, setSearch }),
+      servicesWith({ cspSpider: { search } })
+    )
+    const controller = new AbortController()
+
+    await expect(gateway.search(
+      { siteId: 'android-source', keyword: 'keyword', page: 3 },
+      controller.signal
+    )).resolves.toBe(result)
+
+    expect(getSearch).toHaveBeenCalledWith('spider:android-source', 'keyword', 3)
+    expect(setSearch).toHaveBeenCalledWith('spider:android-source', 'keyword', 3, result)
+    expect(search).toHaveBeenCalledWith({
+      siteId: 'android-source',
+      name: 'Fixture',
+      api: 'fixture.js',
+      jar: undefined,
+      spider: undefined,
+      ext: undefined,
+      configURL: 'https://config.example.test/tv.json',
+      configPath: '/fixtures/tv.json'
+    }, 'keyword', 3, controller.signal)
   })
 })
