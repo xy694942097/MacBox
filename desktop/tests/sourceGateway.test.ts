@@ -78,15 +78,22 @@ describe('SourceGateway', () => {
     }, 'keyword', 2, controller.signal)
   })
 
-  it('keeps Wogg browse rejection ahead of category parameter validation', async () => {
+  it('routes Wogg homepage and category browsing after validating parameters', async () => {
+    const home = { items: [], page: 1, pageCount: 1 }
+    const category = { items: [], page: 2, pageCount: 3 }
+    const videos = vi.fn(async (categoryId: string | undefined) => categoryId ? category : home)
     const gateway = new SourceGateway(
       locatorFor(site('woggCloud')),
       cacheWith({}),
-      servicesWith({})
+      servicesWith({ wogg: { videos } })
     )
-    await expect(gateway.videos({ siteId: 'wogg', categoryId: 42, page: 'invalid' })).rejects.toThrow(
-      '玩偶哥哥源仅支持搜索，不支持分类列表浏览'
-    )
+
+    await expect(gateway.videos({ siteId: 'wogg', categoryId: undefined, page: 1 })).resolves.toBe(home)
+    await expect(gateway.videos({ siteId: 'wogg', categoryId: '2', page: 2 })).resolves.toBe(category)
+    await expect(gateway.videos({ siteId: 'wogg', categoryId: 42, page: 'invalid' })).rejects.toThrow()
+    expect(videos).toHaveBeenNthCalledWith(1, undefined, 1)
+    expect(videos).toHaveBeenNthCalledWith(2, '2', 2)
+    expect(videos).toHaveBeenCalledTimes(2)
   })
 
   it('keeps cache read/write failures non-fatal for live CMS loads', async () => {
@@ -144,16 +151,17 @@ describe('SourceGateway', () => {
   it('routes Wogg search and detail while preserving scoped-search cancellation', async () => {
     const page = { items: [], page: 1, pageCount: 1 }
     const detail = { summary: { id: 'cloud', name: 'Cloud' }, playSources: [] }
+    const categories = vi.fn().mockResolvedValue([{ id: '2', name: '玩偶剧集' }])
     const search = vi.fn().mockResolvedValue(page)
     const fetchDetail = vi.fn().mockResolvedValue(detail)
     const gateway = new SourceGateway(
       locatorFor(site('woggCloud')),
       cacheWith({}),
-      servicesWith({ wogg: { search, fetchDetail } })
+      servicesWith({ wogg: { categories, search, fetchDetail } })
     )
     const controller = new AbortController()
 
-    await expect(gateway.categories('wogg')).resolves.toEqual([])
+    await expect(gateway.categories('wogg')).resolves.toEqual([{ id: '2', name: '玩偶剧集' }])
     await expect(gateway.search(
       { siteId: 'wogg', keyword: 'cloud', page: 1 },
       controller.signal

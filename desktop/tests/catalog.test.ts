@@ -159,24 +159,30 @@ describe('source Catalog behavior', () => {
     expect(search).toHaveBeenCalledWith('主播', 2)
   })
 
-  it('keeps Wogg search-only while validating the requested page and forwarding cancellation', async () => {
-    const firstPage = { items: [{ id: 'cloud', name: '云盘资源' }], page: 1, pageCount: 1 }
-    const search = vi.fn().mockResolvedValue(firstPage)
+  it('routes Wogg homepage/category discovery while preserving search cancellation', async () => {
+    const sourceCategories = [{ id: '2', name: '玩偶剧集' }]
+    const homePage = { items: [{ id: 'home', name: '首页推荐' }], page: 1, pageCount: 1 }
+    const categoryPage = { items: [{ id: 'cloud', name: '云盘资源' }], page: 2, pageCount: 3 }
+    const searchPage = { items: [{ id: 'cloud', name: '云盘资源' }], page: 1, pageCount: 1 }
+    const categories = vi.fn().mockResolvedValue(sourceCategories)
+    const videos = vi.fn(async (categoryId: string | undefined) => categoryId ? categoryPage : homePage)
+    const search = vi.fn().mockResolvedValue(searchPage)
     const gateway = new SourceGateway(
       locatorFor([{ id: 'wogg', kind: 'woggCloud' }]),
       cacheWith({}),
-      servicesWith({ wogg: { search } })
+      servicesWith({ wogg: { categories, videos, search } })
     )
     const controller = new AbortController()
 
-    await expect(gateway.categories('wogg')).resolves.toEqual([])
-    await expect(gateway.videos({ siteId: 'wogg', categoryId: 42, page: 'invalid' })).rejects.toThrow(
-      '玩偶哥哥源仅支持搜索，不支持分类列表浏览'
-    )
+    await expect(gateway.categories('wogg')).resolves.toBe(sourceCategories)
+    await expect(gateway.videos({ siteId: 'wogg', categoryId: undefined, page: 1 })).resolves.toBe(homePage)
+    await expect(gateway.videos({ siteId: 'wogg', categoryId: '2', page: 2 })).resolves.toBe(categoryPage)
     await expect(gateway.search(
       { siteId: 'wogg', keyword: '云盘', page: 7 },
       controller.signal
-    )).resolves.toBe(firstPage)
+    )).resolves.toBe(searchPage)
+    expect(videos).toHaveBeenNthCalledWith(1, undefined, 1)
+    expect(videos).toHaveBeenNthCalledWith(2, '2', 2)
     expect(search).toHaveBeenCalledWith('云盘', controller.signal)
     expect(search.mock.calls[0]).toHaveLength(2)
   })

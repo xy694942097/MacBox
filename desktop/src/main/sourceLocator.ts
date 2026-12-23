@@ -28,7 +28,7 @@ export class SourceLocator {
       return site.compatibility.baseURL
     }
     if (site.compatibility.kind === 'woggCloud') {
-      throw new Error('该源是玩偶哥哥云盘聚合源，请使用搜索/详情接口')
+      throw new Error('该源是玩偶哥哥云盘聚合源，请使用玩偶哥哥分类/搜索/详情接口')
     }
     if (site.compatibility.kind === 'huyaLive') throw new Error('虎牙直播仅支持分类浏览和房间播放')
     if (site.compatibility.kind === 'jsSpider') throw new Error('JS Spider 请使用隔离 Spider 接口')

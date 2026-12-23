@@ -90,7 +90,6 @@ export function BrowseView({
     )
   }
 
-  const isWogg = site.compatibility.kind === 'woggCloud'
   let requestHost = ''
   if ('baseURL' in site.compatibility) {
     try {
@@ -98,23 +97,6 @@ export function BrowseView({
     } catch {
       requestHost = '地址无效'
     }
-  }
-
-  if (site.compatibility.kind === 'woggCloud' && !isSearch) {
-    return (
-      <div className="banner warn" data-testid="wogg-banner">
-        <strong>玩偶哥哥</strong>
-        <div className="banner-line">在上方搜索影片；公开分享解析本身无需登录，不转存。</div>
-        <details className="banner-details">
-          <summary>格式与限制</summary>
-          <div className="banner-details-body">
-            支持闪电/夸克/阿里云盘/UC 公开分享预览（可能有时长限制）；已登录的夸克会临时转存当前选集用于完整播放，源站访问校验会直接报错。
-            HTML5 + hls.js 仅支持 MP4 / M3U8，不支持 MKV / ASS。
-          </div>
-        </details>
-        <div className="banner-meta">基础地址：{site.compatibility.baseURL}</div>
-      </div>
-    )
   }
 
   return (
@@ -195,7 +177,6 @@ export function BrowseView({
         <>
           <VideoGrid site={site} items={page.items} onOpenDetail={onOpenDetail} />
 
-          {(!isWogg || isSearch) && (
           <div className="pagination">
             <button
               type="button"
@@ -217,7 +198,6 @@ export function BrowseView({
               下一页
             </button>
           </div>
-          )}
         </>
       )}
     </div>

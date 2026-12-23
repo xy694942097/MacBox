@@ -46,10 +46,10 @@ describe('per-site source capabilities', () => {
     expect(capabilities.operations.search).toBe('supported')
   })
 
-  it('marks Wogg search/detail/playback available but rejects category browsing', () => {
+  it('marks Wogg homepage/category browsing, search, detail and playback available', () => {
     expect(deriveSourceCapabilities(site('woggCloud')).operations).toEqual({
-      categories: 'unsupported',
-      browse: 'unsupported',
+      categories: 'supported',
+      browse: 'supported',
       search: 'supported',
       detail: 'supported',
       playback: 'supported'

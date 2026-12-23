@@ -51,8 +51,8 @@ export function deriveSourceCapabilities(site: SourceCapabilityInput): SourceCap
     case 'woggCloud':
       return {
         operations: {
-          categories: 'unsupported',
-          browse: 'unsupported',
+          categories: 'supported',
+          browse: 'supported',
           search: 'supported',
           detail: 'supported',
           playback: 'supported'

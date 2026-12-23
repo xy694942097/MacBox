@@ -6,6 +6,7 @@
  */
 
 import type { CMSPage, CMSVideoSummary } from './cmsModels'
+import type { SourceCategory } from './catalog'
 import type { ResourceDetail, ResourceEpisode, ResourcePlaySource } from './resourceDetail'
 import { CMSError } from './cmsModels'
 import { htmlToPlain } from './htmlText'
@@ -80,7 +81,9 @@ export class WoggNotImplementedError extends Error {
 }
 
 export interface WoggService {
-  search(keyword: string): Promise<CMSPage>
+  categories(signal?: AbortSignal): Promise<SourceCategory[]>
+  videos(categoryID: string | undefined, page: number, signal?: AbortSignal): Promise<CMSPage>
+  search(keyword: string, signal?: AbortSignal): Promise<CMSPage>
   fetchRawDetail(videoID: string): Promise<WoggRawDetail>
   fetchDetail(videoID: string): Promise<ResourceDetail>
   resolvePlayback(
@@ -93,6 +96,16 @@ export interface WoggService {
 
 /** Kept for compatibility with phase-1 imports; no longer used by main. */
 export class PlaceholderWoggService implements WoggService {
+  async categories(_signal?: AbortSignal): Promise<SourceCategory[]> {
+    throw new WoggNotImplementedError()
+  }
+  async videos(
+    _categoryID: string | undefined,
+    _page: number,
+    _signal?: AbortSignal
+  ): Promise<CMSPage> {
+    throw new WoggNotImplementedError()
+  }
   async search(_keyword: string): Promise<CMSPage> {
     throw new WoggNotImplementedError()
   }
@@ -255,6 +268,8 @@ export function cloudFileFromWoggEpisode(
 
 // MARK: - HTML parser
 
+const WOGG_CATEGORY_PAGE_SIZE = 72
+
 function firstCapture(pattern: string, text: string): string | undefined {
   let regex: RegExp
   try {
@@ -350,6 +365,68 @@ function parseAuxArea(html: string): string | undefined {
 }
 
 export const WoggHTMLParser = {
+  parseCategories(html: string): SourceCategory[] {
+    const categories: SourceCategory[] = []
+    const seen = new Set<string>()
+    const links = html.matchAll(/<a\b[^>]*href="\/vodtype\/(\w+)\.html"[^>]*>(.*?)<\/a>/gis)
+    for (const link of links) {
+      const id = link[1]
+      if (!id || seen.has(id)) continue
+      const name = htmlToPlain(link[2] ?? '') || firstCapture('title="([^"]+)"', link[0])
+      if (!name) continue
+      seen.add(id)
+      categories.push({ id, name: decodeHTML(name) })
+    }
+    return categories
+  },
+
+  parseVideos(html: string, page: number, paginated = true): CMSPage {
+    const starts = [...html.matchAll(/<div\s+class="module-item(?:\s[^"]*)?"[^>]*>/gi)]
+      .map((match) => match.index)
+      .filter((index): index is number => index !== undefined)
+    const items: CMSVideoSummary[] = []
+    const seen = new Set<string>()
+    for (const [index, start] of starts.entries()) {
+      const end = starts[index + 1] ?? Math.min(html.length, start + 20_000)
+      const block = html.slice(start, end)
+      const id = firstCapture('/voddetail/(\\d+)\\.html', block)
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const name = valueAttribute([
+        '<a[^>]*href="/voddetail/\\d+\\.html"[^>]*title="([^"]*)"',
+        '<a[^>]*title="([^"]*)"[^>]*href="/voddetail/\\d+\\.html"',
+        '<div[^>]*class="video-name"[^>]*>(.*?)</div>'
+      ], block) ?? `影片 ${id}`
+      const summary: CMSVideoSummary = { id, name }
+      const poster = imageURL(block)
+      const rawRemarks = firstCapture('<div[^>]*class="module-item-text"[^>]*>(.*?)</div>', block)
+      const rawType = firstCapture('<a[^>]*href="/vodtype/\\w+\\.html"[^>]*>(.*?)</a>', block)
+      const categoryId = firstCapture('/vodtype/(\\w+)\\.html', block)
+      if (poster) summary.posterURL = poster
+      if (rawRemarks) summary.remarks = decodeHTML(rawRemarks)
+      if (rawType) summary.typeName = decodeHTML(rawType)
+      if (categoryId) summary.categoryId = categoryId
+      items.push(summary)
+    }
+
+    const totalText =
+      firstCapture('<[^>]*class="mac_total"[^>]*>\\s*(\\d+)\\s*<', html) ??
+      firstCapture(`\\$\\(["']\\.mac_total["']\\)\\.text\\(["'](\\d+)["']\\)`, html)
+    const total = totalText === undefined ? undefined : Number(totalText)
+    const hasNext = /<a\b[^>]*>\s*下一页\s*<\/a>/i.test(html)
+    const pageCount = !paginated
+      ? 1
+      : total !== undefined
+        ? Math.max(page, Math.ceil(total / WOGG_CATEGORY_PAGE_SIZE))
+        : hasNext ? page + 1 : Math.max(1, page)
+    const result: CMSPage = { items, page, pageCount }
+    if (paginated && total !== undefined) {
+      result.total = total
+      result.limit = WOGG_CATEGORY_PAGE_SIZE
+    }
+    return result
+  },
+
   parseSearch(html: string, _baseURL?: string): CMSVideoSummary[] {
     const marker = '<div class="module-search-item">'
     const ranges: number[] = []
@@ -578,6 +655,29 @@ export class WoggClient implements WoggService {
       throw new CMSError('invalidResponse', '玩偶哥哥页面不是有效的文本')
     }
     return html
+  }
+
+  async categories(signal?: AbortSignal): Promise<SourceCategory[]> {
+    const html = await this.fetchHTML(`${this.baseURL}/`, signal)
+    return WoggHTMLParser.parseCategories(html)
+  }
+
+  async videos(categoryID: string | undefined, page: number, signal?: AbortSignal): Promise<CMSPage> {
+    const category = categoryID?.trim()
+    const url = category
+      ? `${this.baseURL}/vodshow/${encodeURIComponent(category)}--------${page}---.html`
+      : `${this.baseURL}/`
+    const html = await this.fetchHTML(url, signal)
+    const result = WoggHTMLParser.parseVideos(html, page, Boolean(category))
+    if (
+      result.items.length === 0 &&
+      !html.includes('module-list') &&
+      !html.includes('module-items') &&
+      !html.includes('mac_total')
+    ) {
+      throw new CMSError('invalidResponse', '玩偶哥哥首页或分类页面未返回可识别的列表结构')
+    }
+    return result
   }
 
   async search(keyword: string, signal?: AbortSignal): Promise<CMSPage> {
