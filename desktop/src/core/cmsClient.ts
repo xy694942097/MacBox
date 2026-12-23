@@ -12,7 +12,8 @@ import {
 import { CMSError, CMSPage, CMSCategory, CMSVideoDetail } from './cmsModels'
 import { CMSRequestBuilder } from './cmsRequestBuilder'
 import { parseCMSCategories, parseCMSDetail, parseCMSList } from './cmsParsing'
-import { TVBoxConfig, TVBoxConfigError, decodeConfigTextFromBytes, parseTVBoxConfigText } from './tvbox'
+import { TVBoxConfig, TVBoxConfigError } from './tvbox'
+import { ConfigDocument, MultiRepoConfigError, MultiRepoLoader } from './multiRepo'
 
 function mapTransportError(error: unknown): never {
   if (error instanceof CMSError) throw error
@@ -140,6 +141,11 @@ export class CMSClient {
   }
 }
 
+/**
+ * Compatibility facade over the canonical repository document loader.
+ * New repository-management code should use MultiRepoLoader directly so it can
+ * retain directory children; fetchConfig remains for single-config consumers.
+ */
 export class RemoteConfigService {
   readonly httpClient: HttpClient
 
@@ -147,7 +153,7 @@ export class RemoteConfigService {
     this.httpClient = httpClient
   }
 
-  async fetchConfig(urlString: string): Promise<{ rawContent: string; config: TVBoxConfig }> {
+  async fetchDocument(urlString: string): Promise<{ rawContent: string; document: ConfigDocument }> {
     let url: URL
     try {
       url = new URL(urlString)
@@ -158,21 +164,24 @@ export class RemoteConfigService {
     if ((scheme !== 'http' && scheme !== 'https') || !url.hostname) {
       throw new CMSError('invalidURL', '远程配置必须是有效的 HTTP(S) 地址')
     }
-    const request = buildHttpRequest(url.toString(), 25_000)
-    let response
     try {
-      response = await this.httpClient.send(request)
+      return await new MultiRepoLoader(this.httpClient, { timeoutMs: 25_000 }).fetchDocument(url.toString())
     } catch (error) {
+      if (error instanceof TVBoxConfigError) throw error
+      if (error instanceof MultiRepoConfigError) {
+        if (error.code === 'httpStatus') throw new CMSError('httpStatus', error.detail)
+        if (error.code === 'missingContent') throw new TVBoxConfigError('emptyContent')
+        throw new CMSError('invalidURL', '远程配置必须是有效的 HTTP(S) 地址')
+      }
       mapTransportError(error)
     }
-    if (response.status < 200 || response.status >= 300) {
-      throw new CMSError('httpStatus', response.status)
+  }
+
+  async fetchConfig(urlString: string): Promise<{ rawContent: string; config: TVBoxConfig }> {
+    const { rawContent, document } = await this.fetchDocument(urlString)
+    if (document.kind !== 'config') {
+      throw new TVBoxConfigError('unsupportedContent', '该地址是多仓目录，请通过多仓配置管理展开子配置')
     }
-    if (response.body.length === 0) {
-      throw new TVBoxConfigError('emptyContent')
-    }
-    const raw = decodeConfigTextFromBytes(response.body)
-    const config = parseTVBoxConfigText(raw)
-    return { rawContent: raw, config }
+    return { rawContent, config: document.config }
   }
 }

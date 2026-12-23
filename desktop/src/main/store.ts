@@ -33,7 +33,6 @@ import {
   TVBoxSite,
   applySourceLibraryPreferencesPatch,
   applyPlaybackPreferencesPatch,
-  classifySite,
   configParentMap,
   createFetchHttpClient,
   defaultPlaybackPreferences,
@@ -44,40 +43,30 @@ import {
   normalizeSearchHistory,
   normalizeSourceLibraryPreferences,
   parseDefaultSources,
-  parseMultiRepoString,
-  parseTVBoxConfigText,
+  parseConfigDocumentText,
   recordSearchHistory,
   removePlaybackHistoryEntry,
   removeSearchHistoryEntry,
   requiresSpiderAuthorization,
   selectionCandidates,
-  siteIdentity,
   sourceIdForRepository,
   upsertPlaybackProgress
 } from '../core'
+import {
+  ConfigOrigin,
+  ConfigSource,
+  StoredConfig,
+  canonicalConfigURL,
+  collectConfigTreeIds,
+  findConfigRootBySource,
+  installConfigTree,
+  isStoredConfigCandidate,
+  normalizeStoredConfig,
+  siteEntryId,
+  storedConfigFromTVBox
+} from './configCatalog'
 
-export type ConfigOrigin = 'preset' | 'remote' | 'local'
-
-export interface StoredConfig {
-  id: string
-  name: string
-  author?: string
-  kind: ConfigOrigin
-  /** `repository` containers have no sites of their own; child configs point to them via parentId. */
-  role: 'config' | 'repository'
-  enabled: boolean
-  parentId?: string
-  url?: string
-  fileName?: string
-  /** Local absolute source path. Main-process only; never sent to the renderer. */
-  sourcePath?: string
-  rawContent: string
-  sites: TVBoxSite[]
-  parseCount: number
-  warnings: string[]
-  fetchedAt: string
-  lastError?: string
-}
+export type { ConfigOrigin, StoredConfig } from './configCatalog'
 
 export interface PersistedState {
   version: 1
@@ -119,104 +108,10 @@ export const PLAYBACK_CAPABILITIES: PlaybackCapabilities = {
   }
 }
 
-function stableHash(input: string): string {
-  let hash = 0x811c9dc5
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i)
-    hash = Math.imul(hash, 0x01000193) >>> 0
-  }
-  return hash.toString(16).padStart(8, '0')
-}
-
-function canonicalURL(urlString: string): string {
-  try {
-    const url = new URL(urlString)
-    url.hash = ''
-    url.protocol = url.protocol.toLowerCase()
-    url.hostname = url.hostname.toLowerCase()
-    return url.toString()
-  } catch {
-    return urlString
-  }
-}
-
-function sameRemoteUrl(lhs: string | undefined, rhs: string | undefined): boolean {
-  if (!lhs || !rhs) return false
-  return lhs === rhs || canonicalURL(lhs) === canonicalURL(rhs)
-}
-
-function sourceKeyOf(config: StoredConfig): string | undefined {
-  if (config.sourcePath) return `file:${path.normalize(config.sourcePath)}`
-  if (config.url) return `url:${canonicalURL(config.url)}`
-  return undefined
-}
-
-function siteEntryId(configId: string, index: number, site: TVBoxSite): string {
-  return `${configId}::${index}::${siteIdentity(site)}`
-}
-
 function errorMessage(error: unknown, fallback = '未知错误'): string {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'string' && error.trim() !== '') return error
   return fallback
-}
-
-function cloneSiteArray(sites: TVBoxSite[]): TVBoxSite[] {
-  return sites.map((site) => ({
-    ...site,
-    compatibility: { ...site.compatibility } as TVBoxSite['compatibility']
-  }))
-}
-
-function isStoredConfigCandidate(value: unknown): value is Partial<StoredConfig> & { id: string } {
-  return Boolean(value && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string')
-}
-
-function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string }): StoredConfig {
-  const kind: ConfigOrigin =
-    raw.kind === 'preset' || raw.kind === 'local' || raw.kind === 'remote' ? raw.kind : 'remote'
-  const role: StoredConfig['role'] = raw.role === 'repository' ? 'repository' : 'config'
-  const sites = Array.isArray(raw.sites) ? cloneSiteArray(raw.sites as TVBoxSite[]) : []
-  // Reclassify older type=3 records and recover inherited root spider data.
-  let reparsedSites: TVBoxSite[] | undefined
-  if (sites.some((site) => site.type === '3') && typeof raw.rawContent === 'string' && raw.rawContent !== '') {
-    try {
-      reparsedSites = parseTVBoxConfigText(raw.rawContent).sites
-    } catch {
-      reparsedSites = undefined
-    }
-  }
-  sites.forEach((site, index) => {
-    if (site.type === '3' && (site.compatibility.kind === 'unsupported' || site.compatibility.kind === 'huyaLive')) {
-      const reparsed = reparsedSites?.[index]
-      if (reparsed && reparsed.key === site.key && reparsed.api === site.api) {
-        site.compatibility = reparsed.compatibility
-        site.spider = reparsed.spider
-      } else {
-        site.compatibility = classifySite(site.key, site.type, site.api, site.jar, site.ext, site.spider)
-      }
-    }
-  })
-  const stored: StoredConfig = {
-    id: raw.id,
-    name: typeof raw.name === 'string' && raw.name.trim() !== '' ? raw.name : '未命名配置',
-    kind,
-    role,
-    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
-    rawContent: typeof raw.rawContent === 'string' ? raw.rawContent : '',
-    sites: role === 'repository' ? [] : sites,
-    parseCount: typeof raw.parseCount === 'number' && Number.isFinite(raw.parseCount) ? raw.parseCount : sites.length,
-    warnings: Array.isArray(raw.warnings) ? raw.warnings.filter((item): item is string => typeof item === 'string') : [],
-    fetchedAt:
-      typeof raw.fetchedAt === 'string' && raw.fetchedAt !== '' ? raw.fetchedAt : new Date().toISOString()
-  }
-  if (typeof raw.author === 'string') stored.author = raw.author
-  if (typeof raw.parentId === 'string' && raw.parentId !== '') stored.parentId = raw.parentId
-  if (typeof raw.url === 'string' && raw.url !== '') stored.url = raw.url
-  if (typeof raw.fileName === 'string' && raw.fileName !== '') stored.fileName = raw.fileName
-  if (typeof raw.sourcePath === 'string' && raw.sourcePath !== '') stored.sourcePath = raw.sourcePath
-  if (typeof raw.lastError === 'string' && raw.lastError !== '') stored.lastError = raw.lastError
-  return stored
 }
 
 function migrateLegacyBuiltinConfigName(config: StoredConfig): void {
@@ -408,7 +303,7 @@ export class StateStore {
     if (process.env.MACBOX_DISABLE_AUTO_DEFAULTS !== '1') {
       try {
         const config = parseDefaultSources()
-        const stored = this.buildConfigFromTVBox({
+        const stored = storedConfigFromTVBox({
           id: PRESET_CONFIG_ID,
           name: config.name ?? BUILTIN_CONFIG_NAME,
           kind: 'preset',
@@ -444,41 +339,6 @@ export class StateStore {
     const operation = this.persistQueue.catch(() => undefined).then(write)
     this.persistQueue = operation
     return operation
-  }
-
-  private buildConfigFromTVBox(input: {
-    id: string
-    name: string
-    kind: ConfigOrigin
-    url?: string
-    fileName?: string
-    sourcePath?: string
-    rawContent: string
-    config: TVBoxConfig
-    fetchedAt?: string
-    lastError?: string
-    enabled?: boolean
-    parentId?: string
-  }): StoredConfig {
-    const stored: StoredConfig = {
-      id: input.id,
-      name: input.name || input.config.name || input.fileName || input.url || '未命名配置',
-      kind: input.kind,
-      role: 'config',
-      enabled: input.enabled ?? true,
-      rawContent: input.rawContent,
-      sites: input.config.sites,
-      parseCount: input.config.parseCount,
-      warnings: input.config.warnings,
-      fetchedAt: input.fetchedAt ?? new Date().toISOString()
-    }
-    if (input.config.author) stored.author = input.config.author
-    if (input.parentId) stored.parentId = input.parentId
-    if (input.url !== undefined) stored.url = input.url
-    if (input.fileName !== undefined) stored.fileName = input.fileName
-    if (input.sourcePath !== undefined) stored.sourcePath = input.sourcePath
-    if (input.lastError !== undefined) stored.lastError = input.lastError
-    return stored
   }
 
   private effectiveEnabled(config: StoredConfig): boolean {
@@ -806,21 +666,6 @@ export class StateStore {
     await this.persist()
   }
 
-  private collectDescendantIds(configId: string): Set<string> {
-    const ids = new Set<string>([configId])
-    let changed = true
-    while (changed) {
-      changed = false
-      for (const config of this.state.configs) {
-        if (config.parentId && ids.has(config.parentId) && !ids.has(config.id)) {
-          ids.add(config.id)
-          changed = true
-        }
-      }
-    }
-    return ids
-  }
-
   private cleanupPreferencesForRemoved(ids: Set<string>, removedSiteIds: Set<string>): void {
     if (!this.state.preferences) return
     const prefs = this.state.preferences
@@ -828,6 +673,7 @@ export class StateStore {
     prefs.collapsedRepoIds = prefs.collapsedRepoIds.filter((id) => !ids.has(id))
     prefs.hiddenSiteIds = prefs.hiddenSiteIds.filter((id) => !removedSiteIds.has(id))
     prefs.searchSourceIds = prefs.searchSourceIds.filter((id) => !removedSiteIds.has(id))
+    prefs.enabledSpiderSiteIds = prefs.enabledSpiderSiteIds.filter((id) => !removedSiteIds.has(id))
     for (const id of ids) delete prefs.siteOrderByRepo[id]
     for (const id of ids) delete prefs.configAliases[id]
   }
@@ -837,7 +683,7 @@ export class StateStore {
     if (!config) throw new Error('配置不存在')
     if (config.kind === 'preset') throw new Error('预置仓不能删除，可在仓列表中查看状态')
     const previousWarehouseId = this.warehouseIdForSiteId(this.state.selectedSiteId)
-    const ids = this.collectDescendantIds(configId)
+    const ids = collectConfigTreeIds(this.state.configs, configId)
     const removedSiteIds = new Set<string>()
     for (const item of this.state.configs) {
       if (!ids.has(item.id)) continue
@@ -897,234 +743,21 @@ export class StateStore {
     return new MultiRepoLoader(this.httpClientFactory())
   }
 
-  private buildNodeConfig(
-    node: LoadedRepoNode,
-    origin: ConfigOrigin,
-    id: string,
-    parentId: string | undefined,
-    source: { url?: string; fileName?: string; sourcePath?: string },
-    existing?: StoredConfig
-  ): StoredConfig {
-    const now = new Date().toISOString()
-    const kind: ConfigOrigin = source.url && !source.sourcePath ? 'remote' : origin
-    if (node.content.kind === 'config') {
-      const parsedName = node.content.config.name
-      const name = (parentId === undefined && parsedName ? parsedName : node.name) ||
-        parsedName || node.name || source.fileName || source.url || '未命名配置'
-      const stored = this.buildConfigFromTVBox({
-        id,
-        name,
-        kind,
-        url: source.url,
-        fileName: source.fileName,
-        sourcePath: source.sourcePath,
-        rawContent: node.rawContent ?? '',
-        config: node.content.config,
-        fetchedAt: now,
-        enabled: existing?.enabled ?? true,
-        parentId
-      })
-      return stored
-    }
-    if (node.content.kind === 'directory') {
-      const declaredName = node.content.directory.name
-      const stored: StoredConfig = {
-        id,
-        name: (parentId === undefined && declaredName ? declaredName : node.name) ||
-          declaredName || node.name || source.fileName || source.url || '多仓配置',
-        kind,
-        role: 'repository',
-        enabled: existing?.enabled ?? true,
-        rawContent: node.rawContent ?? '',
-        sites: [],
-        parseCount: 0,
-        warnings: node.content.directory.warnings,
-        fetchedAt: now
-      }
-      if (parentId) stored.parentId = parentId
-      if (source.url !== undefined) stored.url = source.url
-      if (source.fileName !== undefined) stored.fileName = source.fileName
-      if (source.sourcePath !== undefined) stored.sourcePath = source.sourcePath
-      return stored
-    }
-    // Failed child: preserve cached content when refreshing an existing config.
-    if (existing) {
-      return {
-        ...existing,
-        parentId,
-        lastError: node.content.message,
-        sites: cloneSiteArray(existing.sites),
-        warnings: [...existing.warnings]
-      }
-    }
-    const stored: StoredConfig = {
-      id,
-      name: node.name || source.fileName || source.url || '加载失败的配置',
-      kind,
-      role: 'config',
-      enabled: true,
-      rawContent: '',
-      sites: [],
-      parseCount: 0,
-      warnings: [],
-      fetchedAt: now,
-      lastError: node.content.message
-    }
-    if (parentId) stored.parentId = parentId
-    if (source.url !== undefined) stored.url = source.url
-    if (source.fileName !== undefined) stored.fileName = source.fileName
-    if (source.sourcePath !== undefined) stored.sourcePath = source.sourcePath
-    return stored
-  }
-
-  private sourceForNode(
-    node: LoadedRepoNode,
-    _origin: ConfigOrigin
-  ): { url?: string; fileName?: string; sourcePath?: string } {
-    const urlString = node.urlString
-    if (urlString) {
-      try {
-        const parsed = new URL(urlString)
-        const scheme = parsed.protocol.replace(/:$/, '').toLowerCase()
-        if (scheme === 'file') {
-          const filePath = fileURLToPath(parsed)
-          return { fileName: path.basename(filePath), sourcePath: path.normalize(filePath) }
-        }
-        if (scheme === 'http' || scheme === 'https') {
-          return { url: urlString }
-        }
-      } catch {
-        // fall through
-      }
-    }
-    return {}
-  }
-
-  private sourceKeyForSource(source: { url?: string; fileName?: string; sourcePath?: string }): string | undefined {
-    if (source.sourcePath) return `file:${path.normalize(source.sourcePath)}`
-    if (source.url) return `url:${canonicalURL(source.url)}`
-    return undefined
-  }
-
-  private nodeIdForSource(
-    origin: ConfigOrigin,
-    source: { url?: string; sourcePath?: string },
-    parentId: string | undefined,
-    nodeName: string,
-    index: number
-  ): string {
-    const key = this.sourceKeyForSource(source)
-    if (key) return `${source.sourcePath ? 'local' : 'remote'}-${stableHash(key)}`
-    return `failed-${stableHash(`${parentId ?? 'root'}|${nodeName}|${index}`)}`
-  }
-
-  private flattenNodeTree(
-    rootNode: LoadedRepoNode,
-    origin: ConfigOrigin,
-    rootId: string,
-    existingDescendants: StoredConfig[]
-  ): StoredConfig[] {
-    const result: StoredConfig[] = []
-    const existingBySource = new Map<string, StoredConfig>()
-    for (const config of existingDescendants) {
-      const key = sourceKeyOf(config)
-      if (key && !existingBySource.has(key)) existingBySource.set(key, config)
-    }
-    const usedIds = new Set<string>(
-      this.state.configs
-        .filter((config) => !existingDescendants.some((item) => item.id === config.id))
-        .map((config) => config.id)
-    )
-    usedIds.add(rootId)
-
-    const allocate = (preferred: string, parentId: string | undefined, name: string, index: number): string => {
-      let id = preferred
-      if (usedIds.has(id)) id = `${preferred}-${stableHash(`${parentId ?? 'root'}|${name}|${index}`).slice(0, 6)}`
-      let suffix = 1
-      while (usedIds.has(id)) {
-        id = `${preferred}-${suffix}`
-        suffix += 1
-      }
-      usedIds.add(id)
-      return id
-    }
-
-    const visit = (node: LoadedRepoNode, parent: StoredConfig, index: number): void => {
-      const source = this.sourceForNode(node, origin)
-      const key = this.sourceKeyForSource(source)
-      const existing = key ? existingBySource.get(key) : undefined
-      const preferred = existing?.id ?? this.nodeIdForSource(origin, source, parent.id, node.name, index)
-      const id = allocate(preferred, parent.id, node.name, index)
-      const child = this.buildNodeConfig(node, origin, id, parent.id, source, existing)
-      result.push(child)
-      if (node.content.kind === 'directory') {
-        node.children.forEach((grandchild, childIndex) => {
-          visit(grandchild, child, childIndex)
-        })
-      }
-    }
-
-    rootNode.children.forEach((child, index) => {
-      // Use a temporary root placeholder with the final id for parent linkage.
-      const rootPlaceholder: StoredConfig = {
-        id: rootId,
-        name: rootNode.name,
-        kind: origin === 'remote' ? 'remote' : origin,
-        role: 'config',
-        enabled: true,
-        rawContent: '',
-        sites: [],
-        parseCount: 0,
-        warnings: [],
-        fetchedAt: new Date().toISOString()
-      }
-      visit(child, rootPlaceholder, index)
-    })
-    return result
+  private async loadRootNode(origin: ConfigOrigin, loadURL: string, name?: string): Promise<LoadedRepoNode> {
+    const rootNode = await this.createLoader(origin).loadNode(loadURL, name, 1)
+    if (rootNode.content.kind === 'failed') throw new Error(rootNode.content.message)
+    return rootNode
   }
 
   private installRootNode(
     rootNode: LoadedRepoNode,
     origin: ConfigOrigin,
-    source: { url?: string; fileName?: string; sourcePath?: string },
+    source: ConfigSource,
     existingRoot?: StoredConfig
   ): StoredConfig[] {
-    const oldIds = existingRoot ? this.collectDescendantIds(existingRoot.id) : new Set<string>()
-    const existingDescendants = this.state.configs.filter(
-      (config) => oldIds.has(config.id) && config.id !== existingRoot?.id
-    )
-    let rootId: string
-    if (existingRoot) {
-      rootId = existingRoot.id
-    } else {
-      const key = this.sourceKeyForSource(source)
-      rootId = `${source.sourcePath ? 'local' : 'remote'}-${stableHash(key ?? `${origin}:${Date.now()}`)}`
-    }
-    const root = this.buildNodeConfig(rootNode, origin, rootId, undefined, source, existingRoot)
-    if (existingRoot) {
-      root.enabled = existingRoot.enabled
-    }
-    // Root parent must stay undefined.
-    delete root.parentId
-    // Use root as the real parent for descendants built above.
-    const descendants = this.flattenNodeTree(rootNode, origin, rootId, existingDescendants).map((child) =>
-      child.parentId ? child : { ...child, parentId: rootId }
-    )
-    const replacement = [root, ...descendants]
-
-    const oldIndex = existingRoot ? this.state.configs.findIndex((item) => item.id === existingRoot.id) : -1
-    const remaining = this.state.configs.filter((item) => !oldIds.has(item.id))
-    if (oldIndex >= 0) {
-      // Preserve approximate top-level insertion slot after filtering.
-      const beforeCount = this.state.configs
-        .slice(0, oldIndex)
-        .filter((item) => !oldIds.has(item.id)).length
-      remaining.splice(beforeCount, 0, ...replacement)
-      this.state.configs = remaining
-    } else {
-      this.state.configs.push(...replacement)
-    }
-    return replacement
+    const result = installConfigTree(this.state.configs, rootNode, origin, source, existingRoot)
+    this.state.configs = result.configs
+    return result.installed
   }
 
   async addRemoteConfig(rawUrl: string, rawAlias?: string): Promise<void> {
@@ -1138,15 +771,9 @@ export class StateStore {
     if ((scheme !== 'http' && scheme !== 'https') || !url.hostname) {
       throw new Error('仅支持 HTTP(S) 配置地址')
     }
-    const urlString = canonicalURL(url.toString())
-    const loader = this.createLoader('remote')
-    const rootNode = await loader.loadNode(urlString)
-    if (rootNode.content.kind === 'failed') {
-      throw new Error(rootNode.content.message)
-    }
-    const existingRoot = this.state.configs.find(
-      (config) => !config.parentId && config.kind !== 'preset' && config.url && sameRemoteUrl(config.url, urlString)
-    )
+    const urlString = canonicalConfigURL(url.toString())
+    const rootNode = await this.loadRootNode('remote', urlString)
+    const existingRoot = findConfigRootBySource(this.state.configs, { url: urlString })
     const replacement = this.installRootNode(rootNode, 'remote', { url: urlString }, existingRoot)
     const alias = normalizeConfigAlias(rawAlias)
     if (alias !== '') {
@@ -1185,25 +812,16 @@ export class StateStore {
       if (code === 'EACCES' || code === 'EPERM') throw new Error('没有权限读取所选本地配置文件')
       throw new Error('无法读取所选本地配置文件')
     }
-    const loader = this.createLoader('local')
     const basename = path.basename(normalizedPath)
-    const rootNode = await loader.loadNode(fileURL, basename, 1)
-    if (rootNode.content.kind === 'failed') {
-      throw new Error(rootNode.content.message)
-    }
-    const existingRoot = this.state.configs.find(
-      (config) =>
-        !config.parentId &&
-        config.kind !== 'preset' &&
-        config.sourcePath &&
-        path.normalize(config.sourcePath) === normalizedPath
-    )
-    this.installRootNode(rootNode, 'local', { fileName: basename, sourcePath: normalizedPath }, existingRoot)
+    const rootNode = await this.loadRootNode('local', fileURL, basename)
+    const source = { fileName: basename, sourcePath: normalizedPath }
+    const existingRoot = findConfigRootBySource(this.state.configs, source)
+    this.installRootNode(rootNode, 'local', source, existingRoot)
     this.reconcileSelection()
     await this.persist()
   }
 
-  private resolveRefreshSource(config: StoredConfig): { origin: ConfigOrigin; source: { url?: string; fileName?: string; sourcePath?: string }; loadURL: string; label: string } {
+  private resolveRefreshSource(config: StoredConfig): { origin: ConfigOrigin; source: ConfigSource; loadURL: string; label: string } {
     if (config.sourcePath) {
       return {
         origin: 'local',
@@ -1245,12 +863,8 @@ export class StateStore {
       config.lastError = errorMessage(error)
       return
     }
-    const loader = this.createLoader(resolved.origin)
     try {
-      const rootNode = await loader.loadNode(resolved.loadURL, config.name, 1)
-      if (rootNode.content.kind === 'failed') {
-        throw new Error(rootNode.content.message)
-      }
+      const rootNode = await this.loadRootNode(resolved.origin, resolved.loadURL, config.name)
       if (!config.parentId && allowRootReplace) {
         this.installRootNode(rootNode, resolved.origin, resolved.source, config)
       } else if (rootNode.content.kind === 'config') {
@@ -1295,13 +909,9 @@ export class StateStore {
 
   /** Used only by tests/smoke helpers: parse raw text without touching disk. */
   static parseRawConfig(raw: string): TVBoxConfig {
-    try {
-      return parseTVBoxConfigText(raw)
-    } catch {
-      const doc = parseMultiRepoString(raw)
-      if (doc.kind === 'config') return doc.config
-      throw new Error('该配置是多仓目录，请使用“添加远程配置”')
-    }
+    const document = parseConfigDocumentText(raw)
+    if (document.kind === 'config') return document.config
+    throw new Error('该配置是多仓目录，请使用“添加远程配置”')
   }
 }
 

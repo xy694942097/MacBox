@@ -331,7 +331,7 @@ function parseDirectoryObject(root: JsonObject, baseURL?: string): RepoDirectory
   return undefined
 }
 
-export function parseMultiRepoJSON(json: JsonValue, baseURL?: string): ConfigDocument {
+export function parseConfigDocumentJSON(json: JsonValue, baseURL?: string): ConfigDocument {
   if (Array.isArray(json)) {
     const warnings: string[] = []
     const entries = parseEntries(json, baseURL, warnings)
@@ -371,7 +371,7 @@ export function parseMultiRepoJSON(json: JsonValue, baseURL?: string): ConfigDoc
   throw new TVBoxConfigError('missingSites')
 }
 
-export function parseMultiRepoString(jsonString: string, baseURL?: string): ConfigDocument {
+export function parseConfigDocumentText(jsonString: string, baseURL?: string): ConfigDocument {
   const cleaned = normalizeConfigText(jsonString)
   const trimmed = cleaned.trim()
   if (trimmed === '') throw new TVBoxConfigError('emptyContent')
@@ -381,21 +381,24 @@ export function parseMultiRepoString(jsonString: string, baseURL?: string): Conf
   } catch (error) {
     throw invalidConfigJSONError(trimmed, error)
   }
-  return parseMultiRepoJSON(value, baseURL)
+  return parseConfigDocumentJSON(value, baseURL)
 }
 
-export const MultiRepoConfigParser = {
-  parseBytes(bytes: Uint8Array, baseURL?: string): ConfigDocument {
-    const text = decodeConfigTextFromBytes(bytes)
-    return parseMultiRepoString(text, baseURL)
-  },
-  parseString(jsonString: string, baseURL?: string): ConfigDocument {
-    return parseMultiRepoString(jsonString, baseURL)
-  },
-  parseJSON(json: JsonValue, baseURL?: string): ConfigDocument {
-    return parseMultiRepoJSON(json, baseURL)
-  }
+export function parseConfigDocumentBytes(bytes: Uint8Array, baseURL?: string): ConfigDocument {
+  return parseConfigDocumentText(decodeConfigTextFromBytes(bytes), baseURL)
 }
+
+/** Canonical entry point for content-driven TVBox config/directory parsing. */
+export const ConfigDocumentParser = {
+  parseBytes: parseConfigDocumentBytes,
+  parseString: parseConfigDocumentText,
+  parseJSON: parseConfigDocumentJSON
+}
+
+// Backward-compatible names for callers that predate the unified document API.
+export const parseMultiRepoJSON = parseConfigDocumentJSON
+export const parseMultiRepoString = parseConfigDocumentText
+export const MultiRepoConfigParser = ConfigDocumentParser
 
 export interface MultiRepoLoadOptions {
   maxDepth: number
@@ -531,7 +534,7 @@ export class MultiRepoLoader {
     if (response.body.length === 0) throw new MultiRepoConfigError('missingContent')
     const raw = decodeConfigTextFromBytes(response.body)
     const finalURL = responseBaseURL(url.toString(), response.finalUrl)
-    const document = parseMultiRepoString(raw, finalURL)
+    const document = parseConfigDocumentText(raw, finalURL)
     return { rawContent: raw, document }
   }
 }
@@ -621,7 +624,7 @@ class LoaderSession {
         const bytes = await readFileURL(parsedURL)
         if (bytes.length === 0) throw new MultiRepoConfigError('missingContent')
         const raw = decodeConfigTextFromBytes(bytes)
-        const document = parseMultiRepoString(raw, url)
+        const document = parseConfigDocumentText(raw, url)
         return await this.buildLoadedNode(displayName, url, depth, normalized, raw, document)
       } catch (error) {
         return this.failedNode(displayName, url, depth, errorMessage(error))
@@ -647,7 +650,7 @@ class LoaderSession {
       const finalNormalized = normalizedURLString(responseURL) ?? normalized
       this.seen.add(finalNormalized)
       const raw = decodeConfigTextFromBytes(response.body)
-      const document = parseMultiRepoString(raw, responseURL)
+      const document = parseConfigDocumentText(raw, responseURL)
       return await this.buildLoadedNode(displayName, responseURL, depth, finalNormalized, raw, document)
     } catch (error) {
       return this.failedNode(displayName, responseURL, depth, errorMessage(error))

@@ -337,6 +337,22 @@ describe('RemoteConfigService', () => {
     expect(result.config.name).toBe('远程配置')
   })
 
+  it('uses the canonical document model for repository directories', async () => {
+    const directory = mockHttp(() => ({
+      body: '{"name":"目录","urls":[{"name":"子配置","url":"./child"}]}'
+    }))
+    const service = new RemoteConfigService(directory.client)
+    const result = await service.fetchDocument('https://config.example.com/root')
+    expect(result.document.kind).toBe('directory')
+    if (result.document.kind === 'directory') {
+      expect(result.document.directory.entries[0].resolvedURL).toBe('https://config.example.com/child')
+    }
+    await expect(service.fetchConfig('https://config.example.com/root')).rejects.toMatchObject({
+      code: 'unsupportedContent',
+      message: expect.stringContaining('多仓目录')
+    })
+  })
+
   it('rejects non-JSON, HTTP errors and invalid URLs', async () => {
     const html = mockHttp(() => ({ body: '<html>nope</html>' }))
     await expect(
