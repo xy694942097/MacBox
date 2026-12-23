@@ -43,6 +43,7 @@ import {
   type SpiderPlaybackHeaders
 } from './spiderPlayback'
 import cheerioAsset from './spiderAssets/generated/cheerio.min.js?raw'
+import drpyHelpers from './spiderAssets/drpy-helpers.js?raw'
 import cryptoAsset from './spiderAssets/generated/crypto-js.js?raw'
 
 const BUILTIN_SPIDER_ASSETS = new Map([
@@ -362,10 +363,13 @@ const EMPTY_LIST_RESULT = '{}'
  * no 推荐 for homeVod or no searchUrl for search. Box and FongMi/TV read that as
  * an empty list, so MacBox does too instead of reporting a broken response.
  */
+// drpy2 answers a category that has no content with this placeholder instead of an empty list.
+const NO_DATA_PLACEHOLDER = 'no_data'
+
 function parseSpiderList(raw: string, baseURL?: string): CMSPage {
-  return raw.trim() === EMPTY_LIST_RESULT
-    ? { items: [], page: 1, pageCount: 1 }
-    : parseCMSList(raw, baseURL)
+  if (raw.trim() === EMPTY_LIST_RESULT) return { items: [], page: 1, pageCount: 1 }
+  const page = parseCMSList(raw, baseURL)
+  return { ...page, items: page.items.filter((item) => item.id !== NO_DATA_PLACEHOLDER) }
 }
 
 /**
@@ -863,45 +867,8 @@ export class JSSpiderService {
 
       if (looksLikeModule(main.code)) {
         if (main.code.includes('defaultParser') && main.code.includes('pdfh2')) {
-          const helpersHandle = await evalJs(`
-            import { load as cheerioLoad } from "assets://js/lib/cheerio.min.js";
-            function select(html, parse) {
-              const parts = String(parse || '').split('&&');
-              const option = parts.length > 1 ? parts.pop() : '';
-              const query = parts.join(' ').trim();
-              const $ = cheerioLoad(String(html ?? ''));
-              return { nodes: query ? $(query) : $.root(), option: option || '' };
-            }
-            function read(node, option, defaultText) {
-              if (!node || node.length === 0) return '';
-              if (/^Text$/i.test(option) || (!option && defaultText)) return node.text();
-              if (/^Html$/i.test(option) || (!option && !defaultText)) return node.toString();
-              if (/^data[- ]?original$/i.test(option)) return node.attr('data-original') || '';
-              return node.attr(option) || '';
-            }
-            globalThis.pdfh = function(html, parse) {
-              const selected = select(html, parse);
-              return read(selected.nodes.first(), selected.option, true);
-            };
-            globalThis.pdfa = function(html, parse) {
-              const selected = select(html, parse);
-              const result = [];
-              selected.nodes.each(function(_, element) {
-                const $ = cheerioLoad('');
-                result.push(read($(element), selected.option, false));
-              });
-              return result;
-            };
-            globalThis.pd = function(html, parse, uri) {
-              const value = globalThis.pdfh(html, parse);
-              const base = String(uri || globalThis.MY_URL || '');
-              if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return value;
-              if (value.startsWith('//')) return 'https:' + value;
-              const origin = base.match(/^https?:\\/\\/[^/]+/i)?.[0] || '';
-              if (value.startsWith('/')) return origin + value;
-              return base.slice(0, base.lastIndexOf('/') + 1) + value;
-            };
-          `, 'macbox:drpy-helpers', { type: 'module' })
+          // drpy2 leaves pdfh/pdfa/pd to the host app.
+          const helpersHandle = await evalJs(drpyHelpers, 'macbox:drpy-helpers', { type: 'module' })
           helpersHandle.dispose()
         }
         const handle = await evalJs(

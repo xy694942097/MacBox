@@ -73,7 +73,7 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  return `Usage:\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --output-dir /path/results [--sample-id S001] [--concurrency 2]\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --extra-input /path/authorized-supplement.json --sample-id A001 --sample-id A002 --sample-id A003 --output-dir /path/js-results\n\nThe output directory must be empty. A full run audits every auditEntry; sample-id is only for explicit runner verification. Extra inputs are separate authorizedSupplement cohorts and never alter the fixed random100/supplement input.`
+  return `Usage:\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --output-dir /path/results [--sample-id S001] [--concurrency 2]\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --extra-input /path/authorized-supplement.json --sample-id A001 --sample-id A002 --sample-id A003 --output-dir /path/js-results\n\nThe output directory must be empty. A full run audits every auditEntry; sample-id is only for explicit runner verification. Extra inputs are separate cohorts (authorizedSupplement, jsReachableSupplement) and never alter the fixed random100/supplement input.`
 }
 
 async function fileDigest(filePath) {
@@ -118,22 +118,46 @@ function validateAuditInput(input) {
   }
 }
 
-function validateAuthorizedSupplement(extra, input) {
-  if (extra?.schemaVersion !== 1 || !Array.isArray(extra.entries) || extra.entries.length === 0) {
-    throw new Error('Extra input must contain a non-empty entries array')
+// Each extra cohort is reported on its own and is never added to random100/supplement.
+const EXTRA_COHORTS = ['authorizedSupplement', 'jsReachableSupplement']
+
+function validateExtraInput(extra, input, earlierExtras = []) {
+  if (!EXTRA_COHORTS.includes(extra?.cohort) || extra?.schemaVersion !== 1 || !Array.isArray(extra.entries) || extra.entries.length === 0) {
+    throw new Error(`Extra input must declare cohort ${EXTRA_COHORTS.join(' | ')} and contain a non-empty entries array`)
   }
   if (extra.seed !== input.seed) throw new Error('Extra input seed differs from the fixed audit seed')
   const originalSampleIds = new Set(input.auditEntries.map((entry) => entry.sampleId))
   const originalSourceIds = new Set(input.auditEntries.map((entry) => entry.sourceId))
+  for (const earlier of earlierExtras) {
+    for (const entry of earlier.input.entries) originalSampleIds.add(entry.sampleId)
+    for (const entry of earlier.input.entries) originalSourceIds.add(entry.sourceId)
+  }
   const seen = new Set()
   for (const entry of extra.entries) {
-    if (entry?.cohort !== 'authorizedSupplement' || entry.kind !== 'jsSpider' || !entry.sampleId || !entry.sourceId) {
-      throw new Error('Extra input entries must be authorizedSupplement JS Spider sources')
+    if (entry?.cohort !== extra.cohort || entry.kind !== 'jsSpider' || !entry.sampleId || !entry.sourceId) {
+      throw new Error(`Extra input entries must be ${extra.cohort} JS Spider sources`)
     }
     if (originalSampleIds.has(entry.sampleId) || originalSourceIds.has(entry.sourceId) || seen.has(entry.sampleId)) {
       throw new Error('Extra input duplicates the original audit or another extra entry')
     }
     seen.add(entry.sampleId)
+  }
+}
+
+// How many independent units a cohort really covers: entries often share one
+// spider script or one rule file, so 12 entries can be fewer than 12 rules.
+function countUnits(entries) {
+  const scripts = new Set()
+  const rules = new Set()
+  for (const entry of entries) {
+    if (entry.script) scripts.add(entry.script)
+    if (entry.rule) rules.add(entry.rule)
+  }
+  return {
+    entries: entries.length,
+    distinctScripts: scripts.size,
+    distinctRules: rules.size,
+    distinctScriptRulePairs: new Set(entries.filter((entry) => entry.script && entry.rule).map((entry) => JSON.stringify([entry.script, entry.rule]))).size
   }
 }
 
@@ -780,11 +804,13 @@ async function main() {
   }
   const input = JSON.parse(await fs.readFile(options.input, 'utf8'))
   validateAuditInput(input)
-  const extraInputs = await Promise.all(options.extraInputs.map(async (file) => {
+  // Checked one after another, so each extra input is compared with the earlier ones.
+  const extraInputs = []
+  for (const file of options.extraInputs) {
     const extra = JSON.parse(await fs.readFile(file, 'utf8'))
-    validateAuthorizedSupplement(extra, input)
-    return { file, input: extra, sha256: await fileDigest(file) }
-  }))
+    validateExtraInput(extra, input, extraInputs)
+    extraInputs.push({ file, input: extra, sha256: await fileDigest(file) })
+  }
   const allEntries = [...input.auditEntries, ...extraInputs.flatMap((extra) => extra.input.entries)]
   const selectedIds = new Set(options.sampleIds)
   const unknownIds = [...selectedIds].filter((id) => !allEntries.some((entry) => entry.sampleId === id))
@@ -806,7 +832,13 @@ async function main() {
     code,
     seed: input.seed,
     inputSha256,
-    extraInputs: extraInputs.map((extra) => ({ file: extra.file, sha256: extra.sha256, entryCount: extra.input.entries.length })),
+    extraInputs: extraInputs.map((extra) => ({
+      cohort: extra.input.cohort,
+      file: extra.file,
+      sha256: extra.sha256,
+      selection: sanitizeDiagnostic(extra.input.selection ?? '', 300),
+      units: countUnits(extra.input.entries)
+    })),
     mainAtSampling: input.mainAtSampling,
     isolatedAuditAuthorization: input.isolatedAuditAuthorization === true,
     selection: selectedIds.size > 0 ? { sampleIds: [...selectedIds] } : { allAuditEntries: true },

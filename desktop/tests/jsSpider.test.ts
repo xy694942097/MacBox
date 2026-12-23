@@ -351,6 +351,43 @@ describe('JSSpiderService model mapping', () => {
     expect(requests.map((request) => request.url)).toEqual(['https://fixture.test/rule.js'])
   })
 
+  it('provides the drpy2 helpers of the builtin cheerio module: default import, jp and jinja2', async () => {
+    // drpy2.min.js does `import cheerio from ...`, then calls cheerio.jp for JSON APIs
+    // and cheerio.jinja2 for filter URLs. It runs jinja2 on every rule during init.
+    const fixture = target(`
+      import cheerio from 'assets://js/lib/cheerio.min.js'
+      export default { home() {
+        cheerio.jp = (selector, value) => (selector === '$.name' ? value.name : undefined)
+        const $ = cheerio.load('<p>first</p>')
+        return { class: [{
+          type_id: $('p').text(),
+          type_name: String(cheerio.jp('$.name', { name: 'extended' }) === 'extended')
+        }] }
+      } }
+    `)
+    const helpers = target(`
+      import cheerio from 'assets://js/lib/cheerio.min.js'
+      export default { home() {
+        const names = cheerio.jp('$.list[*].name', { list: [{ name: 'a' }, { name: 'b' }] })
+        const url = cheerio.jinja2('/show/{{fl.cateId}}-{{fl.by or "time"}}', { fl: { cateId: 7 } })
+        const plain = cheerio.jinja2('/vodtype/1.html', { rule: {} })
+        const $ = cheerio.load('<p class="t">first</p>')
+        return { class: [{
+          type_id: $('.t').text(),
+          type_name: [names.join(','), url, plain].join(' ')
+        }] }
+      } }
+    `)
+    const requests: HttpRequestInit[] = []
+    const service = new JSSpiderService({ httpClient: fixtureClient(fixture.scripts, requests) })
+    await expect(service.categories(fixture.target)).resolves.toEqual([{ id: 'first', name: 'true' }])
+    const helperRequests: HttpRequestInit[] = []
+    const helperService = new JSSpiderService({ httpClient: fixtureClient(helpers.scripts, helperRequests) })
+    await expect(helperService.categories(helpers.target)).resolves.toEqual([{ id: 'first', name: 'a,b /show/7-time /vodtype/1.html' }])
+    expect(requests.map((request) => request.url)).toEqual(['https://fixture.test/rule.js'])
+    expect(helperRequests.map((request) => request.url)).toEqual(['https://fixture.test/rule.js'])
+  })
+
   it('rejects unknown builtin assets without resolving them against the configuration host', async () => {
     const fixture = target("import 'assets://js/lib/unknown.js'; export default { home() { return {} } }")
     fixture.target.configURL = 'https://fixture.test/config.json'

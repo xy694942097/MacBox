@@ -114,11 +114,12 @@ export function summarizeAuditResults(results, metadata = {}) {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     ...metadata,
-    note: 'Skipped and unauthorized sources are not passes. random100, supplement and authorizedSupplement are never combined into a success rate.',
+    note: 'Skipped and unauthorized sources are not passes. random100, supplement, authorizedSupplement and jsReachableSupplement are never combined into a success rate.',
     cohorts: {
       random100: summarizeCohort('random100'),
       supplement: summarizeCohort('supplement'),
-      authorizedSupplement: summarizeCohort('authorizedSupplement')
+      authorizedSupplement: summarizeCohort('authorizedSupplement'),
+      jsReachableSupplement: summarizeCohort('jsReachableSupplement')
     }
   }
 }
