@@ -116,6 +116,25 @@ describe('source audit summary', () => {
     expect(summary.cohorts.authorizedSupplement.checks.playbackStarted).toBe(0)
   })
 
+  it('reports jsReachableSupplement on its own and never adds it to the fixed cohorts', () => {
+    const summary = summarizeAuditResults([
+      result({ classifications: ['browse-ok'], stages: { browse: { status: 'ok' } } }),
+      result({
+        sampleId: 'J001', cohort: 'jsReachableSupplement',
+        classifications: ['browse-ok', 'detail-ok', 'playback-resolve-ok', 'playback-started'],
+        stages: { browse: { status: 'ok' }, detail: { status: 'ok' }, playbackStart: { status: 'started' } }
+      }),
+      result({ sampleId: 'A001', cohort: 'authorizedSupplement', classifications: ['browse-ok'] })
+    ])
+    expect(summary.cohorts.random100.execution.total).toBe(1)
+    expect(summary.cohorts.random100.checks.playbackStarted).toBe(0)
+    expect(summary.cohorts.authorizedSupplement.checks.playbackStarted).toBe(0)
+    expect(summary.cohorts.jsReachableSupplement).toMatchObject({
+      execution: { total: 1, executed: 1, skipped: 0 },
+      checks: { detailOk: 1, playbackStarted: 1 }
+    })
+  })
+
   it('records isolated audit authorization without mixing cohorts', () => {
     const summary = summarizeAuditResults([
       result({ sampleId: 'S008', cohort: 'random100' }),
