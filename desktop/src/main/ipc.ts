@@ -12,6 +12,7 @@ import {
   DANMAKU_DISPLAY_AREAS,
   DANMAKU_POSITIONS,
   DanmakuQuery,
+  danmakuModesFrom,
   type DanmakuPosition,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
@@ -269,6 +270,11 @@ export function registerIpcHandlers(
         throw new Error('弹幕显示位置参数无效')
       }
       allowed.danmakuPosition = record.danmakuPosition as DanmakuPosition
+    }
+    if ('danmakuBlockedModes' in record) {
+      const modes = danmakuModesFrom(record.danmakuBlockedModes)
+      if (!modes) throw new Error('弹幕类型参数无效')
+      allowed.danmakuBlockedModes = modes
     }
     await store.updatePlaybackPreferences(allowed)
     return store.bootstrapPayload()

@@ -1719,19 +1719,11 @@ button:disabled {
   border-radius: inherit;
   background: var(--accent);
 }
-
-.resume-note {
-  margin-top: 2px;
-  color: var(--accent);
-  font-size: 10.5px;
-}
-
 .danmaku-match-panel {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
 }
 
 .danmaku-status {
@@ -1792,55 +1784,6 @@ button:disabled {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-dim);
 }
-
-.danmaku-match-panel p {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-.buffer-setting {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.buffer-setting-control {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.buffer-setting-control input {
-  width: 64px;
-  height: 30px;
-  border: 1px solid var(--border-default);
-  border-radius: 7px;
-  outline: none;
-  background: var(--surface-input);
-  color: var(--text-primary);
-  padding: 0 6px;
-}
-
-.buffer-setting-control input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-dim);
-}
-
-.buffer-setting p {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
 /* Buttons */
 .btn {
   display: inline-flex;
@@ -2462,6 +2405,7 @@ button:disabled {
 }
 
 .player-head-title {
+  margin: 0;
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.01em;
@@ -2469,23 +2413,17 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.player-head-meta {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .player-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 22px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .player-stage-wrap {
+  /* Popovers and the episode drawer are positioned against the player. The
+     inline-size container lets them cap their height to the video's. */
+  position: relative;
+  container-type: inline-size;
   background: var(--surface-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 16px;
@@ -2568,11 +2506,46 @@ button:disabled {
   color: #fff;
   pointer-events: none;
   z-index: 2;
+  opacity: 0;
   transition: opacity 0.2s ease;
 }
 
-.player-status-overlay[data-state='playing']:not(.error) {
-  opacity: 0;
+.player-status-overlay.error,
+.player-status-overlay[data-busy='true'] {
+  opacity: 1;
+}
+
+/* A spinner sits in the middle of the picture instead of the error label's corner. */
+.player-status-overlay[data-busy='true'] {
+  left: 50%;
+  bottom: auto;
+  top: 50%;
+  padding: 10px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* Loading, buffering and errors need a word; other states speak for themselves. */
+.player-spinner {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border: 2px solid rgb(255 255 255 / 0.25);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: player-spin 0.8s linear infinite;
+}
+
+@keyframes player-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-spinner {
+    animation-duration: 1.6s;
+  }
 }
 
 .player-status-overlay.error {
@@ -2774,6 +2747,20 @@ input[type='range'].volume-slider:hover::-webkit-slider-thumb {
   background: var(--seek-buffer-color);
 }
 
+.seek-preview {
+  position: absolute;
+  top: -24px;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .seek-played {
   position: absolute;
   left: 0;
@@ -2868,15 +2855,6 @@ input[type='range'].volume-slider:hover::-webkit-slider-thumb {
 .player-btn.subtle {
   color: var(--text-tertiary);
 }
-
-.player-btn.volume-step {
-  min-width: 22px;
-  width: 22px;
-  padding: 0;
-  font-size: 15px;
-  color: var(--text-tertiary);
-}
-
 .rate-select {
   height: 28px;
   background: var(--surface-inset);
@@ -2913,22 +2891,28 @@ input[type='range'].volume-slider:hover::-webkit-slider-thumb {
   background: var(--surface-hover);
 }
 
-/* Danmaku settings popover, anchored above the right end of the control bar. */
-.danmaku-panel {
+/* Popovers opened from the control bar, anchored above its right end. In a
+   window the video is always 16:9, so their height is capped to it. */
+.player-popover {
   position: absolute;
   right: 12px;
   bottom: calc(100% + 6px);
   z-index: 6;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 264px;
-  padding: 8px 14px 4px;
+  max-height: calc(56.25cqw - 8px);
+  overflow-y: auto;
   color: var(--text-primary);
   background: var(--surface-panel);
   border: 1px solid var(--border-default);
   border-radius: 12px;
   box-shadow: 0 16px 40px rgb(0 0 0 / 24%);
+}
+
+.danmaku-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 264px;
+  padding: 8px 14px 4px;
 }
 
 .danmaku-panel-head {
@@ -3080,42 +3064,218 @@ input[type='range'].danmaku-panel-slider:hover::-webkit-slider-thumb {
 .danmaku-panel-reset:hover {
   color: var(--accent);
 }
+.player-stage-wrap.is-fullscreen .player-popover {
+  max-height: calc(100vh - 170px);
+}
+
+.shortcut-help {
+  width: 236px;
+  padding: 4px 14px 10px;
+}
+
+.shortcut-help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.shortcut-help dt {
+  color: var(--text-primary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.shortcut-help dd {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.shortcut-help kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-default);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.player-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  margin-bottom: 2px;
+}
+
+.player-popover-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.player-popover-close,
+.episode-drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.player-popover-close:hover,
+.episode-drawer-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.player-btn.episodes-toggle {
+  min-width: 44px;
+  border-color: var(--border-subtle);
+  font-size: 11.5px;
+}
+
+.player-btn.episodes-toggle.active {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.player-btn.shortcut-help-btn {
+  width: 26px;
+  min-width: 26px;
+  padding: 0;
+  color: var(--text-tertiary);
+}
+
+/* Sources and episodes, drawn over the right side of the video. */
+.episode-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, 46%);
+  color: var(--text-primary);
+  background: var(--surface-panel);
+  border-left: 1px solid var(--border-default);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 28%);
+  visibility: hidden;
+  transform: translateX(100%);
+  transition: transform 0.2s ease, visibility 0.2s;
+}
+
+.episode-drawer.open {
+  visibility: visible;
+  transform: none;
+}
+
+.episode-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.episode-drawer-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.episode-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+}
+
+.episode-drawer-label {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.episode-drawer-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.episode-drawer-count {
+  color: var(--text-tertiary);
+  background: var(--surface-inset);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.episode-drawer .source-tabs {
+  margin-top: 8px;
+}
+
+.episode-drawer .source-tab {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+
+.episode-drawer .episode-grid {
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 5px;
+}
+
+.episode-drawer .episode-button {
+  background: var(--surface-inset);
+  border-color: transparent;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.episode-drawer .episode-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-subtle);
+}
+
+.episode-drawer .episode-button.active {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+}
+
+.player-below {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 10px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--player-shadow);
+}
+
 
 .fullscreen-btn {
   padding: 0 9px;
   font-size: 11.5px;
 }
-
-.shortcut-hint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 12px;
-  color: var(--text-tertiary);
-  font-size: 10.5px;
-  line-height: 1.5;
-  margin-top: 1px;
-  opacity: 0.72;
-}
-
-.shortcut-hint span {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-}
-
-.shortcut-hint kbd {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-secondary);
-  background: var(--surface-inset);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  padding: 0 4px;
-  line-height: 1.5;
-}
-
 /* Immersive fullscreen */
 .player-stage-wrap.is-fullscreen {
   position: fixed;
@@ -3198,17 +3358,6 @@ input[type='range'].danmaku-panel-slider:hover::-webkit-slider-thumb {
 .player-stage-wrap.is-fullscreen .rate-select option {
   color: #1b1f24;
 }
-
-.player-stage-wrap.is-fullscreen .shortcut-hint {
-  color: rgba(255, 255, 255, 0.68);
-}
-
-.player-stage-wrap.is-fullscreen .shortcut-hint kbd {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.88);
-}
-
 .player-stage-wrap.controls-hidden .player-controls,
 .player-stage-wrap.controls-hidden .player-stage-top {
   opacity: 0;
@@ -3219,48 +3368,28 @@ input[type='range'].danmaku-panel-slider:hover::-webkit-slider-thumb {
   cursor: none;
 }
 
+/* Fullscreen keeps a slim progress line on screen once the controls fade. */
+.player-idle-progress {
+  display: none;
+}
+
+.player-stage-wrap.is-fullscreen.controls-hidden .player-idle-progress {
+  display: block;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 5;
+  width: var(--value, 0%);
+  height: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .player-stage-wrap.is-fullscreen.controls-hidden .player-stage {
   cursor: none;
 }
 
-/* Player side panel */
-.player-info {
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-height: calc(100vh - 150px);
-  overflow-y: auto;
-  position: sticky;
-  top: 0;
-  box-shadow: 0 12px 32px -24px rgba(0, 0, 0, 0.5);
-}
-
-.player-info-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.player-info-title {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-}
-
-.player-info-sub {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
+/* Playback details below the player */
 .player-info-row {
   display: flex;
   flex-direction: column;
@@ -3291,29 +3420,6 @@ input[type='range'].danmaku-panel-slider:hover::-webkit-slider-thumb {
   padding: 1px 6px;
   line-height: 1.5;
 }
-
-.player-episode-grid {
-  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
-  gap: 6px;
-}
-
-.player-episode-grid .episode-button {
-  background: var(--surface-inset);
-  border-color: transparent;
-  padding: 8px 9px;
-  border-radius: 9px;
-}
-
-.player-episode-grid .episode-button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border-subtle);
-}
-
-.player-episode-grid .episode-button.active {
-  background: var(--accent-dim);
-  border-color: var(--accent-border);
-}
-
 .player-format-row {
   display: flex;
   flex-wrap: wrap;
@@ -4068,16 +4174,6 @@ summary:focus-visible {
   .detail-layout {
     grid-template-columns: 208px minmax(0, 1fr);
     gap: 28px;
-  }
-}
-
-@media (max-width: 920px) {
-  .player-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .player-info {
-    position: static;
-    max-height: none;
   }
 }
 

@@ -145,6 +145,8 @@ async function main() {
 
     await page.locator('[data-testid="episode-page-tab"][data-page-index="1"]').click()
     await page.locator('[data-testid="episode-button"][data-episode-index="74"]').click()
+    // Player episodes live in a drawer over the video that opens from the control bar.
+    await page.click('[data-testid="episodes-toggle"]')
     await page.waitForSelector('[data-testid="player-view"]', { timeout: 10_000 })
     await assertPage(page, 1, 'player-episode-button')
     await page.waitForSelector('[data-testid="player-episode-button"][data-episode-index="74"].active')
@@ -152,6 +154,8 @@ async function main() {
 
     await page.locator('[data-testid="episode-page-tab"][data-page-index="2"]').click()
     await page.locator('[data-testid="player-episode-button"][data-episode-index="100"]').click()
+    // Choosing an episode closes the drawer; reopen it for the page-range check below.
+    await page.click('[data-testid="episodes-toggle"]')
     await page.waitForSelector('[data-testid="player-episode-button"][data-episode-index="100"].active')
     await page.getByTestId('player-back').click()
     await page.waitForSelector('[data-testid="detail-view"]')

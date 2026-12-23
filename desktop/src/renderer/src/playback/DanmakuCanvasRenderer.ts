@@ -15,6 +15,8 @@ export interface DanmakuCanvasOptions {
   speed: number
   displayArea: number
   position: DanmakuPosition
+  /** Comment types the user hides. */
+  blockedModes: DanmakuMode[]
 }
 
 interface ActiveComment {
@@ -53,7 +55,8 @@ export class DanmakuCanvasRenderer {
     fontScale: 1,
     speed: 1,
     displayArea: 0.5,
-    position: 'top'
+    position: 'top',
+    blockedModes: []
   }
 
   attach(video: HTMLVideoElement, canvas: HTMLCanvasElement): void {
@@ -164,6 +167,8 @@ export class DanmakuCanvasRenderer {
     while (this.cursor < this.items.length && this.items[this.cursor].time <= time) {
       const item = this.items[this.cursor]
       this.cursor += 1
+      // Hidden types are skipped as they come due; ones already on screen finish their run.
+      if (this.options.blockedModes.includes(item.mode)) continue
       // A late network response or a long main-thread stall must not dump the
       // entire past timeline onto the screen in one frame.
       if (time - item.time > 0.35 || this.active.length >= MAX_ACTIVE_COMMENTS) continue

@@ -29,6 +29,23 @@ function fail(message, extra) {
   process.exitCode = 1
 }
 
+async function setVolume(page, value) {
+  await page.locator('[data-testid="volume-slider"]').evaluate((element, nextValue) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    if (!setter) throw new Error('input value setter unavailable')
+    setter.call(element, String(nextValue))
+    element.dispatchEvent(new Event('input', { bubbles: true }))
+    element.dispatchEvent(new Event('change', { bubbles: true }))
+  }, value)
+}
+
+/** The shortcut list is a popover opened from the control bar's "?" button. */
+async function openShortcutHelp(page) {
+  await page.click('[data-testid="shortcut-help-toggle"]')
+  await page.locator('[data-testid="player-shortcuts"]').waitFor({ timeout: 5_000 })
+  return page
+}
+
 async function main() {
   await fs.mkdir(artifactsDir, { recursive: true })
   const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'macbox-verify-state-'))
@@ -209,7 +226,7 @@ async function main() {
 
     console.log('[verify] control: volume')
     const volumeBefore = await page.evaluate(() => document.querySelector('video')?.volume ?? null)
-    await page.click('[data-testid="volume-down"]')
+    await setVolume(page, volumeBefore - 0.1)
     await page.waitForFunction(
       (before) => {
         const video = document.querySelector('video[data-engine="html5"]')
@@ -219,7 +236,7 @@ async function main() {
       { timeout: 5_000 }
     )
     const volumeAfterDown = await page.evaluate(() => document.querySelector('video')?.volume ?? null)
-    await page.click('[data-testid="volume-up"]')
+    await setVolume(page, volumeBefore)
     await page.waitForFunction(
       (before) => {
         const video = document.querySelector('video[data-engine="html5"]')
@@ -374,7 +391,7 @@ async function main() {
       nextDisabled,
       fullscreenActive,
       fullscreenExited,
-      shortcutsHint: await page.locator('[data-testid="player-shortcuts"]').innerText()
+      shortcutsHint: await (await openShortcutHelp(page)).locator('[data-testid="player-shortcuts"]').innerText()
     }
     console.log('[verify] controls:', JSON.stringify(controls))
 

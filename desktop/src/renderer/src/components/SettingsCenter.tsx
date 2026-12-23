@@ -114,7 +114,8 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
         <label className="settings-row-copy" htmlFor="settings-forward-buffer">
           <span className="settings-row-title">预缓冲</span>
           <span className="settings-row-meta">
-            {MIN_FORWARD_BUFFER_SECONDS}–{MAX_FORWARD_BUFFER_SECONDS} 秒，回车或失焦生效
+            {MIN_FORWARD_BUFFER_SECONDS}–{MAX_FORWARD_BUFFER_SECONDS} 秒，回车或失焦生效。只控制 HLS（m3u8）的内存向前缓冲；
+            MP4 由浏览器管理，与磁盘缓存无关
           </span>
         </label>
         <div className="settings-inline">

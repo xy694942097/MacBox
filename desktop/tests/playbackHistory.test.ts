@@ -55,6 +55,17 @@ describe('playback preferences', () => {
     ).toEqual(defaultPlaybackPreferences())
   })
 
+  it('keeps only known danmaku types when loading stored blocked types', () => {
+    const stored = { danmakuBlockedModes: ['top', 'top', 'scroll', 'side', 7] }
+    expect(normalizePlaybackPreferences(stored).danmakuBlockedModes).toEqual(['top', 'scroll'])
+    expect(normalizePlaybackPreferences({ danmakuBlockedModes: 'top' }).danmakuBlockedModes).toEqual([])
+    expect(normalizePlaybackPreferences({}).danmakuBlockedModes).toEqual([])
+    expect(
+      applyPlaybackPreferencesPatch(defaultPlaybackPreferences(), { danmakuBlockedModes: ['bottom'] })
+        .danmakuBlockedModes
+    ).toEqual(['bottom'])
+  })
+
   it('clamps rate, volume and integer forward-buffer boundaries', () => {
     expect(normalizePlaybackPreferences({ playbackRate: 99, volume: -2, forwardBufferSeconds: 1000 })).toMatchObject({
       playbackRate: 4,
@@ -87,7 +98,8 @@ describe('playback preferences', () => {
       danmakuFontScale: 1,
       danmakuSpeed: 1,
       danmakuDisplayArea: 0.5,
-      danmakuPosition: 'top'
+      danmakuPosition: 'top',
+      danmakuBlockedModes: []
     })
   })
 

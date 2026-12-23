@@ -56,7 +56,7 @@ try {
 
   const initial = await page.evaluate(async () => {
     const video = document.querySelector('video[data-engine="html5"]')
-    const episodeTitle = document.querySelector('.player-head-meta')?.textContent?.split('·').pop()?.trim()
+    const episodeTitle = document.querySelector('[data-testid="player-episode-button"].active')?.textContent?.trim()
     const result = await window.macbox.danmakuLoad({
       title: '凡人修仙传', episodeNumber: 1, ...(episodeTitle ? { episodeTitle } : {})
     })

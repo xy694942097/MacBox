@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   IMMERSIVE_CONTROLS_HIDE_MS,
   resolvePlayerChrome,
-  shouldAutoHideControls
+  shouldAutoHideControls,
+  seekRatioAt
 } from '../src/core/playerChrome'
 
 describe('player immersive chrome', () => {
@@ -75,5 +76,16 @@ describe('player immersive chrome', () => {
       controlsHidden: true,
       cursorHidden: true
     })
+  })
+})
+
+describe('seekRatioAt', () => {
+  it('maps the pointer onto the seek bar and clamps outside pointers', () => {
+    expect(seekRatioAt(100, 400, 100)).toBe(0)
+    expect(seekRatioAt(100, 400, 300)).toBe(0.5)
+    expect(seekRatioAt(100, 400, 500)).toBe(1)
+    expect(seekRatioAt(100, 400, 40)).toBe(0)
+    expect(seekRatioAt(100, 400, 640)).toBe(1)
+    expect(seekRatioAt(100, 0, 300)).toBe(0)
   })
 })

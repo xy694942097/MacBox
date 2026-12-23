@@ -213,10 +213,8 @@ async function main() {
         'next-episode',
         'retry',
         'fullscreen-button',
-        'volume-down',
         'mute-toggle',
         'volume-slider',
-        'volume-up',
         'rate-select'
       ].map((id) => {
         const node = document.querySelector(`[data-testid="${id}"]`)
@@ -310,6 +308,25 @@ async function main() {
     assert(hidden.controlsPointerEvents === 'none', 'hidden controls must not block video interaction')
     assert(hidden.wrapCursor === 'none', `cursor should hide with controls, got ${hidden.wrapCursor}`)
     assert(hidden.videoPaused === false, 'playback should continue while controls hidden')
+    // Hidden controls leave a slim progress line so the position stays readable.
+    const idleLine = await page.evaluate(() => {
+      const line = document.querySelector('[data-testid="player-idle-progress"]')
+      const video = document.querySelector('video[data-engine="html5"]')
+      return line && video
+        ? {
+            display: getComputedStyle(line).display,
+            share: line.getBoundingClientRect().width / window.innerWidth,
+            played: video.currentTime / video.duration
+          }
+        : null
+    })
+    assert(idleLine, 'fullscreen player has no idle progress line')
+    assert(idleLine.display === 'block', `idle progress line is ${idleLine.display}`)
+    assert(
+      Math.abs(idleLine.share - idleLine.played) < 0.02,
+      `idle progress line ${idleLine.share} does not match playback ${idleLine.played}`
+    )
+    evidence.steps.idleProgress = idleLine
     await page.screenshot({ path: path.join(artifactsDir, 'item88-fullscreen-hidden.png') })
 
     // Mouse movement brings controls back.

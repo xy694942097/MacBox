@@ -19,6 +19,15 @@ export type PlayerChromePlaybackState =
  */
 export const IMMERSIVE_CONTROLS_HIDE_MS = 2500
 
+/**
+ * Where a pointer sits along the seek bar, as a share of its full width.
+ * The result stays within 0..1 so a tooltip never leaves the media timeline.
+ */
+export function seekRatioAt(trackLeft: number, trackWidth: number, clientX: number): number {
+  if (!(trackWidth > 0)) return 0
+  return Math.min(1, Math.max(0, (clientX - trackLeft) / trackWidth))
+}
+
 export interface ImmersiveChromeInput {
   /**
    * True only when the player stage itself owns the Fullscreen API. Native
