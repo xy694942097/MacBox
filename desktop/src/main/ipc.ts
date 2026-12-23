@@ -6,48 +6,33 @@
 
 import { BrowserWindow, IpcMainInvokeEvent, dialog, ipcMain, nativeTheme, safeStorage, session } from 'electron'
 import * as path from 'node:path'
-import { IPC_CHANNELS, IpcResult, ResolvedPlaybackView } from '../shared/ipc'
+import { IPC_CHANNELS, IpcResult } from '../shared/ipc'
 import {
-  CMSClient,
   BilibiliDanmakuProvider,
   DanmakuQuery,
-  CloudDrivePlaybackOptions,
   PlaybackPreferencesPatch,
   PlaybackProgressInput,
   SourceLibraryPreferencesPatch,
-  WoggClient,
   aggregateScopedSearch,
-  buildHttpRequest,
   buildScopedSearchTargets,
-  cloudPreviewNotice,
-  cloudProviderLabel,
   createFetchHttpClient,
   formatCMSError,
-  mediaFormatForCloudPlayback,
   redactSensitiveText,
   truncateMessage
 } from '../core'
-import { DEFAULT_POSTER_MAX_BYTES, isAllowedPosterContentType } from './cache'
 import { CloudAuthManager } from './cloudAuth'
 import { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
-import { shouldRemuxCloudPlayback } from './mediaRemux'
 import { createBundledMediaRemuxService } from './mediaTools'
-import { CMSCache, normalizePosterURL } from './cmsCache'
-import { CMSCategoryFilterFallback } from './categoryFilterFallback'
+import { CMSCache } from './cmsCache'
 import { EncryptedFileCredentialStore } from './secureCredentialStore'
-import { HuyaClient, huyaCategories } from '../core/huya'
-import { JSSpiderService, type JSSpiderTarget } from './jsSpider'
-import { CspSpiderService, type CspSpiderTarget } from './cspSpider'
-import { sniffSpiderPlayback } from './spiderSniffer'
-import {
-  beginSpiderPlaybackResolution,
-  clearSpiderPlaybackHeaders,
-  destroySpiderPlaybackHeaders,
-  registerSpiderPlaybackHeaders,
-  resolveSpiderPlaybackProxyURL
-} from './spiderPlaybackHeaders'
+import { PlaybackResolver } from './playbackResolver'
+import { PosterLoader } from './posterLoader'
+import { SourceGateway } from './sourceGateway'
+import { SourceLocator } from './sourceLocator'
+import { createSourceRuntimeServices } from './sourceRuntime'
 import { StateStore } from './store'
 import { TemporaryPlaybackSessions } from './temporaryPlayback'
+import { optionalString, requireFiniteNumber, requireIndex, requirePage, requireString } from './validation'
 
 function ok<T>(value: T): IpcResult<T> {
   return { ok: true, value }
@@ -61,72 +46,18 @@ function fail(error: unknown): IpcResult<never> {
   return { ok: false, error: message }
 }
 
-function requireString(value: unknown, name: string, maxLength = 2048): string {
-  if (typeof value !== 'string') throw new Error(`参数 ${name} 无效`)
-  const trimmed = value.trim()
-  if (trimmed === '') throw new Error(`参数 ${name} 不能为空`)
-  if (trimmed.length > maxLength) throw new Error(`参数 ${name} 过长`)
-  return trimmed
-}
-
-function requirePage(value: unknown): number {
-  const page = typeof value === 'number' ? value : Number(value)
-  if (!Number.isFinite(page)) return 1
-  return Math.min(100000, Math.max(1, Math.trunc(page)))
-}
-
-function optionalString(value: unknown, maxLength = 200): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string') throw new Error('参数无效')
-  const trimmed = value.trim()
-  if (trimmed === '') return undefined
-  if (trimmed.length > maxLength) throw new Error('参数过长')
-  return trimmed
-}
-
-function requireFiniteNumber(value: unknown, name: string, min: number, max: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new Error(`参数 ${name} 无效`)
-  }
-  return value
-}
-
-function requireIndex(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10000) {
-    throw new Error(`参数 ${name} 无效`)
-  }
-  return value
-}
-
 export function registerIpcHandlers(
   store: StateStore,
   getMainWindow: () => BrowserWindow | null,
   cache: CMSCache
 ): void {
-  const httpClient = createFetchHttpClient()
-  const posterHttpClient = createFetchHttpClient({ maxBytes: DEFAULT_POSTER_MAX_BYTES })
-  const huya = new HuyaClient(createFetchHttpClient({
-    fetchImpl: (url, init) => fetch(url, { ...init, redirect: 'error', credentials: 'omit' })
-  }))
-  const cms = new CMSClient(httpClient)
+  const sourceServices = createSourceRuntimeServices()
+  const sourceLocator = new SourceLocator(store)
+  const sourceGateway = new SourceGateway(sourceLocator, cache, sourceServices)
+  const posterLoader = new PosterLoader(sourceLocator, cache, sourceServices.posterHttpClient)
   const danmaku = new BilibiliDanmakuProvider(createFetchHttpClient({ maxBytes: 4 * 1024 * 1024 }))
   const danmakuRequests = new Map<number, AbortController>()
-  const wogg = new WoggClient(httpClient)
-  const jsSpider = new JSSpiderService({ sniffer: sniffSpiderPlayback })
-  const cspSpider = new CspSpiderService({ sniffer: sniffSpiderPlayback })
   const scopedSearches = new Map<number, AbortController>()
-  const monitoredSpiderSenders = new WeakSet<IpcMainInvokeEvent['sender']>()
-  function beginSpiderPlayback(event: IpcMainInvokeEvent): number {
-    mediaRemux?.revokeOwner(event.sender.id)
-    if (!monitoredSpiderSenders.has(event.sender)) {
-      monitoredSpiderSenders.add(event.sender)
-      event.sender.once('destroyed', () => {
-        mediaRemux?.revokeOwner(event.sender.id)
-        destroySpiderPlaybackHeaders(event.sender.id)
-      })
-    }
-    return beginSpiderPlaybackResolution(event.sender.id)
-  }
   const credentialStore = new EncryptedFileCredentialStore(
     path.join(path.dirname(store.getStatePath()), 'credentials'),
     {
@@ -135,10 +66,17 @@ export function registerIpcHandlers(
       decrypt: (encrypted) => safeStorage.decryptString(Buffer.from(encrypted))
     }
   )
-  const cloudAuth = new CloudAuthManager({ httpClient, credentialStore })
+  const cloudAuth = new CloudAuthManager({ httpClient: sourceServices.httpClient, credentialStore })
   const temporaryPlayback = new TemporaryPlaybackSessions()
   const cloudMediaRequests = new CloudMediaRequestAuthorizer(session.defaultSession.webRequest)
-  const mediaRemux = createBundledMediaRemuxService()
+  const playbackResolver = new PlaybackResolver({
+    locator: sourceLocator,
+    services: sourceServices,
+    cloudAuth,
+    temporaryPlayback,
+    cloudMediaRequests,
+    mediaRemux: createBundledMediaRemuxService()
+  })
 
   const handle = <T>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) => {
     ipcMain.handle(channel, async (event, ...args): Promise<IpcResult<T>> => {
@@ -154,97 +92,6 @@ export function registerIpcHandlers(
         return fail(error)
       }
     })
-  }
-
-  const resolveSite = (siteId: string) => {
-    const found = store.findSite(siteId)
-    if (!found) throw new Error('源不存在或已失效，请刷新仓配置')
-    return found.site
-  }
-
-  const resolveAppleCMSBaseURL = (siteId: string): string => {
-    const site = resolveSite(siteId)
-    if (site.compatibility.kind === 'appleCMSJSON') {
-      return site.compatibility.baseURL
-    }
-    if (site.compatibility.kind === 'woggCloud') {
-      throw new Error('该源是玩偶哥哥云盘聚合源，请使用搜索/详情接口')
-    }
-    if (site.compatibility.kind === 'huyaLive') throw new Error('虎牙直播仅支持分类浏览和房间播放')
-    if (site.compatibility.kind === 'jsSpider') throw new Error('JS Spider 请使用隔离 Spider 接口')
-    if (site.compatibility.kind === 'androidSpider') throw new Error('Android Spider 请使用独立 helper 接口')
-    throw new Error(site.compatibility.reason.message)
-  }
-
-  const resolveWoggSiteId = (siteId: string): string => {
-    const site = resolveSite(siteId)
-    if (site.compatibility.kind !== 'woggCloud') {
-      throw new Error('当前源不是玩偶哥哥云盘聚合源')
-    }
-    return siteId
-  }
-
-  const resolveJSSpiderTarget = (siteId: string): JSSpiderTarget => {
-    const found = store.findSite(siteId)
-    if (!found || found.site.compatibility.kind !== 'jsSpider') {
-      throw new Error('当前源不是 JS Spider')
-    }
-    if (!store.isSpiderEnabled(siteId)) {
-      throw new Error('该 JS Spider 尚未启用；请在源列表中明确启用后才会加载远程脚本')
-    }
-    const target: JSSpiderTarget = {
-      siteId,
-      name: found.site.name,
-      api: found.site.api,
-      ext: found.site.ext
-    }
-    if (found.config.url) target.configURL = found.config.url
-    if (found.config.sourcePath) target.configPath = found.config.sourcePath
-    return target
-  }
-
-  const resolveCspSpiderTarget = (siteId: string): CspSpiderTarget => {
-    const found = store.findSite(siteId)
-    if (!found || found.site.compatibility.kind !== 'androidSpider') {
-      throw new Error('当前源不是 Android Spider')
-    }
-    if (!store.isSpiderEnabled(siteId)) {
-      throw new Error('该 Android Spider 尚未启用；请明确授权后才会下载或执行远程 DEX')
-    }
-    const target: CspSpiderTarget = {
-      siteId,
-      name: found.site.name,
-      api: found.site.api,
-      jar: found.site.jar,
-      spider: found.site.spider,
-      ext: found.site.ext
-    }
-    if (found.config.url) target.configURL = found.config.url
-    if (found.config.sourcePath) target.configPath = found.config.sourcePath
-    return target
-  }
-
-  const spiderCacheKey = (siteId: string): string => `spider:${siteId}`
-  const categoryFilterFallback = new CMSCategoryFilterFallback()
-
-  const cacheThenLoad = async <T>(
-    read: () => Promise<T | undefined>,
-    write: (value: T) => Promise<boolean>,
-    load: () => Promise<T>
-  ): Promise<T> => {
-    try {
-      const cached = await read()
-      if (cached !== undefined) return cached
-    } catch {
-      // Cache reads must never break a live request.
-    }
-    const value = await load()
-    try {
-      await write(value)
-    } catch {
-      // Cache writes must never break a live response.
-    }
-    return value
   }
 
   handle(IPC_CHANNELS.bootstrap, async () => store.bootstrapPayload())
@@ -482,108 +329,27 @@ export function registerIpcHandlers(
   })
 
   handle(IPC_CHANNELS.cmsCategories, async (_event, siteId) => {
-    const id = requireString(siteId, '源 ID', 1024)
-    const site = resolveSite(id)
-    if (site.compatibility.kind === 'huyaLive') return huyaCategories
-    if (site.compatibility.kind === 'woggCloud') return []
-    if (site.compatibility.kind === 'jsSpider') {
-      const key = spiderCacheKey(id)
-      return cacheThenLoad(
-        () => cache.getCategories(key),
-        (value) => cache.setCategories(key, value),
-        () => jsSpider.categories(resolveJSSpiderTarget(id))
-      )
-    }
-    if (site.compatibility.kind === 'androidSpider') {
-      const key = spiderCacheKey(id)
-      return cacheThenLoad(
-        () => cache.getCategories(key),
-        (value) => cache.setCategories(key, value),
-        () => cspSpider.categories(resolveCspSpiderTarget(id))
-      )
-    }
-    const baseURL = resolveAppleCMSBaseURL(id)
-    return cacheThenLoad(
-      () => cache.getCategories(baseURL),
-      (value) => cache.setCategories(baseURL, value),
-      () => cms.fetchCategories(baseURL)
-    )
+    return sourceGateway.categories(requireString(siteId, '源 ID', 1024))
   })
 
   handle(IPC_CHANNELS.cmsVideos, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const site = resolveSite(requireString(record.siteId, '源 ID', 1024))
-    if (site.compatibility.kind === 'woggCloud') {
-      throw new Error('玩偶哥哥源仅支持搜索，不支持分类列表浏览')
-    }
-    const categoryId = optionalString(record.categoryId, 200)
-    const page = requirePage(record.page)
-    if (site.compatibility.kind === 'huyaLive') return huya.fetchVideos(categoryId, page)
-    if (site.compatibility.kind === 'jsSpider') {
-      const siteId = requireString(record.siteId, '源 ID', 1024)
-      const key = spiderCacheKey(siteId)
-      return cacheThenLoad(
-        () => cache.getVideos(key, categoryId, page),
-        (value) => cache.setVideos(key, categoryId, page, value),
-        () => jsSpider.videos(resolveJSSpiderTarget(siteId), categoryId, page)
-      )
-    }
-    if (site.compatibility.kind === 'androidSpider') {
-      const siteId = requireString(record.siteId, '源 ID', 1024)
-      const key = spiderCacheKey(siteId)
-      return cacheThenLoad(
-        () => cache.getVideos(key, categoryId, page),
-        (value) => cache.setVideos(key, categoryId, page, value),
-        () => cspSpider.videos(resolveCspSpiderTarget(siteId), categoryId, page)
-      )
-    }
-    const baseURL = resolveAppleCMSBaseURL(requireString(record.siteId, '源 ID', 1024))
-    return categoryFilterFallback.load(baseURL, categoryId, page, (requestedCategoryId, requestedPage) =>
-      cacheThenLoad(
-        () => cache.getVideos(baseURL, requestedCategoryId, requestedPage),
-        (value) => cache.setVideos(baseURL, requestedCategoryId, requestedPage, value),
-        () => cms.fetchVideos(baseURL, requestedCategoryId, requestedPage)
-      )
-    )
+    return sourceGateway.videos({
+      siteId: requireString(record.siteId, '源 ID', 1024),
+      categoryId: record.categoryId,
+      page: record.page
+    })
   })
 
   handle(IPC_CHANNELS.cmsSearch, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '源 ID', 1024)
-    const site = resolveSite(siteId)
-    const keyword = requireString(record.keyword, '搜索关键词', 200)
-    const page = requirePage(record.page)
-    if (site.compatibility.kind === 'huyaLive') {
-      return huya.search(keyword, page)
-    }
-    if (site.compatibility.kind === 'woggCloud') {
-      return wogg.search(keyword)
-    }
-    if (site.compatibility.kind === 'jsSpider') {
-      const key = spiderCacheKey(siteId)
-      const page = requirePage(record.page)
-      return cacheThenLoad(
-        () => cache.getSearch(key, keyword, page),
-        (value) => cache.setSearch(key, keyword, page, value),
-        () => jsSpider.search(resolveJSSpiderTarget(siteId), keyword, page)
-      )
-    }
-    if (site.compatibility.kind === 'androidSpider') {
-      const key = spiderCacheKey(siteId)
-      return cacheThenLoad(
-        () => cache.getSearch(key, keyword, page),
-        (value) => cache.setSearch(key, keyword, page, value),
-        () => cspSpider.search(resolveCspSpiderTarget(siteId), keyword, page)
-      )
-    }
-    const baseURL = resolveAppleCMSBaseURL(siteId)
-    return cacheThenLoad(
-      () => cache.getSearch(baseURL, keyword, page),
-      (value) => cache.setSearch(baseURL, keyword, page, value),
-      () => cms.search(baseURL, keyword, page)
-    )
+    return sourceGateway.search({
+      siteId: requireString(record.siteId, '源 ID', 1024),
+      keyword: record.keyword,
+      page: record.page
+    })
   })
 
   handle(IPC_CHANNELS.cmsSearchScoped, async (event, query) => {
@@ -616,34 +382,11 @@ export function registerIpcHandlers(
         keyword,
         page,
         signal: controller.signal,
-        search: async (target, signal) => {
-          const site = resolveSite(target.repositoryId)
-          if (site.compatibility.kind === 'woggCloud') return wogg.search(keyword, signal)
-          // Public Huya room search; results are not cached because rooms change constantly.
-          if (site.compatibility.kind === 'huyaLive') return huya.search(keyword, page)
-          if (site.compatibility.kind === 'jsSpider') {
-            const key = spiderCacheKey(target.repositoryId)
-            return cacheThenLoad(
-              () => cache.getSearch(key, keyword, page),
-              (value) => cache.setSearch(key, keyword, page, value),
-              () => jsSpider.search(resolveJSSpiderTarget(target.repositoryId), keyword, page, signal)
-            )
-          }
-          if (site.compatibility.kind === 'androidSpider') {
-            const key = spiderCacheKey(target.repositoryId)
-            return cacheThenLoad(
-              () => cache.getSearch(key, keyword, page),
-              (value) => cache.setSearch(key, keyword, page, value),
-              () => cspSpider.search(resolveCspSpiderTarget(target.repositoryId), keyword, page, signal)
-            )
-          }
-          const baseURL = resolveAppleCMSBaseURL(target.repositoryId)
-          return cacheThenLoad(
-            () => cache.getSearch(baseURL, keyword, page),
-            (value) => cache.setSearch(baseURL, keyword, page, value),
-            () => cms.search(baseURL, keyword, page, signal)
-          )
-        }
+        search: async (target, signal) => sourceGateway.search({
+          siteId: target.repositoryId,
+          keyword,
+          page
+        }, signal)
       })
     } finally {
       event.sender.removeListener('destroyed', abortOnDestroy)
@@ -659,196 +402,35 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.cmsDetail, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '源 ID', 1024)
-    const site = resolveSite(siteId)
-    const videoId = requireString(record.videoId, '影片 ID', 200)
-    if (site.compatibility.kind === 'huyaLive') return huya.fetchDetail(videoId)
-    if (site.compatibility.kind === 'woggCloud') {
-      return wogg.fetchDetail(videoId)
-    }
-    if (site.compatibility.kind === 'jsSpider') {
-      const key = spiderCacheKey(siteId)
-      return cacheThenLoad(
-        () => cache.getDetail(key, videoId),
-        (value) => cache.setDetail(key, videoId, value),
-        () => jsSpider.detail(resolveJSSpiderTarget(siteId), videoId)
-      )
-    }
-    if (site.compatibility.kind === 'androidSpider') {
-      const key = spiderCacheKey(siteId)
-      return cacheThenLoad(
-        () => cache.getDetail(key, videoId),
-        (value) => cache.setDetail(key, videoId, value),
-        () => cspSpider.detail(resolveCspSpiderTarget(siteId), videoId)
-      )
-    }
-    const baseURL = resolveAppleCMSBaseURL(siteId)
-    return cacheThenLoad(
-      () => cache.getDetail(baseURL, videoId),
-      (value) => cache.setDetail(baseURL, videoId, value),
-      () => cms.fetchDetail(baseURL, videoId)
-    )
+    return sourceGateway.detail({
+      siteId: requireString(record.siteId, '源 ID', 1024),
+      videoId: record.videoId
+    })
   })
 
   handle(IPC_CHANNELS.cmsResolvePlayback, async (event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '源 ID', 1024)
-    const rawUrl = requireString(record.rawUrl, '选集地址', 4096)
-    const site = resolveSite(siteId)
-    const playbackGeneration = beginSpiderPlayback(event)
-    if (site.compatibility.kind === 'jsSpider') {
-      const flag = optionalString(record.flag, 300) ?? ''
-      const videoId = optionalString(record.videoId, 200)
-      const playback = await jsSpider.play(resolveJSSpiderTarget(siteId), flag, rawUrl, videoId)
-      registerSpiderPlaybackHeaders(event.sender.id, playbackGeneration, playback.url, playback.headers)
-      const view: ResolvedPlaybackView = {
-        provider: 'jsSpider',
-        url: await resolveSpiderPlaybackProxyURL(event.sender.id, playbackGeneration),
-        format: playback.format,
-        qualityLabel: 'Spider 解析',
-        officialPreviewNotice: ''
-      }
-      return view
-    }
-    if (site.compatibility.kind === 'androidSpider') {
-      const flag = optionalString(record.flag, 300) ?? ''
-      const videoId = optionalString(record.videoId, 200)
-      const playback = await cspSpider.play(resolveCspSpiderTarget(siteId), flag, rawUrl, videoId)
-      registerSpiderPlaybackHeaders(event.sender.id, playbackGeneration, playback.url, playback.headers)
-      const view: ResolvedPlaybackView = {
-        provider: 'androidSpider',
-        url: await resolveSpiderPlaybackProxyURL(event.sender.id, playbackGeneration),
-        format: playback.format,
-        qualityLabel: 'Android Spider 解析',
-        officialPreviewNotice: ''
-      }
-      return view
-    }
-    if (site.compatibility.kind === 'huyaLive') {
-      // The temporary line URL is resolved here and only kept in renderer memory.
-      const resolved = await huya.resolvePlayback(rawUrl)
-      const view: ResolvedPlaybackView = {
-        provider: 'huya',
-        url: resolved.url,
-        format: resolved.format,
-        qualityLabel: resolved.qualityLabel,
-        isLive: resolved.isLive,
-        officialPreviewNotice: ''
-      }
-      return view
-    }
-    resolveWoggSiteId(siteId)
-    if (!rawUrl.toLowerCase().startsWith('wogg://')) {
-      throw new Error('仅支持解析玩偶哥哥云盘选集地址')
-    }
-    const options: CloudDrivePlaybackOptions = rawUrl.toLowerCase().startsWith('wogg://quark/')
-      ? await cloudAuth.getQuarkPlaybackOptions()
-      : await cloudAuth.getAliyunPlaybackOptions()
-    const info = await wogg.resolveEpisodePlayback(rawUrl, options)
-    return presentPlayback(info, event.sender.id)
+    return playbackResolver.resolve({
+      siteId: requireString(record.siteId, '源 ID', 1024),
+      rawUrl: requireString(record.rawUrl, '选集地址', 4096),
+      flag: record.flag,
+      videoId: record.videoId
+    }, event.sender)
   })
 
   handle(IPC_CHANNELS.cmsClearSpiderPlayback, async (event) => {
-    mediaRemux?.revokeOwner(event.sender.id)
-    clearSpiderPlaybackHeaders(event.sender.id)
+    playbackResolver.clear(event.sender.id)
   })
 
-  async function presentPlayback(info: import('../core').CloudDrivePlaybackInfo, ownerID: number): Promise<ResolvedPlaybackView> {
-    const temporaryView = temporaryPlayback.register(info)
-    const format = mediaFormatForCloudPlayback(info)
-    let resolvedFormat = format
-    const display = cloudProviderLabel(info.provider)
-    let qualityLabel =
-      info.qualityLabel ||
-      (info.width && info.height
-        ? `${info.width}×${info.height}`
-        : `${display}在线播放`)
-    let url = info.url
-    let notice = info.notice ?? cloudPreviewNotice(info.provider)
-    if (shouldRemuxCloudPlayback(info) && format.kind === 'unsupported') {
-      if (!mediaRemux) {
-        format.reason = '当前安装包缺少 FFmpeg/FFprobe 组件，无法对 MKV 进行无损转封装'
-      } else {
-        try {
-          const remux = await mediaRemux.createSession(info.url, info.mediaRequestHeaders ?? {}, ownerID, temporaryView?.sessionID)
-          url = remux.url
-          resolvedFormat = { kind: 'remux' }
-          qualityLabel += ' · 无损转封装'
-          notice += ' MKV 中的 H.264/AAC 仅转封装为 fMP4，不重新编码或降低画质；内嵌 ASS/SSA 字幕和额外音轨暂不显示。'
-        } catch (error) {
-          if (temporaryView) await temporaryPlayback.cleanup(temporaryView.sessionID).catch(() => undefined)
-          throw error
-        }
-      }
-    } else if (temporaryView && info.mediaRequestHeaders) {
-      try {
-        cloudMediaRequests.authorize(temporaryView.sessionID, info.url, info.mediaRequestHeaders)
-      } catch (error) {
-        void temporaryPlayback.cleanup(temporaryView.sessionID).catch(() => undefined)
-        throw error
-      }
-    }
-    const view: ResolvedPlaybackView = {
-      provider: info.provider,
-      url,
-      format: resolvedFormat,
-      qualityLabel,
-      officialPreviewNotice: notice
-    }
-    if (info.resolution !== undefined) view.resolution = info.resolution
-    if (info.width !== undefined) view.width = info.width
-    if (info.height !== undefined) view.height = info.height
-    if (info.duration !== undefined) view.duration = info.duration
-    if (info.size !== undefined) view.size = info.size
-    if (info.codec !== undefined) view.codec = info.codec
-    if (info.right !== undefined) view.right = info.right
-    if (info.transcodingStatus !== undefined) view.transcodingStatus = info.transcodingStatus
-    if (temporaryView !== undefined) view.temporaryPlayback = temporaryView
-    return view
-  }
-
   handle(IPC_CHANNELS.cloudCleanupTemporaryPlayback, async (_event, sessionID) => {
-    const id = requireString(sessionID, '临时播放会话 ID', 128)
-    try {
-      return await temporaryPlayback.cleanup(id)
-    } finally {
-      mediaRemux?.revoke(id)
-      cloudMediaRequests.revoke(id)
-    }
+    return playbackResolver.cleanupTemporaryPlayback(requireString(sessionID, '临时播放会话 ID', 128))
   })
 
   handle(IPC_CHANNELS.cmsPoster, async (_event, query) => {
     if (!query || typeof query !== 'object') throw new Error('查询参数无效')
     const record = query as Record<string, unknown>
-    const siteId = requireString(record.siteId, '源 ID', 1024)
-    const baseURL =
-      resolveSite(siteId).compatibility.kind === 'jsSpider'
-        ? spiderCacheKey(siteId)
-        : resolveAppleCMSBaseURL(siteId)
-    const rawURL = requireString(record.url, '海报地址', 4096)
-    const normalized = normalizePosterURL(rawURL)
-    if (!normalized) throw new Error('海报地址无效')
-    if (!cache.isAllowedPosterURL(baseURL, normalized)) {
-      throw new Error('海报地址不属于当前源返回的数据')
-    }
-    const cached = await cache.getPoster(baseURL, normalized)
-    if (cached) {
-      return { dataURL: `data:${cached.contentType};base64,${cached.bytes.toString('base64')}` }
-    }
-    const request = buildHttpRequest(normalized, 15_000)
-    request.accept = 'image/avif,image/webp,image/png,image/jpeg,image/gif'
-    const response = await posterHttpClient.send(request)
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(`海报请求失败：HTTP ${response.status}`)
-    }
-    const contentType = (response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase()
-    if (!isAllowedPosterContentType(contentType)) {
-      throw new Error('海报响应不是受支持的图片格式')
-    }
-    if (response.body.length === 0) throw new Error('海报响应为空')
-    await cache.setPoster(baseURL, normalized, response.body, contentType)
-    return { dataURL: `data:${contentType};base64,${Buffer.from(response.body).toString('base64')}` }
+    return posterLoader.load(requireString(record.siteId, '源 ID', 1024), record.url)
   })
 
   handle(IPC_CHANNELS.danmakuLoad, async (event, rawQuery) => {
