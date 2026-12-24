@@ -4,6 +4,7 @@ import { describePlaybackResource } from '../../../core/playbackResource'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
+import { displayRemarks } from '../../../shared/videoMeta'
 import { EpisodeGrid, type EpisodePresentation } from './EpisodeGrid'
 import { Icon } from './Icon'
 
@@ -127,9 +128,9 @@ export function DetailView({
           <div className="detail-meta">
             {info.typeName && <span>{info.typeName}</span>}
             {info.year && <span>{info.year}</span>}
-            {info.remarks && <span>{info.remarks}</span>}
+            {displayRemarks(info.remarks) && <span>{displayRemarks(info.remarks)}</span>}
             {detail?.area && <span>{detail.area}</span>}
-            {detail?.score && <span>评分 {detail.score}</span>}
+            {Number(detail?.score) > 0 && detail && <span>评分 {detail.score}</span>}
             {detail?.updatedAt && <span>更新 {detail.updatedAt}</span>}
           </div>
 

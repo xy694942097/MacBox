@@ -31,7 +31,8 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
       '新增 Python Spider 和 Android/Java Spider 来源，Spider 在沙箱内运行。',
       '阿里云盘原画受限时自动创建临时副本播放，不再弹窗确认。',
       '新增构建并安装到本机的脚本：npm run install:mac。',
-      '左下角可查看当前版本和每个版本的更新说明。'
+      '左下角可查看当前版本和每个版本的更新说明。',
+      '修正几处显示细节：版本入口多余的内嵌边框、影片信息里没有集数的“更新至”和为 0 的评分。'
     ]
   },
   {

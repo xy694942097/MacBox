@@ -4,6 +4,7 @@ import type { ScopedSearchVideo } from '../../../core/scopedSearch'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
 import { Icon } from './Icon'
+import { displayRemarks } from '../../../shared/videoMeta'
 
 interface VideoGridProps {
   site: SiteView
@@ -43,7 +44,7 @@ export function VideoGrid({ site, items, onOpenDetail }: VideoGridProps): JSX.El
             <div className="video-card-body">
               <div className="video-card-title">{summary.name}</div>
               <div className="video-card-sub">
-                {[summary.typeName, summary.year, summary.remarks].filter(Boolean).join(' · ') || summary.id}
+                {[summary.typeName, summary.year, displayRemarks(summary.remarks)].filter(Boolean).join(' · ') || summary.id}
               </div>
               {scoped && (
                 <div className="video-card-origin">

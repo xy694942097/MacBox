@@ -1016,7 +1016,9 @@ button:disabled {
   align-items: center;
   gap: 5px;
   padding: 2px 0;
+  border: 0;
   border-radius: 5px;
+  background: none;
   color: inherit;
   font: inherit;
   cursor: pointer;

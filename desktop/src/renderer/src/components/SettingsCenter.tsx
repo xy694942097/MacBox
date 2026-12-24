@@ -393,7 +393,7 @@ function AppearanceSettings({ preferences, onUpdate }: AppearanceSettingsProps):
     <div className="settings-group" data-testid="settings-appearance">
       <div className="settings-row">
         <div className="settings-row-copy">
-          <span className="settings-row-title">外观</span>
+          <span className="settings-row-title">外观模式</span>
         </div>
         <div className="chip-row">
           {APPEARANCE_MODES.map((item) => (
