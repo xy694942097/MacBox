@@ -169,35 +169,28 @@ async function quitApp() {
   throw new Error('MacBox is still running, so nothing was replaced.')
 }
 
-async function moveDirectory(source, destination) {
-  try {
-    await fs.rename(source, destination)
-  } catch (error) {
-    if (error?.code !== 'EXDEV') throw error
-    // Backups live under %LOCALAPPDATA%, which may be on a different drive.
-    await fs.cp(source, destination, { recursive: true })
-    await fs.rm(source, { recursive: true, force: true })
-  }
-}
-
 async function backupApp() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const backupDir = path.join(backupRoot, stamp)
   await fs.mkdir(backupDir, { recursive: true })
+  let stagedDir
   if (existsSync(builtDir)) {
-    await moveDirectory(builtDir, path.join(backupDir, 'win-unpacked'))
+    // Backups may be on another drive, so copy first and move the old build
+    // aside within the same drive (no cross-device rename).
+    await fs.cp(builtDir, path.join(backupDir, 'win-unpacked'), { recursive: true })
+    stagedDir = path.join(desktop, 'release', `.win-unpacked-prev-${stamp}`)
+    await fs.rename(builtDir, stagedDir)
   }
   if (existsSync(stateFile)) {
     await fs.copyFile(stateFile, path.join(backupDir, 'desktop-state.json'))
   }
   console.log(`Previous build and state kept in ${backupDir}`)
-  return backupDir
+  return { backupDir, stagedDir }
 }
 
-async function restoreApp(backupDir) {
-  const backupBuilt = path.join(backupDir, 'win-unpacked')
-  if (existsSync(backupBuilt) && !existsSync(builtDir)) {
-    await moveDirectory(backupBuilt, builtDir)
+async function restoreApp({ backupDir, stagedDir }) {
+  if (stagedDir && existsSync(stagedDir) && !existsSync(builtDir)) {
+    await fs.rename(stagedDir, builtDir)
   }
   console.error(`Build failed; the previous build was restored from ${backupDir}.`)
 }
@@ -233,13 +226,20 @@ async function main() {
     return
   }
   const wasRunning = await quitApp()
-  const backupDir = await backupApp()
+  const backup = await backupApp()
   let builtSha
   try {
     builtSha = buildApp()
   } catch (error) {
-    await restoreApp(backupDir)
+    await restoreApp(backup)
     throw error
+  }
+  if (backup.stagedDir) {
+    try {
+      await fs.rm(backup.stagedDir, { recursive: true, force: true })
+    } catch {
+      console.log(`Previous unpacked build kept at ${backup.stagedDir} (safe to delete manually).`)
+    }
   }
   if (!wasRunning) {
     console.log('MacBox was not running, so it was not started.')
