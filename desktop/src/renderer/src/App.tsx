@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { version as appVersion } from '../../../package.json'
+import { VersionModal } from './components/VersionModal'
 import type { AppBootstrap, CloudAuthStatusView, SiteView } from '../../shared/ipc'
 import type { SourceLibraryPreferencesPatch } from '../../core/sourceLibrary'
 import type {
@@ -143,6 +145,8 @@ export default function App(): JSX.Element {
   }, [])
 
   const closeSettings = useCallback(() => setSettingsCategory(null), [])
+
+  const [versionOpen, setVersionOpen] = useState(false)
 
   // ⌘K / Ctrl+K focuses the library search field (IINA-style quick access).
   useEffect(() => {
@@ -437,6 +441,7 @@ export default function App(): JSX.Element {
         selectedSiteId={bootstrap.selectedSiteId}
         onSelectSite={(id) => void handleSelectSite(id)}
         onOpenSettings={openSettings}
+        onOpenVersion={() => setVersionOpen(true)}
         onUpdatePreferences={(patch) => {
           void handleUpdatePreferences(patch).catch(() => undefined)
         }}
@@ -971,6 +976,8 @@ export default function App(): JSX.Element {
           )}
         </div>
       </main>
+
+      {versionOpen && <VersionModal version={appVersion} onClose={() => setVersionOpen(false)} />}
 
       {settingsCategory !== null && (
         <SettingsCenter

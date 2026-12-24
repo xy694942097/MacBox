@@ -1011,32 +1011,58 @@ button:disabled {
   line-height: 1.55;
 }
 
-.sidebar-help summary {
-  cursor: pointer;
+.sidebar-version {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  list-style: none;
-  user-select: none;
   padding: 2px 0;
   border-radius: 5px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
 }
 
-.sidebar-help summary::-webkit-details-marker {
-  display: none;
-}
-
-.sidebar-help summary:hover {
+.sidebar-version:hover {
   color: var(--text-secondary);
 }
 
-.sidebar-help-body {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: var(--surface-inset);
-  border: 1px solid var(--border-subtle);
-  font-size: 10.5px;
+/* Version list in the version dialog */
+.modal.version-modal {
+  width: min(560px, 96vw);
+}
+
+.version-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.version-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.version-entry-head > span:not(.badge) {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.version-entry ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
   line-height: 1.6;
   color: var(--text-secondary);
 }

@@ -208,6 +208,12 @@ MACBOX_LIVE_ALIYUN_COMPARE=1 npx vitest run tests/liveAliyunCompare.test.ts
 
 CI：`.github/workflows/desktop-build.yml` 配置了 `macos-latest` 与 `windows-latest` 的依赖安装、单测、构建、zip 打包与 artifact 上传；尚未推送或触发远端 CI。
 
+## 版本与更新说明
+
+- 应用版本是 `desktop/package.json` 的 `version`。侧栏左下角显示“版本 x.y.z”，点击可查看每个版本的更新说明；说明随应用打包，离线可读。
+- 更新说明在 `desktop/src/shared/releaseNotes.ts`，最新的版本排在最前。用户能感知的改动要在最新一条下面加一行；发版时填写 `releasedAt`，升版本号时在最上方新开一条。
+- 最新一条的版本号必须和 `package.json` 一致，由 `desktop/tests/versionModal.test.ts` 检查。
+
 ## 验证记录
 
 - 第一阶段：见 [`docs/phase1-verification.md`](docs/phase1-verification.md)。

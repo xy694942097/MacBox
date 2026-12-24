@@ -18,6 +18,14 @@ docs/development/sdlc-harness.md. If a push or merge is rejected, fetch/rebase/r
 as needed and retry; never force-push. Do not wait for “提交/合入 main” or leave completed
 work uncommitted in a worktree. Report the commit hash, files, and actual evidence.
 
+## Versions and release notes
+
+The app version is `version` in `desktop/package.json`. The sidebar shows it and opens the
+release notes bundled in `desktop/src/shared/releaseNotes.ts`. Add a line under the newest
+entry there for every user-visible change. The newest entry must name the version in
+`package.json` (a test enforces it): when a version is released fill in its `releasedAt`,
+and when the version is bumped start a new entry at the top.
+
 ## Worktree creation rule
 
 Every new worktree must be created from the latest remote `main`: run `git fetch origin`
