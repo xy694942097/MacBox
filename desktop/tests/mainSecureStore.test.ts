@@ -42,7 +42,11 @@ describe('EncryptedFileCredentialStore', () => {
     expect(await store.load('quark.session')).toBe(secretValue)
 
     const file = path.join(dir, 'quark.session.bin')
-    expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+    // Windows does not expose POSIX permission bits via fs.stat().mode;
+    // macOS/Linux keep the strict 0600 assertion unchanged.
+    if (process.platform !== 'win32') {
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+    }
     const raw = await fs.readFile(file, 'utf8')
     expect(raw.startsWith('enc:')).toBe(true)
     expect(raw).not.toContain('fixture-session-value')
