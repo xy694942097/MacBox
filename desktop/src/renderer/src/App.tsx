@@ -463,15 +463,6 @@ export default function App(): JSX.Element {
       : cloudAuthStatus?.aliyun.loggedIn
         ? '阿里云盘已登录 · 打开云盘登录'
         : '云盘登录（官方扫码，凭证仅保存在系统安全存储）'
-  // In follow mode the scope button does not repeat the source name: the picker on its left already shows it.
-  const searchScopeLabel = customSearchScope
-    ? effectiveSourceIds.length > 0
-      ? `${effectiveSourceIds.length} 个源`
-      : '未选择'
-    : allSourcesSelected
-      ? '全部源'
-      : '跟随'
-
   // While a video plays it gets the whole window (IINA / Infuse style); the player header can bring the chrome back.
   const hideAppChrome = view === 'player' && !playerAppChrome
 
@@ -573,7 +564,19 @@ export default function App(): JSX.Element {
                     )
                   })}
                 </div>
-                <div className="search-source-menu-footer">右侧“范围”可自定义一次搜索使用哪些源</div>
+                <button
+                  type="button"
+                  className={`search-source-custom${customSearchScope ? ' selected' : ''}`}
+                  onClick={() => {
+                    setSourcePickerOpen(false)
+                    setSearchScopeOpen(true)
+                    setSearchHistoryOpen(false)
+                  }}
+                  data-testid="search-source-custom"
+                >
+                  <Icon name="filter" size={14} />
+                  <span>{customSearchScope ? `自选范围 · 已选 ${effectiveSourceIds.length} 个源` : '自选参与搜索的源'}</span>
+                </button>
               </div>
             )}
             <div className="search-field">
@@ -631,28 +634,6 @@ export default function App(): JSX.Element {
               />
               {canSearch && <kbd className="search-kbd">⌘K</kbd>}
             </div>
-            <button
-              type="button"
-              className="btn small ghost search-scope-button"
-              onClick={() => {
-                setSearchScopeOpen((open) => !open)
-                setSourcePickerOpen(false)
-                setSearchHistoryOpen(false)
-              }}
-              aria-expanded={searchScopeOpen}
-              data-testid="search-scope"
-              title={customSearchScope
-                ? effectiveSourceIds.length > 0
-                  ? `自定义搜索范围：已选择 ${effectiveSourceIds.length} 个源`
-                  : '自定义搜索范围：未选择源'
-                : allSourcesSelected
-                  ? '跟随搜索框左侧：全部源'
-                  : `跟随搜索框左侧：${selectedSite?.name ?? '当前源'}`}
-            >
-              <span>范围</span>
-              <span className="search-scope-button-label">{searchScopeLabel}</span>
-              <Icon name="chevron-down" size={12} />
-            </button>
             {searchScopeOpen && (
               <div className="history-popover search-scope" data-testid="search-scope-popover" role="dialog" aria-label="选择搜索源">
                 <div className="search-scope-header">

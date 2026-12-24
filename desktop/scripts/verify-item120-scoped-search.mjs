@@ -153,9 +153,27 @@ async function waitForSourceCards(page, ids) {
   await page.waitForFunction(() => !document.querySelector('.loading-inline'), null, { timeout: 20_000 })
 }
 
-async function setScope(page, sourceIds) {
-  await page.getByTestId('search-scope').click()
+// Choosing sources by hand opens from the source menu on the left of the search box.
+async function openScope(page) {
+  await page.getByTestId('search-source-picker').click()
+  await page.getByTestId('search-source-menu').waitFor({ state: 'visible' })
+  await page.getByTestId('search-source-custom').click()
   await page.getByTestId('search-scope-popover').waitFor({ state: 'visible' })
+}
+
+async function closeScope(page) {
+  await page.locator('.search-scope-close').click()
+  await page.getByTestId('search-scope-popover').waitFor({ state: 'hidden' })
+}
+
+// The search scope is no longer written on a button, so read it back from the app.
+async function scopeState(page) {
+  const { preferences } = await page.evaluate(() => window.macbox.bootstrap())
+  return { custom: preferences.searchScopeMode === 'custom', count: preferences.searchSourceIds.length }
+}
+
+async function setScope(page, sourceIds) {
+  await openScope(page)
   const checkedIds = await page.locator('[data-testid="search-scope-option"]').evaluateAll((rows) =>
     rows.filter((row) => row.querySelector('input')?.checked)
       .map((row) => row.getAttribute('data-source-id') || '')
@@ -175,7 +193,7 @@ async function setScope(page, sourceIds) {
   for (const id of sourceIds) {
     if (!checkedIds.includes(id)) await change(id, true)
   }
-  await page.getByTestId('search-scope').click()
+  await closeScope(page)
 }
 
 async function main() {
@@ -215,8 +233,7 @@ async function main() {
     })
     const { mainId, secondId, otherId, selectedName } = initial
     assert(mainId && secondId && otherId && selectedName, 'could not identify fixture source IDs and selected name')
-    const initialScope = await page.getByTestId('search-scope').textContent()
-    assert(initialScope?.includes('跟随'), `default scope does not follow the selected source: ${initialScope}`)
+    assert(!(await scopeState(page)).custom, 'default scope does not follow the selected source')
     const pickerBeforeInput = await page.evaluate(() => {
       const picker = document.querySelector('[data-testid="search-source-picker"]')
       const input = document.querySelector('[data-testid="search-input"]')
@@ -239,8 +256,7 @@ async function main() {
     await page.screenshot({ path: path.join(artifactsDir, 'item120-search-source-switcher.png') })
     await page.getByTestId('search-source-all').click()
     await page.waitForFunction(() =>
-      document.querySelector('[data-testid="search-source-picker"]')?.textContent?.includes('全部源') &&
-      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('全部源')
+      document.querySelector('[data-testid="search-source-picker"]')?.textContent?.includes('全部源')
     )
     await waitForSourceCards(page, [mainId, secondId])
     cards = await scopedCards(page)
@@ -252,12 +268,12 @@ async function main() {
     assert(partial?.includes('2 / 4 个源搜索失败'), `wrong partial failure notice: ${partial}`)
     evidence.steps.followAllSources = { cards, partial }
 
-    await page.getByTestId('search-scope').click()
+    await openScope(page)
     const popoverText = await page.getByTestId('search-scope-popover').textContent()
     assert(popoverText?.includes('本地测试第二源'), 'friendly source name is missing from scope popover')
     assert(!popoverText?.includes(mainId) && !popoverText?.includes(secondId), 'internal source IDs leaked into scope popover')
     await page.screenshot({ path: path.join(artifactsDir, 'item120-source-picker.png') })
-    await page.getByTestId('search-scope').click()
+    await closeScope(page)
 
     const crossWarehouseError = await page.evaluate(async (sourceId) => {
       try {
@@ -283,7 +299,7 @@ async function main() {
     await waitForSourceCards(page, [mainId])
     cards = await scopedCards(page)
     assert(cards.length === 1 && cards[0].repositoryId === mainId, 'single-source selection returned the wrong results')
-    assert((await page.getByTestId('search-scope').textContent())?.includes('1 个源'), 'single-source scope label is wrong')
+    assert(await scopeState(page).then((scope) => scope.custom && scope.count === 1), 'single-source scope was not saved')
     await readStateWhen(stateDir, (state) =>
       state.preferences?.searchSourceIds?.length === 1 && state.preferences.searchSourceIds[0] === mainId
     )
@@ -293,7 +309,7 @@ async function main() {
     running = await launchApp(stateDir, logs)
     page = running.page
     await page.waitForSelector('[data-testid="site-mock_cms"]', { timeout: 15_000 })
-    assert((await page.getByTestId('search-scope').textContent())?.includes('1 个源'), 'custom source scope was not restored')
+    assert(await scopeState(page).then((scope) => scope.custom && scope.count === 1), 'custom source scope was not restored')
     await page.getByTestId('search-input').focus()
     await page.getByTestId('search-history').waitFor({ state: 'visible' })
     await page.locator('.history-main').filter({ hasText: '星海航线' }).click()
@@ -306,22 +322,21 @@ async function main() {
     assert(cards.every((card) => card.origin.includes('主仓别名') && !card.origin.includes('其他仓别名')), 'multi-source search crossed warehouses')
     evidence.steps.multipleSources = { cards, sourceIds: [mainId, secondId] }
 
-    await page.getByTestId('search-scope').click()
+    await openScope(page)
     await page.getByTestId('search-scope-none').click()
     await readStateWhen(stateDir, (state) =>
       state.preferences?.searchScopeMode === 'custom' && state.preferences.searchSourceIds.length === 0
     )
     await page.waitForFunction(() =>
       document.querySelector('[data-testid="search-input"]')?.disabled &&
-      document.querySelector('[data-testid="search-button"]')?.disabled &&
-      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('未选择')
+      document.querySelector('[data-testid="search-button"]')?.disabled
     )
     assert(await page.getByTestId('search-input').isDisabled(), 'empty scope did not disable search input')
     assert(await page.getByTestId('search-button').isDisabled(), 'empty scope did not disable search button')
-    assert((await page.getByTestId('search-scope').textContent())?.includes('未选择'), 'empty scope label is wrong')
+    assert(await scopeState(page).then((scope) => scope.custom && scope.count === 0), 'empty scope was not saved')
     await page.screenshot({ path: path.join(artifactsDir, 'item120-source-picker-empty.png') })
     await page.getByTestId('search-scope-all').click()
-    await page.getByTestId('search-scope').click()
+    await closeScope(page)
     await waitForSourceCards(page, [mainId, secondId])
     await readStateWhen(stateDir, (state) =>
       state.preferences?.searchScopeMode === 'custom' && state.preferences.searchSourceIds.length === 4
@@ -331,16 +346,15 @@ async function main() {
     await page.getByTestId('search-source-picker').click()
     await page.locator(`[data-testid="search-source-option"][data-source-id=${JSON.stringify(secondId)}]`).click()
     await page.waitForFunction(() =>
-      document.querySelector('[data-testid="search-source-picker"]')?.textContent?.includes('本地测试第二源') &&
-      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('4 个源')
+      document.querySelector('[data-testid="search-source-picker"]')?.textContent?.includes('本地测试第二源')
     )
-    assert((await page.getByTestId('search-scope').textContent())?.includes('4 个源'), 'search-left source switch overwrote custom scope')
-    await page.getByTestId('search-scope').click()
+    assert(await scopeState(page).then((scope) => scope.custom && scope.count === 4), 'search-left source switch overwrote custom scope')
+    await openScope(page)
     await page.getByTestId('search-scope-follow').click()
-    await page.getByTestId('search-scope').click()
+    await closeScope(page)
     await search(page)
     await waitForSourceCards(page, [secondId])
-    assert((await page.getByTestId('search-scope').textContent())?.includes('跟随'), 'restore-follow did not use the selected source')
+    assert(!(await scopeState(page)).custom, 'restore-follow did not use the selected source')
     evidence.steps.restoreFollow = { selectedName: '本地测试第二源', cards: await scopedCards(page) }
 
     await setScope(page, [mainId, secondId])
@@ -354,7 +368,6 @@ async function main() {
       state.preferences.searchSourceIds.length === 0
     )
     await page.waitForFunction(() =>
-      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('跟随') &&
       document.querySelector('[data-testid="search-input"]')?.value === ''
     )
     await search(page)
@@ -363,13 +376,13 @@ async function main() {
         cards: await scopedCards(page),
         listError: await page.getByTestId('list-error').allTextContents(),
         searchInput: await page.getByTestId('search-input').inputValue(),
-        scope: await page.getByTestId('search-scope').textContent()
+        scope: await scopeState(page)
       }
       throw error
     })
     cards = await scopedCards(page)
     assert(cards.length === 1 && cards.every((card) => card.origin.includes('其他仓别名')), 'warehouse switch returned stale warehouse results')
-    assert((await page.getByTestId('search-scope').textContent())?.includes('跟随'), 'warehouse switch did not restore follow-selection')
+    assert(!(await scopeState(page)).custom, 'warehouse switch did not restore follow-selection')
     evidence.steps.afterWarehouseSwitch = {
       selectedSiteId: switched.selectedSiteId,
       searchSourceIds: switched.preferences.searchSourceIds,
@@ -409,7 +422,7 @@ async function main() {
     if (running) {
       evidence.debug = await running.page.evaluate(async () => ({
         bootstrap: await window.macbox.bootstrap(),
-        scope: document.querySelector('[data-testid="search-scope"]')?.textContent,
+        scope: await scopeState(page),
         sourcePicker: document.querySelector('[data-testid="search-source-picker"]')?.textContent
       })).catch((debugError) => ({ error: String(debugError) }))
       await running.page.screenshot({ path: path.join(artifactsDir, 'item120-source-picker-failure.png') }).catch(() => undefined)

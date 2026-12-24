@@ -1245,14 +1245,6 @@ button:disabled {
   text-align: center;
 }
 
-.search-source-menu-footer {
-  padding: 10px 16px;
-  border-top: 1px solid var(--border-subtle);
-  color: var(--text-tertiary);
-  font-size: 10px;
-  line-height: 1.5;
-  text-align: center;
-}
 
 .search-field {
   flex: 1;
@@ -1309,34 +1301,8 @@ button:disabled {
   font-size: 13px;
 }
 
-.search-scope-button {
-  height: 34px;
-  max-width: 190px;
-  flex: 0 1 auto;
-  gap: 7px;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  border-color: var(--border-subtle);
-  background: var(--surface-control);
-}
-
-.search-scope-button:hover,
-.search-scope-button[aria-expanded='true'] {
-  border-color: var(--border-default);
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.search-scope-button-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
 .search-scope {
-  right: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   width: min(390px, calc(100vw - 32px));
@@ -4954,4 +4920,30 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* Opens the list where several of the current config's sources can be chosen by hand. */
+.search-source-custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 16px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+
+.search-source-custom:hover,
+.search-source-custom.selected {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.search-source-custom.selected {
+  color: var(--accent);
 }
