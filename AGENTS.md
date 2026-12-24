@@ -24,6 +24,11 @@ Every new worktree must be created from the latest remote `main`: run `git fetch
 and use `origin/main` as the base branch. Never create a new worktree from a stale local
 `main` or another feature branch.
 
+## Commit and PR language
+
+Write git commit messages and PR information (title, description, and closing
+comments) in Chinese or bilingual Chinese/English. Do not use English-only text.
+
 Stop and report blockers when verification fails, conflicts cannot be resolved
 safely, or a safety/privacy boundary applies. Destructive/external actions still
 need authorization; cloud-drive writes require explicit per-file owner consent.
