@@ -400,8 +400,11 @@ function CacheSettings(): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  /** Space freed by the last cleanup, in bytes. */
+  const [freedBytes, setFreedBytes] = useState<number | undefined>(undefined)
 
   const load = useCallback(async () => {
+    setLoading(true)
     try {
       setStats(await api.cacheStats())
       setError(undefined)
@@ -419,8 +422,12 @@ function CacheSettings(): JSX.Element {
   const clear = async (): Promise<void> => {
     setBusy(true)
     setError(undefined)
+    setFreedBytes(undefined)
     try {
-      setStats(await api.clearCache())
+      const before = stats?.bytes ?? 0
+      const after = await api.clearCache()
+      setStats(after)
+      setFreedBytes(Math.max(0, before - after.bytes))
     } catch (err) {
       setError(toErrorMessage(err))
     } finally {
@@ -430,7 +437,16 @@ function CacheSettings(): JSX.Element {
 
   return (
     <div className="settings-group" data-testid="settings-cache">
-      {error && <div className="banner error">{error}</div>}
+      {error && (
+        <div className="banner error cache-error">
+          <span>{error}</span>
+          {!stats && (
+            <button type="button" className="btn small" onClick={() => void load()} data-testid="settings-cache-retry">
+              重试
+            </button>
+          )}
+        </div>
+      )}
       {loading && !stats && (
         <div className="banner">
           <span className="loading-inline">
@@ -461,7 +477,13 @@ function CacheSettings(): JSX.Element {
           <div className="settings-row">
             <div className="settings-row-copy">
               <span className="settings-row-title">清理缓存</span>
-              <span className="settings-row-meta">只删除本机缓存的元数据与封面，不影响配置与记录</span>
+              <span className="settings-row-meta" data-testid="settings-cache-freed">
+                {freedBytes === undefined
+                  ? '只删除本机缓存的元数据与封面，不影响配置与记录'
+                  : freedBytes > 0
+                    ? `已释放 ${formatCacheBytes(freedBytes)}`
+                    : '没有可清理的内容'}
+              </span>
             </div>
             <ConfirmButton
               label={busy ? '清理中…' : '清理'}

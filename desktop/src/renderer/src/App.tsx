@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { createPortal } from 'react-dom'
 import { version as appVersion } from '../../../package.json'
 import { VersionModal } from './components/VersionModal'
 import type { AppBootstrap, CloudAuthStatusView, SiteView } from '../../shared/ipc'
@@ -77,6 +78,13 @@ export default function App(): JSX.Element {
   const [searchHistoryOpen, setSearchHistoryOpen] = useState(false)
   const [searchHistoryIndex, setSearchHistoryIndex] = useState(-1)
   const [playbackHistoryOpen, setPlaybackHistoryOpen] = useState(false)
+  // A deleted playback record stays in storage for a few seconds so a slip can be undone. It is hidden until then.
+  const [pendingHistoryRemoval, setPendingHistoryRemoval] = useState<{ id: string; title: string } | null>(null)
+  const historyRemovalTimer = useRef<number | undefined>(undefined)
+  const visiblePlaybackHistory = useMemo(
+    () => bootstrap?.playbackHistory.filter((entry) => entry.id !== pendingHistoryRemoval?.id) ?? [],
+    [bootstrap, pendingHistoryRemoval]
+  )
   const [pendingResume, setPendingResume] = useState<PlaybackHistoryEntry | null>(null)
 
   const playbackSeqRef = useRef(0)
@@ -146,6 +154,25 @@ export default function App(): JSX.Element {
   }, [])
 
   const closeSettings = useCallback(() => setSettingsCategory(null), [])
+
+  const HISTORY_REMOVAL_UNDO_MS = 6000
+  const commitHistoryRemoval = (id: string) => {
+    window.clearTimeout(historyRemovalTimer.current)
+    void api.removePlaybackHistory(id).then(setBootstrap)
+  }
+  const removeHistory = (entry: PlaybackHistoryEntry) => {
+    // Only one deletion waits at a time; starting another carries out the one still waiting.
+    if (pendingHistoryRemoval) commitHistoryRemoval(pendingHistoryRemoval.id)
+    setPendingHistoryRemoval({ id: entry.id, title: entry.videoTitle })
+    historyRemovalTimer.current = window.setTimeout(() => {
+      setPendingHistoryRemoval(null)
+      commitHistoryRemoval(entry.id)
+    }, HISTORY_REMOVAL_UNDO_MS)
+  }
+  const undoHistoryRemoval = () => {
+    window.clearTimeout(historyRemovalTimer.current)
+    setPendingHistoryRemoval(null)
+  }
 
   const [versionOpen, setVersionOpen] = useState(false)
   // On the playback page the sidebar and top bar step aside; the player header can bring them back.
@@ -817,7 +844,7 @@ export default function App(): JSX.Element {
                     >
                       管理
                     </button>
-                    {bootstrap.playbackHistory.length > 0 && (
+                    {visiblePlaybackHistory.length > 0 && (
                       <ConfirmButton
                         label="清空"
                         confirmLabel="确认清空"
@@ -828,10 +855,10 @@ export default function App(): JSX.Element {
                     )}
                   </div>
                 </div>
-                {bootstrap.playbackHistory.length === 0 ? (
+                {visiblePlaybackHistory.length === 0 ? (
                   <div className="history-empty">还没有播放记录</div>
                 ) : (
-                  bootstrap.playbackHistory.map((entry) => {
+                  visiblePlaybackHistory.map((entry) => {
                     const repository = bootstrap.sites.find((item) => item.id === entry.siteId)
                     const rootSourceId = repository
                       ? sourceIdForRepository(repository.configId, bootstrap.configs)
@@ -842,6 +869,10 @@ export default function App(): JSX.Element {
                     const progress = entry.durationSeconds > 0
                       ? Math.min(100, (entry.positionSeconds / entry.durationSeconds) * 100)
                       : 0
+                    // The visible text is spread over several lines, so give the whole row one spoken name.
+                    const spokenProgress = entry.completed
+                      ? '已看完，从头播放'
+                      : `已观看 ${formatTime(entry.positionSeconds)}，共 ${formatTime(entry.durationSeconds)}`
                     return (
                       <div className="playback-history-row" key={entry.id} data-testid="playback-history-entry">
                         <button
@@ -849,24 +880,37 @@ export default function App(): JSX.Element {
                           className="playback-history-main"
                           onClick={() => void handleQuickResume(entry)}
                           data-testid="quick-resume"
+                          aria-label={`${entry.videoTitle}，${entry.episodeTitle}，${spokenProgress}`}
                         >
                           <span className="playback-history-title">{entry.videoTitle}</span>
                           <span className="playback-history-meta">
-                            {sourceName} / {repositoryName} · {entry.sourceName} · {entry.episodeTitle}
+                            {sourceName} · {repositoryName} · {entry.episodeTitle}
                           </span>
                           <span className="playback-history-time">
-                            {entry.completed
-                              ? '已看完 · 从头播放'
-                              : `${formatTime(entry.positionSeconds)} / ${formatTime(entry.durationSeconds)}`}
-                            {' · '}
-                            {new Date(entry.updatedAt).toLocaleString('zh-CN', {
-                              month: 'numeric',
-                              day: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit'
-                            })}
+                            <span>
+                              {entry.completed
+                                ? '已看完'
+                                : `${formatTime(entry.positionSeconds)} / ${formatTime(entry.durationSeconds)}`}
+                            </span>
+                            <span>
+                              {new Date(entry.updatedAt).toLocaleString('zh-CN', {
+                                month: 'numeric',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </span>
                           </span>
-                          <span className="playback-history-progress">
+                          {/* Screen readers announce the progress from these values instead of the bar's width. */}
+                          <span
+                            className="playback-history-progress"
+                            role="progressbar"
+                            aria-label="播放进度"
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={Math.round(entry.completed ? 100 : progress)}
+                            aria-valuetext={spokenProgress}
+                          >
                             <span style={{ width: `${entry.completed ? 100 : progress}%` }} />
                           </span>
                         </button>
@@ -874,7 +918,7 @@ export default function App(): JSX.Element {
                           type="button"
                           className="history-delete"
                           aria-label={`删除播放记录 ${entry.videoTitle}`}
-                          onClick={() => void api.removePlaybackHistory(entry.id).then(setBootstrap)}
+                          onClick={() => removeHistory(entry)}
                         >
                           <Icon name="close" size={12} />
                         </button>
@@ -897,6 +941,15 @@ export default function App(): JSX.Element {
             {cloudLoggedIn && <span className="cloud-login-dot on" aria-hidden="true" />}
           </button>
         </header>
+        )}
+        {pendingHistoryRemoval && createPortal(
+          <div className="undo-toast" role="status">
+            <span>已删除播放记录「{pendingHistoryRemoval.title}」</span>
+            <button type="button" onClick={undoHistoryRemoval} data-testid="undo-remove-playback-history">
+              撤销
+            </button>
+          </div>,
+          document.body
         )}
 
         <div className="content">

@@ -383,6 +383,10 @@ export interface SidebarSiteGroup {
   isCollapsed: boolean
   totalSupported: number
   totalUnsupported: number
+  /** Supported sources that use a protocol the app plays natively. */
+  totalStable: number
+  /** Supported sources that depend on a Spider or a cloud drive. */
+  totalTesting: number
   isMultiRepoChild: boolean
   rootName?: string
   lastError?: string
@@ -721,6 +725,8 @@ export function buildSidebarGroups(
     const descriptors = sitesByConfig.get(config.id) ?? []
     const totalSupported = descriptors.filter((site) => site.isSupported).length
     const totalUnsupported = descriptors.length - totalSupported
+    const totalStable = descriptors.filter((site) => site.isSupported && descriptorStatus(site) === 'ok').length
+    const totalTesting = totalSupported - totalStable
     const hiddenRepoId = hidingRepoId(config.id, preferences, parentMap)
     const isMultiRepoChild = config.parentId !== undefined
     const display = displays.get(config.id)
@@ -741,6 +747,8 @@ export function buildSidebarGroups(
       isCollapsed: false,
       totalSupported,
       totalUnsupported,
+      totalStable,
+      totalTesting,
       isMultiRepoChild,
       ...(rootName !== undefined ? { rootName } : {}),
       ...(config.lastError !== undefined ? { lastError: config.lastError } : {})
@@ -865,5 +873,14 @@ export const SiteSelectionResolver = {
       }
     }
     return usable[0]?.id
+  }
+}
+
+/** The host a source address points at, for display. Returns undefined when the address has no host. */
+export function sourceHost(api: string): string | undefined {
+  try {
+    return new URL(api).host || undefined
+  } catch {
+    return undefined
   }
 }
