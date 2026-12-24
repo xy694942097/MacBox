@@ -955,7 +955,7 @@ export class JSSpiderService {
       // A deadline/abort can leave QuickJS with suspended async jobs. Releasing
       // that runtime may trip a WASM assertion; never let teardown mask the
       // original timeout/cancellation error.
-      try { runtime?.setInterruptHandler(undefined) } catch {}
+      try { runtime?.removeInterruptHandler() } catch {}
       try { context?.dispose() } catch {}
       try { runtime?.dispose() } catch {}
     }
