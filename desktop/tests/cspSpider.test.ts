@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HttpClient, HttpRequestInit, HttpResponse } from '../src/core'
+import { assertSpiderHttpURL } from '../src/main/jsSpider'
 import { createPinnedSpiderHttpClient, createPinnedSpiderLookup, resolvePublicSpiderAddresses } from '../src/main/spiderNetwork'
 import {
   CspSpiderService,
@@ -270,6 +271,14 @@ describe('CspSpiderService', () => {
     await expect(resolvePublicSpiderAddresses('rebind.test', lookup)).rejects.toThrow('私网')
     const client = createPinnedSpiderHttpClient({ maxBytes: 1024, lookup })
     await expect(client.send({ url: 'http://rebind.test/private', redirect: 'manual' })).rejects.toThrow('私网')
+  })
+
+  it('allows proxy fake-ip DNS answers while keeping literal fake-ip URLs rejected', async () => {
+    const lookup = async () => [{ address: '198.18.0.141', family: 4 }]
+    expect(await resolvePublicSpiderAddresses('gh-proxy.com', lookup)).toEqual([
+      { address: '198.18.0.141', family: 4 }
+    ])
+    expect(() => assertSpiderHttpURL('http://198.18.0.141/rule.js')).toThrow('保留地址')
   })
 
   it('pins socket DNS callbacks to the validated answer without another resolver call', async () => {

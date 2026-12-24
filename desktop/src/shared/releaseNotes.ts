@@ -23,6 +23,7 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
     version: '0.4.0',
     changes: [
+      '修复开启代理的 fake-ip 模式时，Spider 的 JAR、脚本与配置被误判为私网地址而加载失败的问题；三类 Spider 统一走代理感知网络。',
       '修复 Android Spider 旧配置丢失参数和部分 Java 规则加载失败的问题。首页为空时尝试首个分类，浏览、查看详情和播放时减少重复下载规则包。',
       '改进 Python 源兼容性，恢复旧配置中缺失的扩展参数，首页为空时打开首个分类，详情缺片名时沿用列表片名，并支持多清晰度播放地址和临时会话 Cookie。',
       '设置中新增网络代理，可为 Python、JS 和 Android Spider 的规则请求、网页解析和视频流指定代理。',

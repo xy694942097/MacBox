@@ -151,15 +151,26 @@ const PRIVATE_IPV4_RANGES: Array<[string, number]> = [
   ['192.0.2.0', 24],
   ['192.88.99.0', 24],
   ['192.168.0.0', 16],
-  ['198.18.0.0', 15],
   ['198.51.100.0', 24],
   ['203.0.113.0', 24],
   ['224.0.0.0', 4],
   ['240.0.0.0', 4]
 ]
 
+/**
+ * RFC 2544 benchmarking range used by local proxies as fake-ip placeholders.
+ * It is not routable on the public Internet and cannot reach a real host or
+ * private LAN device, so DNS answers in this range are allowed for proxied
+ * connections; literal URLs pointing here remain rejected below.
+ */
+const PROXY_FAKE_IP_RANGES: Array<[string, number]> = [['198.18.0.0', 15]]
+
 function isPrivateIPv4(address: number): boolean {
   return PRIVATE_IPV4_RANGES.some(([network, prefix]) => inIPv4Range(address, network, prefix))
+}
+
+function isProxyFakeIPv4(address: number): boolean {
+  return PROXY_FAKE_IP_RANGES.some(([network, prefix]) => inIPv4Range(address, network, prefix))
 }
 
 function ipv6Bytes(value: string): Uint8Array | undefined {
@@ -261,7 +272,11 @@ export function assertSpiderHttpURL(raw: string): URL {
     hostname === 'localhost' || hostname.endsWith('.localhost') ||
     hostname === 'local' || hostname.endsWith('.local')
   const forbiddenAddress = isIP(hostname) !== 0 && (() => {
-    try { assertSpiderIPAddress(hostname); return false } catch { return true }
+    try {
+      assertSpiderIPAddress(hostname)
+      const ipv4 = ipv4Number(hostname)
+      return ipv4 !== undefined && isProxyFakeIPv4(ipv4)
+    } catch { return true }
   })()
   if (forbiddenHostname || forbiddenAddress) {
     throw new Error('Spider 网络地址不得指向本机、私网、链路本地或保留地址')

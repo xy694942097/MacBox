@@ -4,8 +4,6 @@ import { DEFAULT_POSTER_MAX_BYTES } from './cache'
 import { CspSpiderService } from './cspSpider'
 import { JSSpiderService } from './jsSpider'
 import { PythonSpiderService } from './pythonSpider'
-import { spiderProxy } from './proxyConfig'
-import { createPinnedSpiderHttpClient } from './spiderNetwork'
 import { createSpiderNetHttpClient } from './spiderNetClient'
 import { sniffSpiderPlayback } from './spiderSniffer'
 
@@ -20,14 +18,12 @@ export interface SourceRuntimeServices {
   pythonSpider: PythonSpiderService
 }
 
-/** Keep the existing JS and Android transports unless the user opts in. */
-function withManualProxy(createClient: (options: { maxBytes: number }) => HttpClient) {
-  return (maxBytes: number): HttpClient => {
-    const original = createClient({ maxBytes })
-    const proxied = createSpiderNetHttpClient({ maxBytes })
-    return { send: (request) => (spiderProxy.mode === 'manual' ? proxied : original).send(request) }
-  }
-}
+/**
+ * All Spider runtimes share the proxy-aware Chromium transport so JAR/script
+ * downloads and guest requests follow the user's proxy or fake-ip DNS setup.
+ * Direct connections still validate the resolved address before opening a socket.
+ */
+const createSpiderHttpClient = (maxBytes: number): HttpClient => createSpiderNetHttpClient({ maxBytes })
 
 /** Composition root for the existing source services; no adapter behavior lives here. */
 export function createSourceRuntimeServices(): SourceRuntimeServices {
@@ -42,15 +38,15 @@ export function createSourceRuntimeServices(): SourceRuntimeServices {
     wogg: new WoggClient(httpClient),
     jsSpider: new JSSpiderService({
       sniffer: sniffSpiderPlayback,
-      createHttpClient: withManualProxy(createFetchHttpClient)
+      createHttpClient: createSpiderHttpClient
     }),
     cspSpider: new CspSpiderService({
       sniffer: sniffSpiderPlayback,
-      createHttpClient: withManualProxy(createPinnedSpiderHttpClient)
+      createHttpClient: createSpiderHttpClient
     }),
     pythonSpider: new PythonSpiderService({
       sniffer: sniffSpiderPlayback,
-      createHttpClient: (maxBytes) => createSpiderNetHttpClient({ maxBytes })
+      createHttpClient: createSpiderHttpClient
     })
   }
 }
