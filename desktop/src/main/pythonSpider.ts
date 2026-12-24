@@ -114,6 +114,8 @@ export interface PythonHelperCommand {
 interface PythonSpiderServiceOptions {
   httpClient?: HttpClient
   scriptHttpClient?: HttpClient
+  /** Replaces the default Node transport; the app passes its Chromium session client. */
+  createHttpClient?: (maxBytes: number) => HttpClient
   limits?: Partial<PythonSpiderLimits>
   sniffer?: JSSpiderSniffer
   helperPath?: string
@@ -385,9 +387,9 @@ export class PythonSpiderService {
 
   constructor(options: PythonSpiderServiceOptions = {}) {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits }
-    this.httpClient = options.httpClient ?? createPinnedSpiderHttpClient({ maxBytes: this.limits.maxResponseBytes })
-    this.scriptHttpClient = options.scriptHttpClient ?? options.httpClient ??
-      createPinnedSpiderHttpClient({ maxBytes: this.limits.maxScriptBytes })
+    const createHttpClient = options.createHttpClient ?? ((maxBytes: number) => createPinnedSpiderHttpClient({ maxBytes }))
+    this.httpClient = options.httpClient ?? createHttpClient(this.limits.maxResponseBytes)
+    this.scriptHttpClient = options.scriptHttpClient ?? options.httpClient ?? createHttpClient(this.limits.maxScriptBytes)
     this.sniffer = options.sniffer
     this.helperPath = options.helperPath
     this.pythonExecutable = options.pythonExecutable

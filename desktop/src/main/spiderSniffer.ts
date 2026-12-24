@@ -2,6 +2,7 @@ import { BrowserWindow, session, type Session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { MediaFormat } from '../core'
 import { assertSpiderHttpURL } from './jsSpider'
+import { proxyConfigFromEnvironment } from './proxyConfig'
 import {
   filterSpiderPlaybackHeaders,
   isSpiderMediaCandidate,
@@ -33,6 +34,9 @@ export async function sniffSpiderPlayback(request: SpiderSniffRequest): Promise<
     initialHeaders['User-Agent'] = `Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Mobile Safari/537.36`
   }
   const isolated: Session = session.fromPartition(`macbox-spider-sniff-${randomUUID()}`, { cache: false })
+  // Same egress as the Spider HTTP bridge: the process proxy variables when set, else the system proxy.
+  const proxy = proxyConfigFromEnvironment(process.env)
+  if (proxy) await isolated.setProxy(proxy)
   isolated.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   isolated.setPermissionCheckHandler(() => false)
 

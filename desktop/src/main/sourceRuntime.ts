@@ -4,6 +4,7 @@ import { DEFAULT_POSTER_MAX_BYTES } from './cache'
 import { CspSpiderService } from './cspSpider'
 import { JSSpiderService } from './jsSpider'
 import { PythonSpiderService } from './pythonSpider'
+import { createSpiderNetHttpClient } from './spiderNetClient'
 import { sniffSpiderPlayback } from './spiderSniffer'
 
 export interface SourceRuntimeServices {
@@ -30,6 +31,11 @@ export function createSourceRuntimeServices(): SourceRuntimeServices {
     wogg: new WoggClient(httpClient),
     jsSpider: new JSSpiderService({ sniffer: sniffSpiderPlayback }),
     cspSpider: new CspSpiderService({ sniffer: sniffSpiderPlayback }),
-    pythonSpider: new PythonSpiderService({ sniffer: sniffSpiderPlayback })
+    pythonSpider: new PythonSpiderService({
+      sniffer: sniffSpiderPlayback,
+      // Chromium's network stack and proxy rules, so sources that refuse a Node
+      // socket or this machine's direct address still work.
+      createHttpClient: (maxBytes) => createSpiderNetHttpClient({ maxBytes })
+    })
   }
 }

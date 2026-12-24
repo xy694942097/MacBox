@@ -93,7 +93,7 @@ One model operation is one short-lived helper process:
    access, imports outside the allow-list and process/socket/other module
    namespaces, restricted builtins, and `os`/`sys` shims without file or process
    functions. Resource limits cap file size, core dumps, processes and CPU time.
-4. **Host bridge.** Network access is only `GET`/`POST` through MacBox's pinned
+4. **Host bridge.** Network access is only `GET`/`POST` through MacBox's Spider
    HTTP client: public HTTP(S) addresses only, TLS always verified (`verify=False`
    is ignored), no credentials in URLs, at most 5 manual redirects with cookies
    and authorization dropped across origins. A request may not set `Host` or
@@ -102,6 +102,19 @@ One model operation is one short-lived helper process:
    replaced with `gzip, deflate`. `proxies=`, `cookies=` and `auth=` arguments
    are ignored. The host also enforces the deadline, the request and size limits
    and the memory watchdog.
+
+   In the app the client is Chromium's own network stack
+   (`src/main/spiderNetClient.ts`), so a request follows the session proxy: the
+   process `http_proxy` / `https_proxy` / `all_proxy` / `no_proxy` variables when
+   they are set, the system proxy otherwise. The target name is resolved and
+   checked before the request. A direct connection that then lands on a loopback,
+   private, link-local or reserved address is cancelled before the response is
+   handed over; through a proxy the proxy resolves the target, so only the first
+   check applies. Chromium decodes compressed responses itself, so
+   `Content-Encoding` and `Content-Length` are removed from the headers the
+   helper sees (kept for a 206 response). The CSP Spider and media streams still
+   use the Node client (`src/main/spiderNetwork.ts`), which pins the validated
+   address and connects directly.
 
 ## Protocol mapping
 
