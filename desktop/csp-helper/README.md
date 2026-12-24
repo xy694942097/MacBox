@@ -28,8 +28,11 @@ absent; `npm run test:csp` always builds it and is the required csp verification
 
 Concurrent identical home calls without cancellation signals share one operation.
 Downloads in progress can be shared within one site and proxy configuration.
-No downloaded JAR is cached across completed requests. Each model operation
-starts a fresh helper process with a minimal environment,
+After a successful helper call, the service can keep one remote JAR in memory
+for up to two minutes from download, respecting shorter server limits and
+no-store, no-cache or private responses. Reuse requires a matching site,
+URL, declared MD5 and proxy. Each call still checks the declared MD5, writes
+a fresh temporary copy and starts a new helper process with a minimal environment,
 a Java heap limit, a deadline and host-side cancellation. The helper checks the DEX
 header, rejects native libraries, converts DEX with the maintained dex2jar fork,
 recomputes ASM stack frames using the converted JAR's full class hierarchy, and

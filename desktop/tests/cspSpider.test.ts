@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HttpClient, HttpRequestInit, HttpResponse } from '../src/core'
 import { createPinnedSpiderHttpClient, createPinnedSpiderLookup, resolvePublicSpiderAddresses } from '../src/main/spiderNetwork'
 import {
@@ -114,6 +114,66 @@ describe('CspSpiderService', () => {
       expect(value).toMatchObject({ status: 'rejected', reason: { message: expect.stringMatching(/JAR 下载失败.*超时/) } })
     }
     expect(await service.categories(target)).toHaveLength(1)
+    expect(requests).toBe(2)
+  })
+
+  it('uses one short-lived JAR for successive operations but keeps helpers and sites separate', async () => {
+    const target = { ...await fixtureTarget(), jar: 'https://example.com/spider.jar' }
+    const paths = new Set<string>()
+    let requests = 0
+    const service = new CspSpiderService({
+      command: (context) => {
+        paths.add(context.jarPath)
+        return fixtureCommand(context)
+      },
+      jarHttpClient: { send: async () => {
+        requests++
+        return { status: 200, body: Buffer.from('fixture') }
+      } }
+    })
+    await service.categories(target)
+    await service.videos(target, undefined, 1)
+    await service.detail(target, 'fixture-1')
+    expect(requests).toBe(1)
+    expect(paths.size).toBe(3)
+    await service.categories({ ...target, siteId: 'other' })
+    expect(requests).toBe(2)
+    await expect(service.categories({ ...target, jar: target.jar + ';md5;' + '0'.repeat(32) })).rejects.toThrow('MD5')
+    await expect(service.categories({ ...target, jar: target.jar + ';md5;' + '0'.repeat(32) })).rejects.toThrow('MD5')
+    expect(requests).toBe(4)
+  })
+
+  it('expires a reused JAR from download time, even after a later hit', async () => {
+    const target = { ...await fixtureTarget(), jar: 'https://example.com/spider.jar' }
+    let requests = 0
+    const service = new CspSpiderService({ command: fixtureCommand, jarHttpClient: { send: async () => {
+      requests++
+      return { status: 200, headers: { 'cache-control': 'max-age=3600' }, body: Buffer.from('fixture') }
+    } } })
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      await service.categories(target)
+      clock.mockReturnValue(now + 119_000)
+      await service.categories(target)
+      expect(requests).toBe(1)
+      clock.mockReturnValue(now + 121_000)
+      await service.categories(target)
+      expect(requests).toBe(2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it.each(['no-store', 'no-cache', 'private', 'max-age=0'])('respects JAR cache directives (%s)', async (policy) => {
+    const target = { ...await fixtureTarget(), jar: 'https://example.com/spider.jar' }
+    let requests = 0
+    const service = new CspSpiderService({ command: fixtureCommand, jarHttpClient: { send: async () => {
+      requests++
+      return { status: 200, headers: { 'Cache-Control': policy }, body: Buffer.from('fixture') }
+    } } })
+    await service.categories(target)
+    await service.videos(target, undefined, 1)
     expect(requests).toBe(2)
   })
 
