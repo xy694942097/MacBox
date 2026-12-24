@@ -88,10 +88,14 @@ function updateCheckout() {
   }
   const base = git(['rev-parse', 'origin/main'])
   const head = git(['rev-parse', 'HEAD'])
-  const porcelain = git(['status', '--porcelain'])
-  if (head !== base || porcelain !== '') {
+  // Use content-level diff: on Windows core.autocrlf can mark generated
+  // spiderAssets files as modified even when their contents match HEAD.
+  const unstaged = spawnSync('git', ['-C', repoRoot, 'diff', '--quiet'])
+  const staged = spawnSync('git', ['-C', repoRoot, 'diff', '--cached', '--quiet'])
+  const untracked = git(['ls-files', '--others', '--exclude-standard'])
+  if (head !== base || unstaged.status !== 0 || staged.status !== 0 || untracked !== '') {
     console.error('This checkout differs from origin/main, so it was not packaged.')
-    console.error(porcelain)
+    console.error(git(['status', '--porcelain']))
     console.error('Commit and merge the work first, or pass --allow-local to package it as is.')
     process.exit(1)
   }
