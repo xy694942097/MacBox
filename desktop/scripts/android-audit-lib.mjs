@@ -58,7 +58,7 @@ export function classifyDiagnostic(value) {
     code = 'helper-shim-incompatibility'
   } else if (/classnotfoundexception:\s*android\./i.test(message)) {
     code = 'helper-shim-incompatibility'
-  } else if (/classformaterror|verifyerror|unsupportedclassversionerror|dexexceptionhandler|com\.googlecode\.d2j/i.test(message)) {
+  } else if (/DEX 转换失败|classformaterror|verifyerror|unsupportedclassversionerror|dexexceptionhandler|com\.googlecode\.d2j/i.test(message)) {
     code = 'jar-conversion-failure'
   } else if (/native android/i.test(message)) {
     code = 'native-android-unsupported'
@@ -100,7 +100,13 @@ export function classifyDiagnostic(value) {
 }
 
 export function isSourceStoppingError(error) {
-  return ['access-restricted', 'rate-limited', 'auth-required-or-not-verified'].includes(error?.code)
+  // A failed prerequisite applies to every operation. Avoid downloading the
+  // same rejected JAR or ext again just to repeat the error for each stage.
+  return [401, 403, 412, 429].includes(error?.httpStatus) || [
+    'access-restricted', 'rate-limited', 'auth-required-or-not-verified',
+    'jar-fetch-failure', 'jar-md5-mismatch', 'config-ext-fetch-failure',
+    'helper-environment-java', 'helper-environment-missing', 'rule-invalid-entry'
+  ].includes(error?.code) || error?.message?.includes('Native Android libraries are not supported') === true
 }
 
 /** Summarize Android results under the same cohort shape as the shared runner. */

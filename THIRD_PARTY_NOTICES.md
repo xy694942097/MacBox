@@ -71,8 +71,8 @@ THE SOFTWARE.
 
 ## Android Spider Java helper（dex2jar / ASM / Gson / JSON / Jsoup）
 
-- `desktop/csp-helper` 是本项目自行实现的 Java 17 兼容层与宿主桥；不包含任何第三方 Spider、APK 或 DEX。测试 DEX 只由仓库内 `Fixture.java` 构建。
-- 运行时包含维护版 dex2jar 2.4.39（Apache-2.0，附带 ANTLR/ASM BSD 许可）、ASM 9.8（BSD-3-Clause）、Gson 2.11.0（Apache-2.0）、org.json 20240303（JSON License）、Jsoup 1.18.3（MIT）。完整声明和许可文本见 `desktop/csp-helper/NOTICE.md`，并随打包应用放入 `Resources/csp-helper/NOTICE.md`。Gson JAR 在构建时由本项目 `PatchGson.java` 加入七处反射目标/注解观察钩子，供沙箱放行 DEX 自有模型、`ArrayList` / `LinkedHashMap` / `HashMap` 公共无参构造器的窄范围元数据读取，以及 DEX 模型的宿主 `SerializedName` 注解在精确 JDK `AnnotationParser` / `Proxy` 路径上的代理生命周期；直接构造任意代理及其他宿主反射仍被拒绝。其余运行时依赖 JAR 未修改。
+- `desktop/csp-helper` 是本项目自行实现的 Java 17 兼容层与宿主桥；不包含任何第三方 Spider、APK 或 DEX。测试 DEX 只由仓库内 `Fixture.java` 和 `OversizedFixture.java` 构建。
+- 运行时包含维护版 dex2jar 2.4.39（Apache-2.0，附带 ANTLR/ASM BSD 许可）、ASM 9.8（BSD-3-Clause）、Gson 2.11.0（Apache-2.0）、org.json 20240303（JSON License）、Jsoup 1.18.3（MIT）。完整声明和许可文本见 `desktop/csp-helper/NOTICE.md`，并随打包应用放入 `Resources/csp-helper/NOTICE.md`。Gson JAR 在构建时由本项目 `PatchGson.java` 加入七处反射目标/注解观察钩子，供沙箱放行 DEX 自有模型、`ArrayList` / `LinkedHashMap` / `HashMap` 公共无参构造器的窄范围元数据读取，以及 DEX 模型的宿主 `SerializedName` 注解在精确 JDK `AnnotationParser` / `Proxy` 路径上的代理生命周期；直接构造任意代理及其他宿主反射仍被拒绝。同一补丁让 Gson 的 `TypeToken` 按未设置 `gson.allowCapturingTypeVariables` 的默认行为运行，保留泛型校验，无需读取宿主系统属性。其余运行时依赖 JAR 未修改。
 - R8 9.6.3 只用于在开发/构建机上把自有 Fixture 编译为测试 DEX，不进入应用包。
 - dex2jar：<https://github.com/ThexXTURBOXx/dex2jar>；ASM：<https://asm.ow2.io/>；Gson：<https://github.com/google/gson>；JSON-java：<https://github.com/stleary/JSON-java>；Jsoup：<https://jsoup.org/>。
 

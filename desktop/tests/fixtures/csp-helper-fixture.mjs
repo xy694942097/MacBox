@@ -37,6 +37,10 @@ const singleRequest = (message, id, method, url, extra = {}) => {
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const message = JSON.parse(line)
   if (message.type === 'invoke') {
+    if (message.className === 'Bili') {
+      output({ type: 'result', id: 'operation', value: resultFor(message, message.ext) })
+      continue
+    }
     if (message.ext === 'hang') continue
     if (message.ext === 'many-requests') {
       for (let index = 0; index < MANY_REQUESTS; index += 1) {

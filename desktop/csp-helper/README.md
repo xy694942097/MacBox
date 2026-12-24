@@ -17,7 +17,8 @@ The build requires a Java 17 JDK (`JAVA_HOME`, or `MACBOX_CSP_JAVA_HOME`) and
 uses `unzip` on Unix or `tar` on Windows. It downloads pinned build dependencies,
 
 - `target/macbox-csp-helper.jar` and `target/lib/` — packaged by electron-builder;
-- `target/csp-fixture.jar` — generated only from this repository's `Fixture.java`.
+- `target/csp-fixture.jar` and `target/csp-oversized-fixture.jar` — generated from
+  repository-owned test sources and excluded from the app.
 
 No third-party Spider or generated binary is checked into the repository. The
 normal unit-test run skips the real-DEX group when the generated fixture is
@@ -25,7 +26,13 @@ absent; `npm run test:csp` always builds it and is the required csp verification
 
 ## Runtime boundary
 
-Each model operation starts a fresh helper process with a minimal environment,
+Concurrent identical home calls without cancellation signals share one operation.
+Downloads in progress can be shared within one site and proxy configuration.
+After a successful helper call, the service can keep one remote JAR in memory
+for up to two minutes from download, respecting shorter server limits and
+no-store, no-cache or private responses. Reuse requires a matching site,
+URL, declared MD5 and proxy. Each call still checks the declared MD5, writes
+a fresh temporary copy and starts a new helper process with a minimal environment,
 a Java heap limit, a deadline and host-side cancellation. The helper checks the DEX
 header, rejects native libraries, converts DEX with the maintained dex2jar fork,
 recomputes ASM stack frames using the converted JAR's full class hierarchy, and
@@ -38,7 +45,8 @@ reflected class and exact adjacent Gson frames to permit converted models'
 constructors and fields, plus ArrayList/LinkedHashMap/HashMap public no-args
 constructor lookups for concrete collection fields. Collection fields/accessibility overrides,
 direct converted-code reflection and all other host/JDK private reflection remain
-denied. Gson's runtime annotation parser is initialized by host code before sandbox
+denied. The TypeToken property check uses Gson's strict default without exposing
+system properties. Gson's runtime annotation parser is initialized by host code before sandbox
 installation. If the JDK still lazily creates a proxy for a converted model's host
 `SerializedName` annotation, only that annotation's exact `AnnotationParser`/`Proxy`
 definition, generated-constructor accessibility and instantiation paths are allowed;
@@ -63,6 +71,16 @@ treat the helper as a guarantee against every JVM/converter vulnerability.
 Java 21+ is deliberately not accepted for this SecurityManager-based runtime.
 
 ## Compatibility limits
+
+An object-valued `ext` is passed as JSON. A bare site origin and the remote
+configuration URL used by `csp_Bili` are passed to the rule as addresses.
+Requests from the rule still go through the same restricted bridge. Empty
+optional home results can trigger the first-category fallback, but a blank
+result after a failed bridge request reports the failure.
+
+If a DEX method exceeds the JVM bytecode limit, the helper emits a method
+that throws an explicit conversion error on use. Other methods can still
+load. File conversion errors stop the operation.
 
 The helper currently implements the core Spider model and a small set of common
 Android/CatVod classes. It does not provide Android UI, DRM, native `.so` loading,

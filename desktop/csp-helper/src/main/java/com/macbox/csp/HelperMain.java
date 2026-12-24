@@ -8,9 +8,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.googlecode.d2j.dex.Dex2jar;
+import com.googlecode.d2j.dex.DexExceptionHandler;
+import com.googlecode.d2j.node.DexMethodNode;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodTooLargeException;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -87,7 +91,7 @@ public final class HelperMain {
                 throw new IllegalArgumentException("DEX version is newer than the supported 041 format");
             }
             Dex2jar converter = Dex2jar.from(input.toFile());
-            converter.skipDebug(true).to(output);
+            converter.withExceptionHandler(new ConversionErrors()).skipDebug(true).to(output);
             if (!Files.isRegularFile(output) || Files.size(output) == 0) throw new IllegalArgumentException("DEX conversion produced no classes");
             Path verified = computeStackMaps(output);
             loader = new DexClassLoader(new URL[]{verified.toUri().toURL()}, HelperMain.class.getClassLoader());
@@ -101,8 +105,9 @@ public final class HelperMain {
             spider.siteKey = invocation.get("siteId").getAsString();
             spider.init(application, invocation.get("ext").getAsString());
             String value = invoke(spider, invocation.get("method").getAsString(), invocation.getAsJsonArray("args"));
-            if (value == null) throw new IllegalArgumentException("Spider returned null");
-            emitResult("operation", value);
+            // Let the host distinguish a missing optional home from a failed
+            // bridge request. All required operations reject empty results.
+            emitResult("operation", value == null ? "" : value);
         } catch (Throwable error) {
             emitError("operation", publicMessage(error));
         } finally {
@@ -112,6 +117,27 @@ public final class HelperMain {
             if (loader != null) {
                 try { loader.close(); } catch (Throwable ignored) {}
             }
+        }
+    }
+
+    private static final class ConversionErrors implements DexExceptionHandler {
+        @Override public void handleFileException(Exception error) {
+            throw new IllegalArgumentException("DEX 转换失败: " + error.getClass().getSimpleName());
+        }
+
+        @Override public void handleMethodTranslateException(com.googlecode.d2j.Method method, DexMethodNode node,
+                                                             MethodVisitor code, Exception error) {
+            // dex2jar clears an oversized method before invoking this hook. Leave
+            // unrelated methods usable, but never return a fabricated result.
+            if (!(error instanceof MethodTooLargeException)) {
+                handleFileException(error);
+                return;
+            }
+            code.visitTypeInsn(Opcodes.NEW, "java/lang/UnsupportedOperationException");
+            code.visitInsn(Opcodes.DUP);
+            code.visitLdcInsn("DEX 转换失败: MethodTooLargeException");
+            code.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/UnsupportedOperationException", "<init>", "(Ljava/lang/String;)V", false);
+            code.visitInsn(Opcodes.ATHROW);
         }
     }
 

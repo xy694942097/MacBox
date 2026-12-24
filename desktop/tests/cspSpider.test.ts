@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HttpClient, HttpRequestInit, HttpResponse } from '../src/core'
 import { createPinnedSpiderHttpClient, createPinnedSpiderLookup, resolvePublicSpiderAddresses } from '../src/main/spiderNetwork'
 import {
@@ -61,11 +61,120 @@ describe('CspSpiderService', () => {
     expect(isExtReference('./libs/c/热播之家.json')).toBe(true)
     expect(isExtReference('../config.txt')).toBe(true)
     expect(isExtReference('https://example.com/site.json')).toBe(true)
+    expect(isExtReference('https://example.com')).toBe(false)
+    expect(isExtReference('https://example.com/')).toBe(false)
+    expect(isExtReference('https://example.com/?config=1')).toBe(true)
     expect(isExtReference('assets://libs/site.json')).toBe(true)
     expect(isExtReference('movie.yaml')).toBe(true)
     expect(isExtReference('cid=1&type_name=电影')).toBe(false)
     expect(isExtReference('')).toBe(false)
     expect(isExtReference('/tmp/must-survive.txt')).toBe(false)
+  })
+
+  it('passes a validated remote config URL to Bili for its own bridge request', async () => {
+    const service = new CspSpiderService({ command: fixtureCommand, httpClient: {
+      send: async () => { throw new Error('unexpected prefetch') }
+    } })
+    const target = { ...await fixtureTarget(), api: 'csp_Bili', ext: 'https://example.com/rules.json' }
+    expect(await service.categories(target)).toEqual([{ id: 'movie', name: target.ext }])
+    await expect(service.categories({ ...target, ext: 'https://127.0.0.1/rules.json' })).rejects.toThrow('私网')
+  })
+
+  it('shares only concurrent identical home reads, then retries with a fresh helper', async () => {
+    const target = await fixtureTarget()
+    let launches = 0
+    const service = new CspSpiderService({ command: (context) => {
+      launches++
+      return fixtureCommand(context)
+    } })
+    const [first, second] = await Promise.all([
+      service.categories(target), service.categories({ ...target }),
+      service.categories({ ...target, ext: 'other' }), service.videos(target, undefined, 1)
+    ])
+    expect(first).toEqual(second)
+    expect(launches).toBe(3)
+    await service.categories(target)
+    expect(launches).toBe(4)
+  })
+
+  it('shares an in-flight JAR transfer for home and categories without caching a failed download', async () => {
+    const target = { ...await fixtureTarget(), jar: 'https://example.com/spider.jar' }
+    let requests = 0
+    const service = new CspSpiderService({ command: fixtureCommand, jarHttpClient: {
+      send: async () => {
+        const attempt = ++requests
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        if (attempt === 1) throw new Error('网络超时')
+        return { status: 200, headers: {}, body: Buffer.from('fixture') }
+      }
+    } })
+    const result = await Promise.allSettled([service.categories(target), service.videos(target, undefined, 1)])
+    expect(requests).toBe(1)
+    for (const value of result) {
+      expect(value).toMatchObject({ status: 'rejected', reason: { message: expect.stringMatching(/JAR 下载失败.*超时/) } })
+    }
+    expect(await service.categories(target)).toHaveLength(1)
+    expect(requests).toBe(2)
+  })
+
+  it('uses one short-lived JAR for successive operations but keeps helpers and sites separate', async () => {
+    const target = { ...await fixtureTarget(), jar: 'https://example.com/spider.jar' }
+    const paths = new Set<string>()
+    let requests = 0
+    const service = new CspSpiderService({
+      command: (context) => {
+        paths.add(context.jarPath)
+        return fixtureCommand(context)
+      },
+      jarHttpClient: { send: async () => {
+        requests++
+        return { status: 200, body: Buffer.from('fixture') }
+      } }
+    })
+    await service.categories(target)
+    await service.videos(target, undefined, 1)
+    await service.detail(target, 'fixture-1')
+    expect(requests).toBe(1)
+    expect(paths.size).toBe(3)
+    await service.categories({ ...target, siteId: 'other' })
+    expect(requests).toBe(2)
+    await expect(service.categories({ ...target, jar: target.jar + ';md5;' + '0'.repeat(32) })).rejects.toThrow('MD5')
+    await expect(service.categories({ ...target, jar: target.jar + ';md5;' + '0'.repeat(32) })).rejects.toThrow('MD5')
+    expect(requests).toBe(4)
+  })
+
+  it('expires a reused JAR from download time, even after a later hit', async () => {
+    const target = { ...await fixtureTarget(), jar: 'https://example.com/spider.jar' }
+    let requests = 0
+    const service = new CspSpiderService({ command: fixtureCommand, jarHttpClient: { send: async () => {
+      requests++
+      return { status: 200, headers: { 'cache-control': 'max-age=3600' }, body: Buffer.from('fixture') }
+    } } })
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      await service.categories(target)
+      clock.mockReturnValue(now + 119_000)
+      await service.categories(target)
+      expect(requests).toBe(1)
+      clock.mockReturnValue(now + 121_000)
+      await service.categories(target)
+      expect(requests).toBe(2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it.each(['no-store', 'no-cache', 'private', 'max-age=0'])('respects JAR cache directives (%s)', async (policy) => {
+    const target = { ...await fixtureTarget(), jar: 'https://example.com/spider.jar' }
+    let requests = 0
+    const service = new CspSpiderService({ command: fixtureCommand, jarHttpClient: { send: async () => {
+      requests++
+      return { status: 200, headers: { 'Cache-Control': policy }, body: Buffer.from('fixture') }
+    } } })
+    await service.categories(target)
+    await service.videos(target, undefined, 1)
+    expect(requests).toBe(2)
   })
 
   it('runs the complete Spider model in a separate child process', async () => {
@@ -206,6 +315,42 @@ describe.skipIf(!existsSync(dexFixture))('real repository-owned DEX fixture', ()
     expect(playback.url).toBe(episode.rawURL)
     expect(playback.format.kind).toBe('m3u8')
   }, 30_000)
+
+  it('isolates an oversized DEX method and fails explicitly if that method is needed', async () => {
+    const service = new CspSpiderService()
+    const target = { ...await fixtureTarget(), api: 'csp_Oversized' }
+    await fs.copyFile(path.join(path.dirname(dexFixture), 'csp-oversized-fixture.jar'),
+      path.join(path.dirname(target.configPath!), 'fixture.jar'))
+    expect(await service.categories(target)).toEqual([])
+    await expect(service.videos(target, undefined, 1)).rejects.toThrow('MethodTooLargeException')
+  }, 30_000)
+
+  it('decodes a Gson generic TypeToken without exposing the host property', async () => {
+    const service = new CspSpiderService()
+    await expect(service.categories(await realTarget('gson-property'))).rejects.toThrow('capability denied')
+    expect(await service.categories(await realTarget('gson-generic'))).toEqual([{ id: 'movie', name: '泛型分类' }])
+  }, 20_000)
+
+  it('encodes spaces in OkHttp paths and queries once through the bridge', async () => {
+    const urls: string[] = []
+    const service = new CspSpiderService({ httpClient: { send: async ({ url }) => {
+      urls.push(url)
+      return { status: 200, headers: {}, body: new TextEncoder().encode('电影') }
+    } } })
+    expect(await service.categories(await realTarget('url-spaces'))).toEqual([{ id: 'movie', name: '电影' }])
+    expect(urls).toEqual(['https://example.com/tv%20show?q=a%20b%20c&season=1'])
+  }, 20_000)
+
+  it('accepts a blank optional home for category fallback but keeps bad and failed responses visible', async () => {
+    const service = new CspSpiderService({ httpClient: { send: async () => ({
+      status: 403, headers: {}, body: new TextEncoder().encode('private-body')
+    }) } })
+    await expect(service.videos(await realTarget('http-home'), undefined, 1)).rejects.toThrow(/HTTP 403/)
+    await expect(service.videos(await realTarget(), 'null-after-denial', 1)).rejects.toThrow(/HTTP 403/)
+    await expect(service.videos(await realTarget('broken-home'), undefined, 1)).rejects.toThrow()
+    expect((await service.videos(await realTarget('null-home'), undefined, 1)).items).toEqual([])
+    expect((await service.videos(await realTarget('blank-home'), undefined, 1)).items).toEqual([])
+  }, 20_000)
 
   it('repairs only a single-page zero total left by a Spider model', async () => {
     const service = new CspSpiderService()

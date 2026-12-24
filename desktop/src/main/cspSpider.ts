@@ -27,6 +27,7 @@ import {
   type JSSpiderSniffer
 } from './jsSpider'
 import { createPinnedSpiderHttpClient } from './spiderNetwork'
+import { spiderProxy } from './proxyConfig'
 
 const execFileAsync = promisify(execFile)
 const MAX_JAR_BYTES = 20 * 1024 * 1024
@@ -156,8 +157,13 @@ export function parseCspJarDescriptor(descriptor: string): { reference: string; 
 export function isExtReference(value: string): boolean {
   const raw = value.trim()
   if (!raw) return false
-  // Path/URL prefix: ./ ../ http(s):// assets://
-  if (/^(?:\.{1,2}\/|https?:\/\/|assets:\/\/)/i.test(raw)) return true
+  // A bare site origin is a common Spider.init base address. Downloading it
+  // here would substitute the site's HTML for the address the rule expects.
+  if (/^https?:\/\//i.test(raw)) {
+    const url = assertSpiderHttpURL(raw)
+    return url.pathname !== '/' || !!url.search || !!url.hash
+  }
+  if (/^(?:\.{1,2}\/|assets:\/\/)/i.test(raw)) return true
   // Bare relative config filename (e.g. config.json) with no directory prefix.
   // Absolute paths such as /tmp/x.txt are not a config reference.
   return /^[^/\\][^/\\]*\.(?:json|txt|ya?ml)$/i.test(raw)
@@ -233,6 +239,34 @@ function protocolHeaders(value: unknown): Record<string, string> {
   return result
 }
 
+interface DownloadedFile {
+  bytes: Buffer
+  expiresAt: number
+}
+
+// A single source can make many model calls before its first episode starts.
+// Keep the lifetime short even when the server permits longer reuse.
+function jarLifetime(headers: Record<string, string> = {}): number {
+  const values = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]))
+  const policy = values['cache-control'] ?? ''
+  if (/no-store|no-cache|private/i.test(policy) || /no-cache/i.test(values.pragma ?? '')) return 0
+  const maxAge = /\bmax-age\s*=\s*"?(\d+)/i.exec(policy)
+  const remaining = maxAge
+    ? (Number(maxAge[1]) - Number(values.age ?? 0)) * 1000
+    : values.expires ? Date.parse(values.expires) - Date.now() : Infinity
+  return Math.min(120_000, remaining)
+}
+
+// Coalesce overlapping reads only. Callers with their own cancellation
+// signal never share an in-flight operation.
+function inFlight<T>(pending: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
+  const existing = pending.get(key)
+  if (existing) return existing
+  const result = start().finally(() => pending.delete(key))
+  pending.set(key, result)
+  return result
+}
+
 export class CspSpiderService {
   private readonly httpClient: HttpClient
   private readonly jarHttpClient: HttpClient
@@ -242,6 +276,9 @@ export class CspSpiderService {
   private readonly javaExecutable?: string
   private readonly command?: CspSpiderServiceOptions['command']
   private javaPromise?: Promise<string>
+  private readonly pendingDownloads = new Map<string, Promise<DownloadedFile>>()
+  private readonly pendingHome = new Map<string, Promise<string>>()
+  private recentJar?: { key: string; file: DownloadedFile; timer: NodeJS.Timeout }
 
   constructor(options: CspSpiderServiceOptions = {}) {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits }
@@ -254,14 +291,25 @@ export class CspSpiderService {
     this.command = options.command
   }
 
+  private home(target: CspSpiderTarget, method: 'home' | 'homeVod', signal?: AbortSignal): Promise<string> {
+    const args = method === 'home' ? [true] : []
+    if (signal) return this.invoke(target, method, args, signal)
+    // The initial view and the first-category fallback can ask for the same
+    // data concurrently. Share that one operation only, including its failure.
+    return inFlight(this.pendingHome, JSON.stringify([target, method, spiderProxy]), () => this.invoke(target, method, args))
+  }
+
   async categories(target: CspSpiderTarget, signal?: AbortSignal): Promise<CMSCategory[]> {
-    return parseCMSCategories(await this.invoke(target, 'home', [true], signal))
+    return parseCMSCategories(await this.home(target, 'home', signal))
   }
 
   async videos(target: CspSpiderTarget, categoryId: string | undefined, page: number, signal?: AbortSignal): Promise<CMSPage> {
     const raw = categoryId
       ? await this.invoke(target, 'category', [categoryId, String(page), false, {}], signal)
-      : await this.invoke(target, 'homeVod', [], signal)
+      : await this.home(target, 'homeVod', signal)
+    // An optional homeVideoContent() may return a blank string. The adapter
+    // already knows how to fetch the first category for an empty home.
+    if (!categoryId && !raw.trim()) return { items: [], page: 1, pageCount: 1 }
     return parseSpiderList(raw, target.configURL)
   }
 
@@ -296,42 +344,70 @@ export class CspSpiderService {
     return resolved
   }
 
-  private async fetchJar(initialURL: URL, signal?: AbortSignal): Promise<Buffer> {
+  private download(siteId: string, kind: 'JAR' | 'ext 配置', url: URL, signal?: AbortSignal): Promise<DownloadedFile> {
+    const start = () => this.fetchFile(kind, url, signal)
+    if (signal) return start()
+    return inFlight(this.pendingDownloads, JSON.stringify([siteId, kind, url.href, spiderProxy]), start)
+  }
+
+  private async fetchFile(kind: 'JAR' | 'ext 配置', initialURL: URL, signal?: AbortSignal): Promise<DownloadedFile> {
+    const maxBytes = kind === 'JAR' ? this.limits.maxJarBytes : MAX_EXT_BYTES
+    const accept = kind === 'JAR' ? 'application/java-archive, application/octet-stream, */*' : 'application/json, text/plain, */*'
     let current = initialURL
+    let expiresAt = kind === 'JAR' ? Infinity : 0
     for (let redirectCount = 0; ; redirectCount += 1) {
       if (signal?.aborted) throw new Error('Android Spider 操作已取消')
       const response = await this.jarHttpClient.send({
         url: current.toString(),
         method: 'GET',
-        headers: { Accept: 'application/java-archive, application/octet-stream, */*' },
+        headers: { Accept: accept },
         userAgent: 'MacBox/0.3 (Android Spider isolated helper)',
         redirect: 'manual',
         timeoutMs: Math.min(15_000, this.limits.operationTimeoutMs),
         signal
+      }).catch((error) => {
+        throw new Error(`Android Spider ${kind} 下载失败：${publicError(error, '网络请求失败').message}`)
       })
-      if (response.body.length > this.limits.maxJarBytes) throw new Error('Android Spider JAR 超过大小限制')
+      if (response.body.length > maxBytes) throw new Error(`Android Spider ${kind} 超过大小限制`)
+      if (kind === 'JAR') expiresAt = Math.min(expiresAt, Date.now() + jarLifetime(response.headers))
       if (![301, 302, 303, 307, 308].includes(response.status)) {
         if (response.status < 200 || response.status >= 300) {
-          throw new Error(`Android Spider JAR 下载失败：HTTP ${response.status}`)
+          throw new Error(`Android Spider ${kind} 下载失败：HTTP ${response.status}`)
         }
-        return Buffer.from(response.body)
+        return { bytes: Buffer.from(response.body), expiresAt: response.status === 200 ? expiresAt : 0 }
       }
-      if (redirectCount >= 5) throw new Error('Android Spider JAR 重定向超过 5 跳限制')
+      if (redirectCount >= 5) throw new Error(`Android Spider ${kind} 重定向超过 5 跳限制`)
       const location = Object.entries(response.headers ?? {}).find(([name]) => name.toLowerCase() === 'location')?.[1]
-      if (!location) throw new Error('Android Spider JAR 重定向缺少 Location')
+      if (!location) throw new Error(`Android Spider ${kind} 重定向缺少 Location`)
       current = assertSpiderHttpURL(new URL(location, current).toString())
     }
   }
 
-  private async materializeJar(target: CspSpiderTarget, tempDir: string, signal?: AbortSignal): Promise<string> {
+  private async materializeJar(target: CspSpiderTarget, tempDir: string, signal?: AbortSignal) {
     const descriptor = target.jar?.trim() || target.spider?.trim() || ''
     const { reference, md5 } = parseCspJarDescriptor(descriptor)
     let bytes: Buffer
-    if (/^https?:\/\//i.test(reference)) {
-      bytes = await this.fetchJar(assertSpiderHttpURL(reference), signal)
-    } else if (target.configURL) {
+    let remember: (() => void) | undefined
+    if (/^https?:\/\//i.test(reference) || target.configURL) {
+      if (signal?.aborted) throw new Error('Android Spider 操作已取消')
       const normalized = reference.startsWith('assets://') ? reference.slice('assets://'.length).replace(/^\/+/, '') : reference
-      bytes = await this.fetchJar(assertSpiderHttpURL(new URL(normalized, target.configURL).toString()), signal)
+      const url = assertSpiderHttpURL(/^https?:\/\//i.test(reference) ? reference : new URL(normalized, target.configURL).toString())
+      const key = createHash('sha256').update(JSON.stringify([target.siteId, url.href, md5, spiderProxy])).digest('hex')
+      if (this.recentJar?.key === key && this.recentJar.file.expiresAt > Date.now()) {
+        bytes = this.recentJar.file.bytes
+      } else {
+        const file = await this.download(target.siteId, 'JAR', url, signal)
+        bytes = file.bytes
+        // Only retain a package after a successful helper call. Expiry is
+        // fixed at download time and is never extended on use.
+        remember = () => {
+          const remaining = file.expiresAt - Date.now()
+          if (!(remaining > 0)) return
+          if (this.recentJar) clearTimeout(this.recentJar.timer)
+          const timer = setTimeout(() => { this.recentJar = undefined }, remaining).unref()
+          this.recentJar = { key, file, timer }
+        }
+      }
     } else if (target.configPath) {
       bytes = await readBoundedFile(await this.resolveLocalJar(reference, target.configPath), this.limits.maxJarBytes)
     } else {
@@ -345,45 +421,20 @@ export class CspSpiderService {
     const jarPath = path.join(tempDir, 'input.jar')
     await fs.writeFile(jarPath, bytes, { mode: 0o600, flag: 'wx' })
     await fs.chmod(jarPath, 0o400)
-    return jarPath
-  }
-
-  private async fetchExt(initialURL: URL, signal?: AbortSignal): Promise<Buffer> {
-    let current = initialURL
-    for (let redirectCount = 0; ; redirectCount += 1) {
-      if (signal?.aborted) throw new Error('Android Spider 操作已取消')
-      const response = await this.jarHttpClient.send({
-        url: current.toString(),
-        method: 'GET',
-        headers: { Accept: 'application/json, text/plain, */*' },
-        userAgent: 'MacBox/0.3 (Android Spider isolated helper)',
-        redirect: 'manual',
-        timeoutMs: Math.min(15_000, this.limits.operationTimeoutMs),
-        signal
-      })
-      if (response.body.length > MAX_EXT_BYTES) throw new Error('Android Spider ext 配置超过大小限制')
-      if (![301, 302, 303, 307, 308].includes(response.status)) {
-        if (response.status < 200 || response.status >= 300) {
-          throw new Error(`Android Spider ext 配置下载失败：HTTP ${response.status}`)
-        }
-        return Buffer.from(response.body)
-      }
-      if (redirectCount >= 5) throw new Error('Android Spider ext 配置重定向超过 5 跳限制')
-      const location = Object.entries(response.headers ?? {}).find(([name]) => name.toLowerCase() === 'location')?.[1]
-      if (!location) throw new Error('Android Spider ext 配置重定向缺少 Location')
-      current = assertSpiderHttpURL(new URL(location, current).toString())
-    }
+    return { jarPath, remember }
   }
 
   private async materializeExt(target: CspSpiderTarget, signal?: AbortSignal): Promise<string> {
     const raw = target.ext?.trim() ?? ''
     if (!raw || !isExtReference(raw)) return raw
     let bytes: Buffer
-    if (/^https?:\/\//i.test(raw)) {
-      bytes = await this.fetchExt(assertSpiderHttpURL(raw), signal)
-    } else if (target.configURL) {
+    if (/^https?:\/\//i.test(raw) || target.configURL) {
       const normalized = raw.startsWith('assets://') ? raw.slice('assets://'.length).replace(/^\/+/, '') : raw
-      bytes = await this.fetchExt(assertSpiderHttpURL(new URL(normalized, target.configURL).toString()), signal)
+      const url = assertSpiderHttpURL(/^https?:\/\//i.test(raw) ? raw : new URL(normalized, target.configURL).toString())
+      // Bili loads the config itself over the bridge. Giving it the JSON
+      // instead makes it try to construct a request with a JSON object as URL.
+      if (target.api.trim() === 'csp_Bili') return url.href
+      bytes = (await this.download(target.siteId, 'ext 配置', url, signal)).bytes
     } else if (target.configPath) {
       bytes = await readBoundedFile(await this.resolveLocalJar(raw, target.configPath), MAX_EXT_BYTES)
     } else {
@@ -439,7 +490,7 @@ export class CspSpiderService {
     signal?.addEventListener('abort', abortFromParent, { once: true })
     if (signal?.aborted) controller.abort()
     try {
-      const jarPath = await this.materializeJar(target, tempDir, signal)
+      const { jarPath, remember } = await this.materializeJar(target, tempDir, signal)
       const ext = await this.materializeExt(target, signal)
       const helperPath = this.helperPath ?? defaultHelperPath()
       const command = this.command
@@ -462,7 +513,9 @@ export class CspSpiderService {
         method,
         args
       }, controller.signal)
-      return await operation
+      const result = await operation
+      remember?.()
+      return result
     } catch (error) {
       failure = publicError(error, 'Android Spider 执行失败')
       throw failure
@@ -497,6 +550,7 @@ export class CspSpiderService {
       let stderr = ''
       let requestCount = 0
       let responseBytes = 0
+      let bridgeFailure: string | undefined
       const decoder = new StringDecoder('utf8')
       const timer = setTimeout(() => finish(new Error('Android Spider 执行超时')), this.limits.operationTimeoutMs)
 
@@ -569,6 +623,7 @@ export class CspSpiderService {
             current = next
           }
           if (!response) throw new Error('Android Spider 网络桥未收到响应')
+          if (response.status >= 400) bridgeFailure = `HTTP ${response.status}`
           write({
             type: 'httpResponse',
             id,
@@ -579,6 +634,7 @@ export class CspSpiderService {
             url: finalURL
           })
         } catch (error) {
+          bridgeFailure ??= '网络请求失败'
           write({ type: 'httpResponse', id, ok: false, error: publicError(error, 'Android Spider 网络请求失败').message })
         }
       }
@@ -596,7 +652,13 @@ export class CspSpiderService {
           if (typeof message.error === 'string' && message.error) {
             finish(publicError(message.error, 'Android Spider 执行失败'))
           } else if (typeof message.value === 'string' && Buffer.byteLength(message.value, 'utf8') <= this.limits.maxResultBytes) {
-            finish(undefined, message.value)
+            // Some rules catch a bridge exception and return "". Do not silently
+            // fall back to another request after a denial or network failure.
+            if (!message.value.trim() && bridgeFailure) {
+              finish(new Error(`Android Spider 返回空内容，网络桥曾报告 ${bridgeFailure}`))
+            } else {
+              finish(undefined, message.value)
+            }
           } else {
             finish(new Error('Android Spider 返回结果无效或超过大小限制'))
           }
