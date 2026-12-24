@@ -169,12 +169,23 @@ async function quitApp() {
   throw new Error('MacBox is still running, so nothing was replaced.')
 }
 
+async function moveDirectory(source, destination) {
+  try {
+    await fs.rename(source, destination)
+  } catch (error) {
+    if (error?.code !== 'EXDEV') throw error
+    // Backups live under %LOCALAPPDATA%, which may be on a different drive.
+    await fs.cp(source, destination, { recursive: true })
+    await fs.rm(source, { recursive: true, force: true })
+  }
+}
+
 async function backupApp() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const backupDir = path.join(backupRoot, stamp)
   await fs.mkdir(backupDir, { recursive: true })
   if (existsSync(builtDir)) {
-    await fs.rename(builtDir, path.join(backupDir, 'win-unpacked'))
+    await moveDirectory(builtDir, path.join(backupDir, 'win-unpacked'))
   }
   if (existsSync(stateFile)) {
     await fs.copyFile(stateFile, path.join(backupDir, 'desktop-state.json'))
@@ -186,7 +197,7 @@ async function backupApp() {
 async function restoreApp(backupDir) {
   const backupBuilt = path.join(backupDir, 'win-unpacked')
   if (existsSync(backupBuilt) && !existsSync(builtDir)) {
-    await fs.rename(backupBuilt, builtDir)
+    await moveDirectory(backupBuilt, builtDir)
   }
   console.error(`Build failed; the previous build was restored from ${backupDir}.`)
 }
