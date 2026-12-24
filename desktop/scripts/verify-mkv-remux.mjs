@@ -129,6 +129,7 @@ try {
     return state?.frames >= 24 && state.currentTime >= 2 && state.readyState >= 3 && !state.paused
   }, null, { timeout: 30_000 })
   const initial = await page.evaluate(() => window.remuxPlayback)
+  assert(initial.bytes > 0, 'transport did not report received media bytes')
   assert.equal(initial.videoWidth, 640)
   assert.equal(initial.videoHeight, 360)
   assert(initial.bufferedEnd < 35, `MSE ignored forward buffer: buffered through ${initial.bufferedEnd}`)
@@ -145,6 +146,7 @@ try {
     return state?.seekGeneration === 1 && state.seekFrames >= 36 && state.currentTime >= 46 && state.currentTime < 65 && !state.paused
   }, null, { timeout: 45_000 })
   const sought = await page.evaluate(() => window.remuxPlayback)
+  assert(sought.bytes > initial.bytes, 'no new media bytes reported after seek')
   assert(Math.abs(sought.duration - 90.021) < 0.2, `seek shortened the timeline: ${sought.duration}`)
   evidence.steps.seekPlayback = sought
   await page.screenshot({ path: path.join(artifactsDir, 'mkv-remux-seek.png') })

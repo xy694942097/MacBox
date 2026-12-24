@@ -13,6 +13,7 @@
  */
 
 import Hls, { ErrorData as HlsErrorData, Events as HlsEvents } from 'hls.js'
+import { DownloadMeter } from '../../../core/playbackSpeed'
 import { readBufferedRanges } from '../../../core/bufferedRanges'
 import mpegts from 'mpegts.js'
 import type { MediaFormat } from '../../../core/media'
@@ -87,6 +88,12 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   private pendingSeek: number | null = null
   private forwardBufferSeconds = 30
   private state: PlaybackState = 'idle'
+  private wantsPlay = false
+  private preparing = false
+  private generation = 0
+  private playAttempt = 0
+  private meter?: DownloadMeter
+  private meterTimer?: ReturnType<typeof setInterval>
   private errorMessage: string | undefined
   private loadSettle: {
     resolve: () => void
@@ -98,6 +105,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   private snapshotValue: PlaybackSnapshot = {
     engineId: 'html5',
     state: 'idle',
+    wantsPlay: false,
     isLive: false,
     currentTime: 0,
     duration: 0,
@@ -156,30 +164,33 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     video.addEventListener('emptied', update)
     video.addEventListener('canplay', update)
     video.addEventListener('playing', () => {
+      if (video !== this.video || video.paused || !this.wantsPlay) return
       this.state = 'playing'
       this.errorMessage = undefined
       this.emit()
     })
     video.addEventListener('pause', () => {
-      if (this.state !== 'ended' && this.state !== 'error') {
-        this.state = 'paused'
-      }
+      // load() and remux seeks also pause the element internally.
+      if (video !== this.video || !video.paused || this.preparing || !this.wantsPlay || video.ended) return
+      this.wantsPlay = false
+      this.state = 'paused'
       this.emit()
     })
     video.addEventListener('waiting', () => {
-      if (this.state === 'playing' || this.state === 'ready') {
+      if (this.wantsPlay && !video.paused && this.state !== 'buffering') {
         this.state = 'buffering'
         this.emit()
       }
     })
     video.addEventListener('ended', () => {
+      this.wantsPlay = false
       this.state = 'ended'
       this.emit()
     })
     video.addEventListener('ratechange', update)
     video.addEventListener('volumechange', update)
     video.addEventListener('error', () => {
-      if (this.hls || this.flvPlayer || this.remux) return // MSE transports report their own detailed errors
+      if (video !== this.video || !video.error || this.hls || this.flvPlayer || this.remux) return
       this.fail(describeMediaError(video.error))
     })
 
@@ -208,7 +219,27 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     }
   }
 
+  private startMeter(): DownloadMeter {
+    const meter = new DownloadMeter(performance.now())
+    this.meter = meter
+    this.meterTimer = setInterval(() => {
+      if (this.state === 'ended' || this.state === 'error') return
+      // mpegts.js reports KB/s from its own network sampler.
+      const stats = this.flvPlayer?.statisticsInfo
+      const kbps = stats && 'speed' in stats ? stats.speed : undefined
+      meter.sample(performance.now(), kbps === undefined ? undefined : kbps * 1024)
+      this.emit()
+    }, 1000)
+    return meter
+  }
+
+  private stopMeter(): void {
+    clearInterval(this.meterTimer)
+    this.meterTimer = undefined
+  }
+
   private destroyTransports(): void {
+    this.stopMeter()
     if (this.remux) {
       this.remux.destroy()
       this.remux = null
@@ -263,21 +294,55 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   }
 
   private fail(message: string): void {
+    this.stopMeter()
+    this.wantsPlay = false
     this.errorMessage = message
     this.state = 'error'
     this.settleLoad(false, new Error(message))
     this.emit()
   }
 
-  async load(request: PlaybackLoadRequest): Promise<void> {
+  async load(
+    request: PlaybackLoadRequest | (() => Promise<PlaybackLoadRequest | undefined>),
+    autoplay = false
+  ): Promise<void> {
     const video = this.video
     if (!video) throw new Error('播放器尚未挂载')
-    // Tear down previous transport.
+    const generation = ++this.generation
+    this.playAttempt++
+    this.preparing = true
+    this.wantsPlay = autoplay
     this.destroyTransports()
     this.settleLoad(false, new Error('已切换播放地址'))
-    this.currentRequest = request
+    this.currentRequest = null
+    this.pendingSeek = null
+    this.meter = undefined
     this.errorMessage = undefined
     this.state = 'loading'
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    this.emit()
+    try {
+      const resolved = typeof request === 'function' ? await request() : request
+      if (!resolved || generation !== this.generation) return
+      this.currentRequest = resolved
+      await this.loadMedia(video, resolved)
+      if (generation === this.generation && this.state === 'loading') {
+        this.state = 'ready'
+        this.emit()
+      }
+    } catch (error) {
+      if (generation !== this.generation) return
+      if (!this.errorMessage) this.fail(error instanceof Error ? error.message : String(error))
+      throw error
+    } finally {
+      if (generation === this.generation) this.preparing = false
+    }
+    if (generation === this.generation && this.wantsPlay) await this.play()
+  }
+
+  private async loadMedia(video: HTMLVideoElement, request: PlaybackLoadRequest): Promise<void> {
     const startPosition =
       typeof request.startPosition === 'number' && Number.isFinite(request.startPosition)
         ? Math.max(0, request.startPosition)
@@ -298,22 +363,11 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       throw new Error(format.reason)
     }
 
-    video.pause()
-    video.removeAttribute('src')
-    try {
-      video.load()
-    } catch {
-      // ignore
-    }
-
     if (format.kind === 'remux') {
       this.pendingSeek = null
+      const meter = this.startMeter()
       const remux = new RemuxedMp4Transport(video, request.url, {
-        onReady: () => {
-          if (this.remux !== remux) return
-          if (this.state === 'loading' || this.state === 'buffering') this.state = 'ready'
-          this.emit()
-        },
+        onBytes: (bytes) => meter.add(bytes),
         onError: (message) => {
           if (this.remux === remux) this.fail(message)
         }
@@ -323,7 +377,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         await Promise.race([
-          remux.load(startPosition, false),
+          remux.load(startPosition),
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
               if (this.remux !== remux) return
@@ -346,6 +400,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
         this.fail(message)
         throw new Error(message)
       }
+      this.startMeter()
       const isLive = request.isLive ?? true
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -385,10 +440,6 @@ export class Html5PlaybackEngine implements PlaybackEngine {
         const onReady = () => {
           if (this.flvPlayer !== player) return
           cleanupReady()
-          if (this.state === 'loading' || this.state === 'buffering') {
-            this.state = 'ready'
-            this.emit()
-          }
           this.settleLoad(true)
         }
         video.addEventListener('loadedmetadata', onReady)
@@ -420,7 +471,14 @@ export class Html5PlaybackEngine implements PlaybackEngine {
             timer,
             settled: false
           }
+          const meter = this.startMeter()
           const hls = new Hls({
+            xhrSetup: (xhr, _url, context) => {
+              if (!('frag' in context)) return
+              const progress = meter.requestProgress()
+              xhr.addEventListener('progress', (event) => progress(event.loaded))
+              xhr.addEventListener('loadend', (event) => progress(event.loaded))
+            },
             enableWorker: true,
             maxBufferLength: this.forwardBufferSeconds,
             lowLatencyMode: false,
@@ -431,18 +489,15 @@ export class Html5PlaybackEngine implements PlaybackEngine {
           })
           this.hls = hls
           hls.on(HlsEvents.MEDIA_ATTACHED, () => {
-            hls.loadSource(request.url)
+            if (this.hls === hls) hls.loadSource(request.url)
           })
           hls.on(HlsEvents.MANIFEST_PARSED, () => {
-            if (this.state === 'loading') {
-              this.state = 'ready'
-              this.emit()
-            }
+            if (this.hls !== hls) return
             this.settleLoad(true)
           })
           hls.on(HlsEvents.FRAG_BUFFERED, () => this.emit())
           hls.on(HlsEvents.ERROR, (_event, data) => {
-            if (!data.fatal) return
+            if (this.hls !== hls || !data.fatal) return
             const message = describeHlsError(data)
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
               // One automatic recovery attempt for media errors.
@@ -487,22 +542,13 @@ export class Html5PlaybackEngine implements PlaybackEngine {
         settled: false
       }
       const onReady = () => {
-        if (this.state === 'loading' || this.state === 'buffering') {
-          this.state = 'ready'
-          this.emit()
-        }
+        video.removeEventListener('loadedmetadata', onReady)
+        video.removeEventListener('canplay', onReady)
+        if (this.currentRequest !== request) return
         this.settleLoad(true)
       }
-      video.addEventListener('loadedmetadata', onReady, { once: true })
-      video.addEventListener('canplay', onReady, { once: true })
-      video.addEventListener(
-        'error',
-        () => {
-          const message = describeMediaError(video.error)
-          this.fail(message)
-        },
-        { once: true }
-      )
+      video.addEventListener('loadedmetadata', onReady)
+      video.addEventListener('canplay', onReady)
     })
   }
 
@@ -510,11 +556,24 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     const video = this.video
     if (!video) throw new Error('播放器尚未挂载')
     if (this.state === 'error') throw new Error(this.errorMessage ?? '播放失败')
+    this.wantsPlay = true
+    const attempt = ++this.playAttempt
+    if (this.preparing) {
+      this.state = 'loading'
+      this.emit()
+      return
+    }
     try {
-      await video.play()
+      const playing = video.play()
+      if (video.readyState < 3) this.state = 'buffering'
+      this.emit()
+      await playing
     } catch (error) {
+      // pause(), seek and source changes legitimately interrupt pending play().
+      if (attempt !== this.playAttempt || !this.wantsPlay) return
       const message = error instanceof Error ? error.message : String(error)
-      if (message.includes('NotAllowedError')) {
+      if ((error instanceof Error && error.name === 'NotAllowedError') || message.includes('NotAllowedError')) {
+        this.wantsPlay = false
         this.state = 'paused'
         this.emit()
         throw new Error('浏览器阻止了自动播放，请点击播放按钮')
@@ -525,7 +584,11 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   }
 
   pause(): void {
+    this.playAttempt++
+    this.wantsPlay = false
     this.video?.pause()
+    if (this.state !== 'ended' && this.state !== 'error') this.state = 'paused'
+    this.emit()
   }
 
   private isCurrentStreamLive(video: HTMLVideoElement | null): boolean {
@@ -542,10 +605,19 @@ export class Html5PlaybackEngine implements PlaybackEngine {
     let target = Math.max(0, seconds)
     if (duration !== undefined) target = Math.min(duration, target)
     if (this.remux) {
-      const resume = !video.paused && !video.ended
-      this.state = 'buffering'
+      const generation = ++this.generation
+      this.playAttempt++
+      this.preparing = true
+      this.state = this.wantsPlay ? 'buffering' : 'paused'
       this.emit()
-      this.remux.seek(target, resume)
+      void this.remux.load(target).then(async () => {
+        if (generation !== this.generation) return
+        this.preparing = false
+        if (this.wantsPlay) await this.play()
+      }).catch(() => {
+        // The transport and play() already report their errors.
+        if (generation === this.generation) this.preparing = false
+      })
       return
     }
     try {
@@ -589,8 +661,7 @@ export class Html5PlaybackEngine implements PlaybackEngine {
 
   async retry(): Promise<void> {
     if (!this.currentRequest) throw new Error('没有可重试的播放地址')
-    await this.load(this.currentRequest)
-    await this.play()
+    await this.load(this.currentRequest, true)
   }
 
   snapshot(): PlaybackSnapshot {
@@ -607,6 +678,8 @@ export class Html5PlaybackEngine implements PlaybackEngine {
       const snapshot: PlaybackSnapshot = {
         engineId: this.id,
         state,
+        wantsPlay: this.wantsPlay,
+        downloadHistory: this.meter?.history,
         isLive: this.isCurrentStreamLive(video),
         currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
         duration: Number.isFinite(video.duration) ? video.duration : 0,
@@ -642,6 +715,11 @@ export class Html5PlaybackEngine implements PlaybackEngine {
   }
 
   destroy(): void {
+    this.generation++
+    this.playAttempt++
+    this.wantsPlay = false
+    this.preparing = false
+    this.meter = undefined
     this.pendingSeek = null
     this.settleLoad(false, new Error('播放器已销毁'))
     this.detachVisual()

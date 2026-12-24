@@ -85,16 +85,26 @@ const onFrame = () => { state.frames += 1; state.seekFrames += 1; refresh(); vid
 video.requestVideoFrameCallback(onFrame)
 setInterval(refresh, 100)
 const transport = new RemuxedMp4Transport(video, ${JSON.stringify(session.url)}, {
-  onReady: () => { state.ready = true; refresh() },
+  onBytes: (count) => { state.bytes = (state.bytes || 0) + count },
   onError: (message) => { state.error = message; state.ready = false; refresh() }
 })
 transport.setForwardBufferSeconds(5)
-window.remuxSeek = (seconds) => { state.seekGeneration += 1; state.seekFrames = 0; state.ready = false; transport.seek(seconds, true) }
+const loadAndPlay = async (seconds) => {
+  state.ready = false
+  await transport.load(seconds)
+  state.ready = true
+  refresh()
+  await video.play()
+}
+window.remuxSeek = (seconds) => {
+  state.seekGeneration += 1
+  state.seekFrames = 0
+  return loadAndPlay(seconds)
+}
 try {
   const response = await fetch(${JSON.stringify(`${session.url}/info.json`)})
   state.info = await response.json()
-  await transport.load(0, false)
-  await video.play()
+  await loadAndPlay(0)
 } catch (error) {
   state.error = error instanceof Error ? error.message : String(error)
 }
@@ -111,6 +121,9 @@ try {
       nodeIntegration: false
     }
   })
+  // Hidden windows get only one requestVideoFrameCallback per second on Windows.
+  // Keep the original frame and buffer thresholds, without taking keyboard focus.
+  if (process.platform === 'win32') window.showInactive()
   await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
 
   let quitting = false

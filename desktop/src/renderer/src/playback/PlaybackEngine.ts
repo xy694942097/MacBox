@@ -31,6 +31,10 @@ export interface PlaybackLoadRequest {
 export interface PlaybackSnapshot {
   engineId: string
   state: PlaybackState
+  /** Playback can be requested even when the element is waiting for data. */
+  wantsPlay: boolean
+  /** Recent player throughput in bytes/s. Native video may not expose it. */
+  downloadHistory?: readonly number[]
   isLive: boolean
   currentTime: number
   duration: number
@@ -58,7 +62,7 @@ export interface PlaybackEngine {
   capabilities(): PlaybackEngineCapabilities
   /** Mount the engine's rendering surface inside `host`. */
   attach(host: HTMLElement): void
-  load(request: PlaybackLoadRequest): Promise<void>
+  load(request: PlaybackLoadRequest | (() => Promise<PlaybackLoadRequest | undefined>), autoplay?: boolean): Promise<void>
   play(): Promise<void>
   pause(): void
   seek(seconds: number): void

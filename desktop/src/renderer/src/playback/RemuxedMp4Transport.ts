@@ -21,7 +21,7 @@ function remuxMimeType(info: RemuxInfo): string {
 }
 
 interface RemuxTransportCallbacks {
-  onReady: () => void
+  onBytes: (bytes: number) => void
   onError: (message: string) => void
 }
 
@@ -72,7 +72,7 @@ export class RemuxedMp4Transport {
     this.forwardBufferSeconds = Math.max(5, seconds)
   }
 
-  async load(start: number, resume: boolean): Promise<void> {
+  async load(start: number): Promise<void> {
     const generation = ++this.generation
     this.controller?.abort()
     const controller = new AbortController()
@@ -88,7 +88,7 @@ export class RemuxedMp4Transport {
       if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported(mimeType)) {
         throw new Error('当前 Chromium 环境不支持该 H.264/AAC 组合的 MSE 解码')
       }
-      await this.openSource(info, mimeType, start, resume, generation, controller)
+      await this.openSource(info, mimeType, start, generation, controller)
     } catch (error) {
       if (this.destroyed || generation !== this.generation || controller.signal.aborted) return
       const message = error instanceof Error ? error.message : String(error)
@@ -97,10 +97,6 @@ export class RemuxedMp4Transport {
       this.callbacks.onError(message)
       throw error
     }
-  }
-
-  seek(seconds: number, resume: boolean): void {
-    void this.load(seconds, resume).catch(() => undefined)
   }
 
   private assertActive(generation: number): void {
@@ -125,7 +121,6 @@ export class RemuxedMp4Transport {
     info: RemuxInfo,
     mimeType: string,
     start: number,
-    resume: boolean,
     generation: number,
     controller: AbortController
   ): Promise<void> {
@@ -190,8 +185,6 @@ export class RemuxedMp4Transport {
       }
       readySettled = true
       resolveReady()
-      this.callbacks.onReady()
-      if (resume) void this.video.play().catch(() => undefined)
     }
     this.video.addEventListener('loadedmetadata', finishReady)
     this.video.addEventListener('canplay', finishReady)
@@ -245,6 +238,8 @@ export class RemuxedMp4Transport {
         const { done, value } = await reader.read()
         if (done) break
         if (value.length === 0) continue
+        this.assertActive(generation)
+        this.callbacks.onBytes(value.byteLength)
         await this.append(sourceBuffer, value, controller.signal)
         if (
           this.info && mediaSource.readyState === 'open' &&

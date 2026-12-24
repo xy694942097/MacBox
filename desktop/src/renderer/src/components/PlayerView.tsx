@@ -7,6 +7,7 @@ import {
   type JSX,
   type PointerEvent as ReactPointerEvent
 } from 'react'
+import { bufferedAhead, formatSpeed } from '../../../core/playbackSpeed'
 import { toBufferedPercentRanges } from '../../../core/bufferedRanges'
 import type { CMSVideoDetail, CMSEpisode } from '../../../core/cmsModels'
 import {
@@ -296,22 +297,6 @@ export function PlayerView({
   const preferencesRef = useRef(playbackPreferences)
   resumePositionRef.current = resumePosition
   preferencesRef.current = playbackPreferences
-
-  const loadResolvedPlayback = useCallback(async (info: ResolvedPlaybackView, title: string) => {
-    const preferences = preferencesRef.current
-    await engine.load({
-      url: info.url,
-      format: info.format,
-      title,
-      startPosition: resumePositionRef.current,
-      playbackRate: preferences.playbackRate,
-      volume: preferences.volume,
-      muted: preferences.muted,
-      forwardBufferSeconds: preferences.forwardBufferSeconds,
-      isLive: info.isLive
-    })
-    await engine.play()
-  }, [engine])
 
   const lastProgressSaveRef = useRef(0)
   const previousPlaybackStateRef = useRef<PlaybackSnapshot['state']>('idle')
@@ -639,43 +624,45 @@ export function PlayerView({
     })
     const run = async () => {
       try {
-        if (resource.resolution === 'deferred') {
-          setResolving(true)
-          const playback = await window.macbox.cmsResolvePlayback({
-            siteId: site.id,
-            rawUrl: episode.rawURL,
-            flag: source?.name,
-            videoId: detail.summary.id
-          })
-          ownedTemporarySessionID = playback.temporaryPlayback?.sessionID
-          if (cancelled || generation !== playbackGenerationRef.current) {
-            // Spider IPC rejects stale generations in the main process, so a
-            // late response cannot replace or clear the current playback.
-            // A late temporary playback response is never left orphaned.
-            if (playback.temporaryPlayback) {
-              void cleanupResolvedSession(playback.temporaryPlayback.sessionID).catch(() => undefined)
+        await engine.load(async () => {
+          let media: Pick<ResolvedPlaybackView, 'url' | 'format' | 'isLive'>
+          if (resource.resolution === 'deferred') {
+            setResolving(true)
+            const playback = await window.macbox.cmsResolvePlayback({
+              siteId: site.id,
+              rawUrl: episode.rawURL,
+              flag: source?.name,
+              videoId: detail.summary.id
+            })
+            ownedTemporarySessionID = playback.temporaryPlayback?.sessionID
+            if (cancelled || generation !== playbackGenerationRef.current) {
+              if (playback.temporaryPlayback) {
+                void cleanupResolvedSession(playback.temporaryPlayback.sessionID).catch(() => undefined)
+              }
+              return
             }
-            return
+            setResolving(false)
+            setResolvedInfo(playback)
+            media = playback
+          } else {
+            media = {
+              url: resource.resolution === 'ready' ? resource.url : episode.rawURL,
+              format: resource.format
+            }
           }
-          setResolvedInfo(playback)
-          await loadResolvedPlayback(playback, episode.title)
-        } else {
-          const url = resource.resolution === 'ready' ? resource.url : episode.rawURL
-          const format: MediaFormat = resource.format
           const preferences = preferencesRef.current
-          await engine.load({
-            url,
-            format,
+          return {
+            url: media.url,
+            format: media.format,
+            isLive: media.isLive,
             title: episode.title,
             startPosition: resumePositionRef.current,
             playbackRate: preferences.playbackRate,
             volume: preferences.volume,
             muted: preferences.muted,
             forwardBufferSeconds: preferences.forwardBufferSeconds
-          })
-          if (cancelled) return
-          await engine.play()
-        }
+          }
+        }, true)
       } catch (error) {
         let message = toErrorMessage(error)
         // engine.load can reject before React has rendered the diagnostic node.
@@ -713,7 +700,6 @@ export function PlayerView({
     episode?.id,
     episode?.rawURL,
     retryToken,
-    loadResolvedPlayback,
     cleanupResolvedSession
   ])
 
@@ -766,7 +752,7 @@ export function PlayerView({
   }
 
   const togglePlay = () => {
-    if (snapshot.state === 'playing') {
+    if (engine.snapshot().wantsPlay) {
       engine.pause()
       showHud('pause')
     } else {
@@ -916,7 +902,7 @@ export function PlayerView({
         case 'k':
         case 'K':
           event.preventDefault()
-          togglePlay()
+          if (!event.repeat) togglePlay()
           break
         case 'ArrowLeft':
           if (!isLiveStream) {
@@ -997,10 +983,14 @@ export function PlayerView({
   const errorText = snapshot.error ?? localError
   // A failed match is the one danmaku state worth pointing at while the panel is closed.
   const danmakuFailed = playbackPreferences.danmakuEnabled && danmakuStatus === 'error'
-  // Loading and buffering show a spinner; other states are already clear from
-  // the picture and the play button, so only errors get a label.
-  const busy =
-    !errorText && (resolving || snapshot.state === 'loading' || snapshot.state === 'buffering')
+  const busy = !errorText && snapshot.wantsPlay &&
+    (resolving || snapshot.state === 'loading' || snapshot.state === 'buffering')
+  const history = snapshot.downloadHistory
+  const speed = formatSpeed(history?.at(-1))
+  const ahead = Math.floor(bufferedAhead(snapshot.bufferedRanges, snapshot.currentTime))
+  const bufferLabel = '已缓冲 ' + ahead + ' 秒'
+  const rateLabel = format.kind === 'remux' ? '转封装读取' : '下载'
+  const peak = history?.length ? Math.max(...history) : 0
   const engineCaps = engine.capabilities()
   const chrome = resolvePlayerChrome(isFullscreen, controlsVisible)
   const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0 ? snapshot.duration : 0
@@ -1016,7 +1006,12 @@ export function PlayerView({
     setSeekHover(seekRatioAt(rect.left, rect.width, event.clientX) * duration)
   }
   const volumeStyle = { '--value': `${volumePercent}%` } as CSSProperties
-  const playing = snapshot.state === 'playing'
+  const speedIndicator = (
+    <span className="player-speed" data-testid="player-speed">
+      {history && <span>{rateLabel} {speed}</span>}
+      <span>{bufferLabel}</span>
+    </span>
+  )
 
   return (
     <div className="player-view" data-testid="player-view" data-resolving={resolving}>
@@ -1088,7 +1083,14 @@ export function PlayerView({
               data-state={snapshot.state}
               data-busy={busy ? 'true' : 'false'}
             >
-              {busy ? <span className="player-spinner" aria-hidden="true" /> : errorText}
+              {busy ? (
+                <>
+                  <span className="player-spinner" aria-hidden="true" />
+                  <span>{resolving ? '正在解析播放地址' : STATE_LABELS[snapshot.state]}</span>
+                  {history && <span>{rateLabel} {speed}</span>}
+                  {!resolving && <span>{bufferLabel}</span>}
+                </>
+              ) : errorText}
             </div>
             <div className={`player-hud${hud ? ' show' : ''}`} aria-hidden="true">
               <Icon name={hud === 'pause' ? 'pause' : 'play'} size={28} />
@@ -1107,6 +1109,7 @@ export function PlayerView({
                   <span className="live-dot" aria-hidden="true" />
                   直播
                 </span>
+                {speedIndicator}
                 <span className="time-label" data-testid="current-time">
                   {formatTime(snapshot.currentTime)}
                 </span>
@@ -1161,6 +1164,7 @@ export function PlayerView({
                 />
                 </div>
                 <span className="time-label time-duration">{formatTime(snapshot.duration)}</span>
+                {speedIndicator}
               </div>
             )}
             <div className="controls-row">
@@ -1193,10 +1197,10 @@ export function PlayerView({
                   className="player-btn primary-icon"
                   onClick={togglePlay}
                   title="播放 / 暂停（空格）"
-                  aria-label={playing ? '暂停' : '播放'}
+                  aria-label={snapshot.wantsPlay ? '暂停' : '播放'}
                   data-testid="play-pause"
                 >
-                  <Icon name={playing ? 'pause' : 'play'} size={18} />
+                  <Icon name={snapshot.wantsPlay ? 'pause' : 'play'} size={18} />
                 </button>
                 {!isLiveStream && (
                   <button
@@ -1498,6 +1502,29 @@ export function PlayerView({
               <span>实际解码：{videoDimensions.width > 0 ? `${videoDimensions.width}×${videoDimensions.height}` : '等待元数据'}</span>
               <span>位置：{formatTime(snapshot.currentTime)} / {formatTime(snapshot.duration)}</span>
               <button type="button" className="btn small ghost" onClick={() => setDebugLog([])}>清空</button>
+            </div>
+            <div className="speed-history" data-testid="speed-history">
+              {history ? (
+                <>
+                  <div className="speed-caption">
+                    <strong>{rateLabel}速度</strong>
+                    <span>当前 {speed}</span>
+                    <span>峰值 {history.length ? formatSpeed(peak) : '—'}</span>
+                    <span>每秒采样 · 最近 {history.length} 次</span>
+                  </div>
+                  <div className="speed-chart" aria-label="网速记录，从左到右由早到晚">
+                    {history.map((value, index) => (
+                      <span
+                        key={index}
+                        title={`第 ${index + 1} 次 · ${formatSpeed(value)}`}
+                        style={{ height: `${peak ? value / peak * 100 : 0}%` }}
+                      />
+                    ))}
+                  </div>
+                </>
+              ) : (
+                resolving ? '正在解析播放地址' : '当前播放方式暂未提供下载速度'
+              )}
             </div>
             {resolvedInfo?.temporaryPlayback && (
               <div

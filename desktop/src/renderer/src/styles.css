@@ -2721,8 +2721,15 @@ button:disabled {
   left: 50%;
   bottom: auto;
   top: 50%;
-  padding: 10px;
-  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  width: max-content;
+  max-width: 90%;
+  border-radius: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   transform: translate(-50%, -50%);
 }
 
@@ -3700,6 +3707,60 @@ input[type='range'].danmaku-panel-slider:hover::-webkit-slider-thumb {
 
 .player-diagnostics-summary .btn {
   margin-left: auto;
+}
+
+.player-speed {
+  display: flex;
+  gap: 12px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-speed span {
+  min-width: 7em;
+  text-align: right;
+}
+
+.player-speed span + span {
+  min-width: 6em;
+}
+
+.player-stage-wrap.is-fullscreen .player-speed {
+  color: rgb(255 255 255 / 0.8);
+}
+
+.speed-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.speed-history {
+  margin-top: 12px;
+  color: var(--text-tertiary);
+}
+
+.speed-caption strong {
+  color: var(--text-primary);
+}
+
+.speed-chart {
+  display: grid;
+  grid-template-columns: repeat(60, 1fr);
+  align-items: end;
+  gap: 2px;
+  height: 48px;
+  margin-top: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.speed-chart span {
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
 }
 
 .player-diagnostics-copy {
