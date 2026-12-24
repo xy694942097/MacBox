@@ -383,11 +383,13 @@ export class JSSpiderService {
 
   constructor(options: {
     httpClient?: HttpClient
+    createHttpClient?: (maxBytes: number) => HttpClient
     limits?: Partial<JSSpiderLimits>
     sniffer?: JSSpiderSniffer
   } = {}) {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits }
-    this.httpClient = options.httpClient ?? createFetchHttpClient({ maxBytes: this.limits.maxResponseBytes })
+    this.httpClient = options.httpClient ?? options.createHttpClient?.(this.limits.maxResponseBytes)
+      ?? createFetchHttpClient({ maxBytes: this.limits.maxResponseBytes })
     this.sniffer = options.sniffer
   }
 

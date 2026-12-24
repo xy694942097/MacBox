@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HttpRequestInit } from '../src/core'
 
@@ -52,6 +53,7 @@ vi.mock('electron', async () => {
           options,
           proxy: undefined as unknown,
           setProxy: async (config: unknown) => { ses.proxy = config },
+          closeAllConnections: vi.fn(async () => {}),
           resolveProxy: async () => state.proxyRules,
           webRequest: {
             onHeadersReceived: (_filter: unknown, listener: any) => { state.responseStarted.push(listener) }
@@ -257,5 +259,81 @@ describe('Spider HTTP client on the Chromium network stack', () => {
     expect(untouched).toEqual({})
     respond(proxied.request)
     await proxied.pending
+  })
+})
+
+describe('Spider manual proxy switching', () => {
+  it('changes the next request on a live client and resets pooled connections, without changing the environment', async () => {
+    await withProxyEnv({ HTTPS_PROXY: 'http://env.test:80', NO_PROXY: '*' }, async () => {
+      const { setSpiderProxy } = await import('../src/main/proxyConfig')
+      const http = await client()
+      async function send() {
+        const index = state.requests.length
+        const promise = http.send({ url: 'https://public.test/', redirect: 'manual' })
+        await vi.waitFor(() => expect(state.requests.length).toBe(index + 1))
+        respond(state.requests[index])
+        await promise
+        return state.requests[index].options.session
+      }
+      state.proxyRules = 'PROXY 127.0.0.1:7897'
+      setSpiderProxy({ mode: 'manual', url: 'http://127.0.0.1:7897' })
+      const manual = await send()
+      expect(manual.proxy).toEqual({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:7897' })
+      expect(await send()).toBe(manual)
+      state.proxyRules = 'DIRECT'
+      setSpiderProxy({ mode: 'direct' })
+      const direct = await send()
+      expect(direct.proxy).toEqual({ mode: 'direct' })
+      expect(direct.closeAllConnections).toHaveBeenCalledOnce()
+      setSpiderProxy({ mode: 'auto' })
+      expect((await send()).proxy).toEqual({ mode: 'fixed_servers', proxyRules: 'https=env.test', proxyBypassRules: '*' })
+      expect(process.env.HTTPS_PROXY).toBe('http://env.test:80')
+    })
+  })
+
+  it('refuses direct fallback in manual mode and still validates the target before using the proxy', async () => {
+    const { setSpiderProxy } = await import('../src/main/proxyConfig')
+    setSpiderProxy({ mode: 'manual', url: 'http://127.0.0.1:7897' })
+    const http = await client()
+    await expect(http.send({ url: 'http://public.test', redirect: 'manual' })).rejects.toThrow('手动代理未生效')
+    state.proxyRules = 'PROXY 127.0.0.1:7897'
+    await expect(http.send({ url: 'http://127.0.0.1:1234', redirect: 'manual' })).rejects.toThrow('私网')
+    expect(state.requests).toHaveLength(0)
+  })
+
+  it('hands redirects back for validation even though Electron subsequently reports cancellation', async () => {
+    const result = await started({ url: 'https://public.test/start', redirect: 'manual', headers: { 'Proxy-Authorization': 'blocked' } })
+    expect(result.request.options.headers).not.toHaveProperty('Proxy-Authorization')
+    result.request.emit('redirect', 302, 'GET', 'https://public.test/end', { location: ['/end'] })
+    result.request.emit('error', new Error('Redirect was cancelled'))
+    expect(await result.pending).toMatchObject({ status: 302, headers: { location: 'https://public.test/end' } })
+    expect(state.requests).toHaveLength(1)
+  })
+
+  it('streams range responses and cancels the upstream request on playback revocation', async () => {
+    const { setSpiderProxy } = await import('../src/main/proxyConfig')
+    const { openProxiedSpiderStream } = await import('../src/main/spiderNetClient')
+    setSpiderProxy({ mode: 'manual', url: 'socks5://localhost:1080' })
+    state.proxyRules = 'SOCKS5 localhost:1080'
+    const controller = new AbortController()
+    const pending = openProxiedSpiderStream({
+      url: 'https://8.8.8.8/segment.ts', redirect: 'manual', headers: { Range: 'bytes=0-9' }, signal: controller.signal
+    })
+    await vi.waitFor(() => expect(state.requests).toHaveLength(1))
+    const request = state.requests[0]
+    expect(request.options.headers.Range).toBe('bytes=0-9')
+    expect(request.options.session.proxy).toEqual({ mode: 'fixed_servers', proxyRules: 'socks5://localhost:1080' })
+    const incoming = Object.assign(new PassThrough(), { statusCode: 206, headers: { 'content-range': 'bytes 0-9/20' } })
+    request.emit('response', incoming)
+    const stream = await pending
+    expect(stream.headers['content-range']).toBe('bytes 0-9/20')
+    const data = new Promise<Buffer>((resolve) => stream.once('data', resolve))
+    incoming.write(Buffer.from('first'))
+    expect((await data).toString()).toBe('first')
+    const failed = new Promise<Error>((resolve) => stream.once('error', resolve))
+    controller.abort()
+    expect((await failed).message).toMatch(/已取消/)
+    expect(request.aborted).toBe(true)
+    incoming.destroy()
   })
 })

@@ -27,6 +27,7 @@ import {
   redactSensitiveText,
   truncateMessage
 } from '../core'
+import { parseSpiderProxy } from '../core/spiderProxy'
 import { CloudAuthManager } from './cloudAuth'
 import { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
 import { createBundledMediaRemuxService } from './mediaTools'
@@ -36,6 +37,7 @@ import { PlaybackResolver } from './playbackResolver'
 import { PosterLoader } from './posterLoader'
 import { SourceGateway } from './sourceGateway'
 import { SourceLocator } from './sourceLocator'
+import { setSpiderProxy } from './proxyConfig'
 import { createSourceRuntimeServices } from './sourceRuntime'
 import { StateStore } from './store'
 import { TemporaryPlaybackSessions } from './temporaryPlayback'
@@ -58,6 +60,7 @@ export function registerIpcHandlers(
   getMainWindow: () => BrowserWindow | null,
   cache: CMSCache
 ): void {
+  setSpiderProxy(store.getPreferences().spiderProxy)
   const sourceServices = createSourceRuntimeServices()
   const sourceLocator = new SourceLocator(store)
   const sourceGateway = new SourceGateway(sourceLocator, cache, sourceServices)
@@ -172,6 +175,11 @@ export function registerIpcHandlers(
     }
     const record = patch as Record<string, unknown>
     const allowed: SourceLibraryPreferencesPatch = {}
+    if ('spiderProxy' in record) {
+      const proxy = parseSpiderProxy(record.spiderProxy)
+      if (!proxy) throw new Error('代理设置无效，请检查协议、地址和端口')
+      allowed.spiderProxy = proxy
+    }
     if ('sidebarCollapsed' in record) {
       if (typeof record.sidebarCollapsed !== 'boolean') throw new Error('侧栏折叠参数无效')
       allowed.sidebarCollapsed = record.sidebarCollapsed
@@ -234,6 +242,7 @@ export function registerIpcHandlers(
       allowed.siteOrderByRepo = value as Record<string, string[]>
     }
     await store.updatePreferences(allowed)
+    if (allowed.spiderProxy) setSpiderProxy(store.getPreferences().spiderProxy)
     nativeTheme.themeSource = store.getPreferences().appearanceMode
     return store.bootstrapPayload()
   })

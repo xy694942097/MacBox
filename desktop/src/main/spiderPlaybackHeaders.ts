@@ -37,8 +37,8 @@ function install(): void {
         callback({})
         return
       }
-      // Chromium only connects to the loopback proxy. The proxy performs the
-      // actual request through Node with a pinned, prevalidated DNS answer.
+      // The player only connects to the loopback proxy. It validates each
+      // upstream target before using the direct or manual proxy transport.
       if (isSpiderPlaybackProxyURL(details.url)) {
         callback({})
         return
@@ -81,7 +81,7 @@ export function registerSpiderPlaybackHeaders(
   return headers
 }
 
-/** Replace the renderer-facing URL so all media and HLS subrequests use the pinned proxy. */
+/** Replace the renderer-facing URL so all media and HLS subrequests use the loopback proxy. */
 export async function resolveSpiderPlaybackProxyURL(webContentsId: number, generation: number): Promise<string> {
   if (generations.get(webContentsId) !== generation) throw new Error('Spider 播放解析已过期')
   const playback = active.get(webContentsId)

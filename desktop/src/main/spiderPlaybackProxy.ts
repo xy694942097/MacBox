@@ -3,6 +3,8 @@ import * as http from 'node:http'
 import { PassThrough, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { assertSpiderHttpURL } from './jsSpider'
+import { spiderProxy } from './proxyConfig'
+import { openProxiedSpiderStream } from './spiderNetClient'
 import { openPinnedSpiderStream } from './spiderNetwork'
 import { mergeSpiderPlaybackHeaders, type SpiderPlaybackHeaders } from './spiderPlayback'
 
@@ -245,7 +247,7 @@ function looksLikeManifest(target: URL, contentType: string): boolean {
     || target.pathname.toLowerCase().endsWith('.m3u8')
 }
 
-async function sniffManifest(upstream: http.IncomingMessage): Promise<{ isManifest: boolean; stream: Readable }> {
+async function sniffManifest(upstream: Readable): Promise<{ isManifest: boolean; stream: Readable }> {
   const chunks: Buffer[] = []
   let prefix = Buffer.alloc(0)
   upstream.pause()
@@ -344,7 +346,8 @@ async function handleProxyRequest(request: http.IncomingMessage, response: http.
   })
   const headers = upstreamHeaders(request, resolved.ticket)
   try {
-    const upstream = await openPinnedSpiderStream({
+    const openStream = spiderProxy.mode === 'manual' ? openProxiedSpiderStream : openPinnedSpiderStream
+    const upstream = await openStream({
       url: resolved.target.toString(),
       method: 'GET',
       headers,

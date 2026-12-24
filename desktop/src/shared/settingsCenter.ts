@@ -11,6 +11,7 @@ import {
 export type SettingsCategory =
   | 'sources'
   | 'playback'
+  | 'proxy'
   | 'history'
   | 'cloud'
   | 'cache'
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS_CATEGORY: SettingsCategory = 'sources'
 export const SETTINGS_CATEGORIES: readonly SettingsCategoryInfo[] = [
   { id: 'sources', label: '仓管理' },
   { id: 'playback', label: '播放' },
+  { id: 'proxy', label: '网络代理' },
   { id: 'history', label: '历史与隐私' },
   { id: 'cloud', label: '云盘登录' },
   { id: 'cache', label: '缓存' },

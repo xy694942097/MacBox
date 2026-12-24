@@ -88,6 +88,7 @@ export interface CspHelperCommand {
 interface CspSpiderServiceOptions {
   httpClient?: HttpClient
   jarHttpClient?: HttpClient
+  createHttpClient?: (maxBytes: number) => HttpClient
   limits?: Partial<CspSpiderLimits>
   sniffer?: JSSpiderSniffer
   helperPath?: string
@@ -244,8 +245,9 @@ export class CspSpiderService {
 
   constructor(options: CspSpiderServiceOptions = {}) {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits }
-    this.httpClient = options.httpClient ?? createPinnedSpiderHttpClient({ maxBytes: this.limits.maxResponseBytes })
-    this.jarHttpClient = options.jarHttpClient ?? options.httpClient ?? createPinnedSpiderHttpClient({ maxBytes: this.limits.maxJarBytes })
+    const createHttpClient = options.createHttpClient ?? ((maxBytes: number) => createPinnedSpiderHttpClient({ maxBytes }))
+    this.httpClient = options.httpClient ?? createHttpClient(this.limits.maxResponseBytes)
+    this.jarHttpClient = options.jarHttpClient ?? options.httpClient ?? createHttpClient(this.limits.maxJarBytes)
     this.sniffer = options.sniffer
     this.helperPath = options.helperPath
     this.javaExecutable = options.javaExecutable

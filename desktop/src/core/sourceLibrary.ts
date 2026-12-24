@@ -1,3 +1,4 @@
+import { parseSpiderProxy, type SpiderProxy } from './spiderProxy'
 import { type SiteCompatibility } from './tvbox'
 
 /**
@@ -69,6 +70,7 @@ export interface SourceLibraryPreferences {
   siteSelectionMode: SiteSelectionMode
   /** Explicitly authorized remote Spider site IDs. Empty means no remote rule code may execute. */
   enabledSpiderSiteIds: string[]
+  spiderProxy: SpiderProxy
   /** Editable display aliases keyed by stable config ID. Empty/blank falls back to the original config name or hostname. */
   configAliases: Record<string, string>
 }
@@ -90,6 +92,7 @@ export function defaultSourceLibraryPreferences(): SourceLibraryPreferences {
     searchSourceIds: [],
     siteSelectionMode: 'single',
     enabledSpiderSiteIds: [],
+    spiderProxy: { mode: 'auto' },
     configAliases: {}
   }
 }
@@ -174,6 +177,7 @@ export function normalizeSourceLibraryPreferences(raw: unknown): SourceLibraryPr
     searchSourceIds: persistedSearchSourceIds,
     siteSelectionMode: pickEnum(record.siteSelectionMode, SITE_SELECTION_MODES, defaults.siteSelectionMode),
     enabledSpiderSiteIds: stringArray(record.enabledSpiderSiteIds, 1000),
+    spiderProxy: parseSpiderProxy(record.spiderProxy) ?? defaults.spiderProxy,
     configAliases: aliasRecord(record.configAliases)
   }
 }
@@ -219,6 +223,7 @@ export function applySourceLibraryPreferencesPatch(
       patch.enabledSpiderSiteIds !== undefined
         ? stringArray(patch.enabledSpiderSiteIds, 1000)
         : current.enabledSpiderSiteIds,
+    spiderProxy: parseSpiderProxy(patch.spiderProxy) ?? current.spiderProxy,
     configAliases: patch.configAliases !== undefined ? aliasRecord(patch.configAliases) : current.configAliases
   }
   return merged

@@ -149,11 +149,22 @@ async function main() {
     await page.waitForSelector('[data-testid="config-panel"]', { timeout: 10_000 })
     const tabs = await page.locator('[data-testid^="settings-tab-"]').allTextContents()
     assert(
-      JSON.stringify(tabs) === JSON.stringify(['仓管理', '播放', '历史与隐私', '云盘登录', '缓存', '外观']),
+      JSON.stringify(tabs) === JSON.stringify(['仓管理', '播放', '网络代理', '历史与隐私', '云盘登录', '缓存', '外观']),
       `unexpected settings categories: ${JSON.stringify(tabs)}`
     )
     evidence.steps.open = { gearCount, tabs }
     await shot(page, 'item118-settings-sources.png')
+
+    await page.click('[data-testid="settings-tab-proxy"]')
+    assert(await page.inputValue('#settings-proxy-mode') === 'auto', 'Spider proxy must default to auto')
+    await page.selectOption('#settings-proxy-mode', 'manual')
+    await page.fill('#settings-proxy-url', 'http://user:pass@127.0.0.1:7897')
+    await page.click('[data-testid="settings-proxy"] button[type="submit"]')
+    await page.waitForSelector('[data-testid="settings-proxy"] [role="alert"]')
+    await page.fill('#settings-proxy-url', '127.0.0.1:7897')
+    await page.click('[data-testid="settings-proxy"] button[type="submit"]')
+    await waitForBootstrap(page, (b) => b.preferences.spiderProxy.url === 'http://127.0.0.1:7897', 'Spider proxy saved')
+    await page.click('[data-testid="settings-tab-sources"]')
 
     // 2) Add a URL under source management.
     await page.fill('[data-testid="config-url-input"]', `${server.base}/config/tvbox.json`)
@@ -329,6 +340,8 @@ async function main() {
     page = running.page
     boot = await page.evaluate(() => window.macbox.bootstrap())
     assert(boot.configs.length === 1, 'config lost after restart')
+    assert(boot.preferences.spiderProxy.mode === 'manual' && boot.preferences.spiderProxy.url === 'http://127.0.0.1:7897',
+      'Spider proxy lost after restart')
     assert(
       boot.playbackPreferences.playbackRate === 1.5 &&
         boot.playbackPreferences.forwardBufferSeconds === 45 &&

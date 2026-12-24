@@ -1,9 +1,11 @@
-import { CMSClient, WoggClient, createFetchHttpClient } from '../core'
+import { CMSClient, WoggClient, createFetchHttpClient, type HttpClient } from '../core'
 import { HuyaClient } from '../core/huya'
 import { DEFAULT_POSTER_MAX_BYTES } from './cache'
 import { CspSpiderService } from './cspSpider'
 import { JSSpiderService } from './jsSpider'
 import { PythonSpiderService } from './pythonSpider'
+import { spiderProxy } from './proxyConfig'
+import { createPinnedSpiderHttpClient } from './spiderNetwork'
 import { createSpiderNetHttpClient } from './spiderNetClient'
 import { sniffSpiderPlayback } from './spiderSniffer'
 
@@ -18,6 +20,15 @@ export interface SourceRuntimeServices {
   pythonSpider: PythonSpiderService
 }
 
+/** Keep the existing JS and Android transports unless the user opts in. */
+function withManualProxy(createClient: (options: { maxBytes: number }) => HttpClient) {
+  return (maxBytes: number): HttpClient => {
+    const original = createClient({ maxBytes })
+    const proxied = createSpiderNetHttpClient({ maxBytes })
+    return { send: (request) => (spiderProxy.mode === 'manual' ? proxied : original).send(request) }
+  }
+}
+
 /** Composition root for the existing source services; no adapter behavior lives here. */
 export function createSourceRuntimeServices(): SourceRuntimeServices {
   const httpClient = createFetchHttpClient()
@@ -29,12 +40,16 @@ export function createSourceRuntimeServices(): SourceRuntimeServices {
       fetchImpl: (url, init) => fetch(url, { ...init, redirect: 'error', credentials: 'omit' })
     })),
     wogg: new WoggClient(httpClient),
-    jsSpider: new JSSpiderService({ sniffer: sniffSpiderPlayback }),
-    cspSpider: new CspSpiderService({ sniffer: sniffSpiderPlayback }),
+    jsSpider: new JSSpiderService({
+      sniffer: sniffSpiderPlayback,
+      createHttpClient: withManualProxy(createFetchHttpClient)
+    }),
+    cspSpider: new CspSpiderService({
+      sniffer: sniffSpiderPlayback,
+      createHttpClient: withManualProxy(createPinnedSpiderHttpClient)
+    }),
     pythonSpider: new PythonSpiderService({
       sniffer: sniffSpiderPlayback,
-      // Chromium's network stack and proxy rules, so sources that refuse a Node
-      // socket or this machine's direct address still work.
       createHttpClient: (maxBytes) => createSpiderNetHttpClient({ maxBytes })
     })
   }
