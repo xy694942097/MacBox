@@ -21,7 +21,7 @@ import {
 describe('settings center categories', () => {
   it('exposes the unified categories with unique ids', () => {
     const ids = SETTINGS_CATEGORIES.map((category) => category.id)
-    expect(ids).toEqual(['sources', 'playback', 'history', 'cloud', 'cache', 'appearance'])
+    expect(ids).toEqual(['sources', 'playback', 'proxy', 'history', 'cloud', 'cache', 'appearance'])
     expect(new Set(ids).size).toBe(ids.length)
     for (const category of SETTINGS_CATEGORIES) {
       expect(category.label.trim()).not.toBe('')

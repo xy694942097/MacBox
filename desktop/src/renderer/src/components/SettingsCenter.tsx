@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import type { AppBootstrap, CacheStatsView, CloudAuthStatusView } from '../../../shared/ipc'
 import { DANMAKU_SERVER_LIMIT, parseDanmakuServer } from '../../../core/danmakuServers'
+import { parseSpiderProxy, type SpiderProxy } from '../../../core/spiderProxy'
 import type { SourceLibraryPreferencesPatch } from '../../../core/sourceLibrary'
 import {
   DEFAULT_FORWARD_BUFFER_SECONDS,
@@ -38,6 +39,93 @@ const ACCENT_THEMES: Array<{ accent: AppBootstrap['preferences']['accentTheme'];
   { accent: 'teal', label: '青绿' },
   { accent: 'amber', label: '琥珀' }
 ]
+
+function ProxySettings({ value, onUpdate }: {
+  value: SpiderProxy
+  onUpdate: SettingsCenterProps['onUpdatePreferences']
+}): JSX.Element {
+  const [mode, setMode] = useState(value.mode)
+  const [address, setAddress] = useState(value.mode === 'manual' ? value.url : '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const proxy = parseSpiderProxy({ mode, url: address })
+  const changed = mode !== value.mode || (value.mode === 'manual' && address !== value.url)
+
+  const save = async () => {
+    if (saving || !changed) return
+    if (!proxy) {
+      setError('请填写有效的主机和端口，不含账号、密码、路径或参数。')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await onUpdate({ spiderProxy: proxy })
+      setAddress(proxy.mode === 'manual' ? proxy.url : '')
+      setSaved(true)
+    } catch (reason) {
+      setError(toErrorMessage(reason))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="settings-group" data-testid="settings-proxy"
+      onSubmit={(event) => { event.preventDefault(); void save() }}
+      onChange={() => { setError(''); setSaved(false) }}
+    >
+      <div className="settings-row">
+        <label className="settings-row-copy" htmlFor="settings-proxy-mode">
+          <span className="settings-row-title">Spider 代理</span>
+          <span className="settings-row-meta">
+            {mode === 'auto' && 'Python 和网页解析优先使用启动时的代理变量，其次跟随系统。其他请求保持直连。'}
+            {mode === 'direct' && '忽略系统代理和启动时的代理变量，直接连接源站。'}
+            {mode === 'manual' && '使用指定的代理服务器。代理不可用时，连接会失败。'}
+          </span>
+        </label>
+        <select className="settings-select" id="settings-proxy-mode" value={mode} disabled={saving}
+          onChange={(event) => setMode(event.target.value as SpiderProxy['mode'])}
+        >
+          <option value="auto">自动</option>
+          <option value="manual">手动代理</option>
+          <option value="direct">直连</option>
+        </select>
+      </div>
+      {mode === 'manual' && (
+        <div className="settings-row settings-row-stacked">
+          <label className="settings-row-title" htmlFor="settings-proxy-url">代理地址</label>
+          <input id="settings-proxy-url" className="settings-select" type="text"
+            placeholder="http://127.0.0.1:7897" autoComplete="off" spellCheck={false} disabled={saving}
+            value={address} onChange={(event) => setAddress(event.target.value)}
+            aria-invalid={!!error && !proxy} aria-describedby="settings-proxy-hint"
+          />
+          <span className="settings-row-meta" id="settings-proxy-hint">
+            支持 HTTP、HTTPS 和 SOCKS5。只填主机和端口时使用 HTTP。请使用可信且无需认证的代理。
+          </span>
+        </div>
+      )}
+      <div className="settings-row">
+        <div className="settings-row-copy">
+          <span className="settings-row-title">适用范围</span>
+          <span className="settings-row-meta">Python、JS 和 Android Spider 的规则下载、站点请求、网页解析和视频流。</span>
+          <span className="settings-row-meta">仓库订阅、海报、云盘和其他来源沿用各自的网络设置。</span>
+        </div>
+      </div>
+      <div className="settings-row">
+        {error ? <span className="settings-hint-error" role="alert">{error}</span> : (
+          <span className="settings-row-meta" role="status">
+            {saved ? '已保存，下次请求生效。' : '保存后可重新加载来源或重新播放，无需重启。'}
+          </span>
+        )}
+        <button className="btn primary" type="submit" disabled={saving || !changed}>
+          {saving ? '保存中…' : '保存设置'}
+        </button>
+      </div>
+    </form>
+  )
+}
 
 interface PlaybackSettingsProps {
   preferences: PlaybackPreferences
@@ -543,6 +631,10 @@ export function SettingsCenter({
                 preferences={bootstrap.playbackPreferences}
                 onUpdate={onUpdatePlaybackPreferences}
               />
+            )}
+
+            {activeCategory === 'proxy' && (
+              <ProxySettings value={bootstrap.preferences.spiderProxy} onUpdate={onUpdatePreferences} />
             )}
 
             {activeCategory === 'history' && (

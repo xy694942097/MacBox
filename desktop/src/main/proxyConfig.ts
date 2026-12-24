@@ -1,4 +1,5 @@
 import type { ProxyConfig } from 'electron'
+import type { SpiderProxy } from '../core/spiderProxy'
 
 export type ProxyEnvironment = Record<string, string | undefined>
 
@@ -57,4 +58,19 @@ export function proxyConfigFromEnvironment(env: ProxyEnvironment): ProxyConfig |
     if (bypass) config.proxyBypassRules = bypass
   }
   return config
+}
+
+/** Shared only by Spider transports. Never patch process.env or the default session. */
+export let spiderProxy: SpiderProxy = { mode: 'auto' }
+
+export function setSpiderProxy(next: SpiderProxy): void {
+  spiderProxy = next
+}
+
+export function spiderProxyConfig(): ProxyConfig | undefined {
+  switch (spiderProxy.mode) {
+    case 'manual': return { mode: 'fixed_servers', proxyRules: spiderProxy.url }
+    case 'direct': return { mode: 'direct' }
+    case 'auto': return proxyConfigFromEnvironment(process.env)
+  }
 }

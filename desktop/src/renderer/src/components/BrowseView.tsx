@@ -57,7 +57,7 @@ const SPIDER_BANNERS = {
     title: 'Python Spider',
     lines: [
       '此源需要下载并执行远程 Python 脚本。MacBox 仅在独立的 macOS 沙箱进程中运行它，并限制执行时间、内存、请求数和响应大小。',
-      '脚本没有文件系统、进程、Shell、Node、云盘凭证或系统权限；HTTP(S) 请求由 MacBox 受限网络桥执行，TLS 始终校验。本地代理、直播和弹幕不在支持范围内。请仅启用你信任的源。'
+      '脚本没有文件系统、进程、Shell、Node、云盘凭证或系统权限。MacBox 代发 HTTP(S) 请求并校验 TLS，可在「设置 → 网络代理」中指定代理。暂不支持脚本自建代理、直播和弹幕。请仅启用你信任的源。'
     ]
   }
 } as const
