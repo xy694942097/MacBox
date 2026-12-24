@@ -151,10 +151,13 @@ function buildApp() {
 async function quitApp() {
   const processes = appProcesses()
   if (processes.length === 0) return false
-  const normalizedBuilt = path.resolve(builtDir).toLowerCase()
+  const normalizedBuilt = path.resolve(builtExe).toLowerCase()
   const foreign = processes.filter((entry) => !entry.ExecutablePath || path.resolve(entry.ExecutablePath).toLowerCase() !== normalizedBuilt)
   if (foreign.length > 0) {
-    throw new Error('MacBox.exe is running from another location; refusing to replace it.')
+    throw new Error(
+      `MacBox.exe is running from another location (expected ${normalizedBuilt}, got ` +
+      `${foreign.map((entry) => String(entry.ExecutablePath)).join(', ')}); refusing to replace it.`
+    )
   }
   step('Quitting MacBox')
   const mainPids = processes.map((entry) => Number(entry.ProcessId)).filter(Number.isFinite)
