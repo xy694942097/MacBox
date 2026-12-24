@@ -1,4 +1,5 @@
 import { useId, useMemo, useState, type CSSProperties, type FocusEvent, type JSX, type MouseEvent } from 'react'
+import { version as appVersion } from '../../../../package.json'
 import { createPortal } from 'react-dom'
 import type { AppBootstrap, SiteView } from '../../../shared/ipc'
 import type {
@@ -27,6 +28,7 @@ interface SidebarProps {
   onSelectSite: (siteId: string) => void
   /** Every settings entry point opens the same settings center at one category. */
   onOpenSettings: (category: SettingsCategory) => void
+  onOpenVersion: () => void
   onUpdatePreferences: (patch: SourceLibraryPreferencesPatch) => void
   onSetSpiderEnabled: (siteId: string, enabled: boolean) => void
 }
@@ -108,6 +110,7 @@ export function Sidebar({
   selectedSiteId,
   onSelectSite,
   onOpenSettings,
+  onOpenVersion,
   onUpdatePreferences,
   onSetSpiderEnabled
 }: SidebarProps): JSX.Element {
@@ -656,15 +659,16 @@ export function Sidebar({
       </div>
 
       <footer className="sidebar-footer">
-        <details className="sidebar-help">
-          <summary>
-            <Icon name="help" size={13} />
-            <span>关于与格式支持</span>
-          </summary>
-          <div className="sidebar-help-body">
-            预置仓自动加载；支持远程 / 本地 TVBox 与 FongMi 多仓配置及失败缓存恢复。支持夸克、阿里云盘官方扫码登录（凭证仅存系统安全存储）；阿里原画受限时会自动为当前选集创建 1 个临时副本，不再额外弹窗确认；夸克完整播放会临时转存当前选集；播放结束或切换后仅清理该新副本（夸克含其匹配回收站记录）；播放器为 HTML5 + hls.js（MP4/M3U8），MKV/ASS 等不支持。
-          </div>
-        </details>
+        <button
+          type="button"
+          className="sidebar-version"
+          onClick={onOpenVersion}
+          title="查看版本与更新说明"
+          data-testid="open-version"
+        >
+          <Icon name="info" size={13} />
+          <span>版本 {appVersion}</span>
+        </button>
       </footer>
     </aside>
   )

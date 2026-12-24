@@ -25,6 +25,7 @@ export type IconName =
   | 'chevron-right'
   | 'chevron-down'
   | 'help'
+  | 'info'
 
 const ICONS: Record<IconName, JSX.Element> = {
   brand: (
@@ -116,6 +117,13 @@ const ICONS: Record<IconName, JSX.Element> = {
   'arrow-down': <path d="M12 5v14M6 13l6 6 6-6" />,
   'chevron-right': <path d="M9 6l6 6-6 6" />,
   'chevron-down': <path d="M6 9l6 6 6-6" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5" />
+      <circle cx="12" cy="8" r=".7" fill="currentColor" />
+    </>
+  ),
   help: (
     <>
       <circle cx="12" cy="12" r="9" />
