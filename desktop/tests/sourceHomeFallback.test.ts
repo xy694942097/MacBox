@@ -332,3 +332,26 @@ describe('SourceGateway category request failures', () => {
     await expect(gateway.categories('cms')).rejects.toThrow('HTTP 502')
   })
 })
+
+it('uses the same cached first-category fallback for Python and checks authorization on cache hits', async () => {
+  const cache = memoryCache()
+  let enabled = true
+  const locator = new SourceLocator({
+    findSite: () => ({
+      site: { ...jsSite(), api: 'fixture.py', compatibility: { kind: 'pythonSpider' } },
+      index: 0, config: { url: 'https://config.example.test/tv.json' }
+    }),
+    isSpiderEnabled: () => enabled
+  } as unknown as SourceLocatorStore)
+  const videos = vi.fn(async (_target, id) => homePage(id ? 1 : 0))
+  const gateway = new SourceGateway(locator, cache, {
+    pythonSpider: { videos, categories: async () => categories }
+  } as unknown as SourceRuntimeServices)
+  const query = { siteId: 'py', categoryId: undefined, page: 1 }
+  expect(await gateway.videos(query)).toEqual({ ...homePage(1), fallbackCategory: categories[0] })
+  expect(cache.videos.get('1/1')).toEqual(homePage(1))
+  expect(await gateway.videos(query)).toEqual({ ...homePage(1), fallbackCategory: categories[0] })
+  expect(videos).toHaveBeenCalledTimes(2)
+  enabled = false
+  await expect(gateway.videos(query)).rejects.toThrow('尚未启用')
+})

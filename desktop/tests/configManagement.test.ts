@@ -5,7 +5,8 @@ import path from 'node:path'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/unused', getName: () => 'MacBox' } }))
 
-import { HttpClient, HttpResponse } from '../src/core'
+import { HttpClient, HttpResponse, parseTVBoxConfigText } from '../src/core'
+import { normalizeStoredConfig } from '../src/main/configCatalog'
 import { StateStore, type PersistedState } from '../src/main/store'
 
 const encoder = new TextEncoder()
@@ -204,4 +205,19 @@ describe('configuration catalog management', () => {
     expect(refreshed.selectedSiteId).toBe(initialJS.id)
     expect(refreshed.preferences.searchSourceIds).toEqual([initialJS.id])
   })
+})
+
+it('recovers missing Python ext only from the same raw site, including legacy records', () => {
+  const ext = { site: ['https://example.test'] }
+  const rawContent = JSON.stringify({ sites: [{ type: 3, key: 'py', name: 'Fixture', api: './fixture.py', ext }] })
+  const site = parseTVBoxConfigText(rawContent).sites[0]
+  const restore = (entry: typeof site) => normalizeStoredConfig({ id: 'fixture', rawContent, sites: [entry] }).sites[0]
+  const missing = { ...site, ext: undefined }
+  expect(restore(missing).ext).toBe(JSON.stringify(ext))
+  expect(restore({ ...missing, compatibility: { kind: 'huyaLive', baseURL: 'https://www.huya.com/' } }))
+    .toMatchObject({ compatibility: { kind: 'pythonSpider' }, ext: JSON.stringify(ext) })
+  expect(restore({ ...missing, key: 'other' }).ext).toBeUndefined()
+  expect(restore({ ...missing, api: './other.py' }).ext).toBeUndefined()
+  expect(restore({ ...site, ext: 'explicit' }).ext).toBe('explicit')
+  expect(missing.ext).toBeUndefined()
 })

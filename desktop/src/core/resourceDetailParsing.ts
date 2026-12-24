@@ -1,4 +1,5 @@
 import { parseCatalogResourceSummary } from './catalogParsing'
+import type { CatalogResourceSummary } from './catalog'
 import { SourceError } from './sourceError'
 import { checkApiError, decodeJson, firstString } from './cmsParsingShared'
 import { htmlToPlain } from './htmlText'
@@ -116,7 +117,11 @@ function looseJoinedString(value: JsonValue | undefined): string | undefined {
 }
 
 /** Parses an Apple CMS detail response into the source-independent resource hierarchy. */
-export function parseResourceDetail(input: Uint8Array | string, baseURL?: string): ResourceDetail {
+export function parseResourceDetail(
+  input: Uint8Array | string,
+  baseURL?: string,
+  selected?: CatalogResourceSummary
+): ResourceDetail {
   const root = decodeJson(input)
   checkApiError(root)
 
@@ -124,7 +129,7 @@ export function parseResourceDetail(input: Uint8Array | string, baseURL?: string
   if (videoValue === undefined) throw new SourceError('invalidResponse', '响应缺少影片详情')
   const object = asObject(videoValue)
   if (!object) throw new SourceError('invalidResponse', '影片详情不是 JSON 对象')
-  const summary = parseCatalogResourceSummary(videoValue, baseURL)
+  const summary = parseCatalogResourceSummary(videoValue, baseURL, selected)
   if (!summary) throw new SourceError('invalidResponse', '详情缺少影片 ID 或名称')
 
   const detail: ResourceDetail = {

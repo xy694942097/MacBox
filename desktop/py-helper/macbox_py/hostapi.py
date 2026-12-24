@@ -9,6 +9,7 @@ the same bridge.
 """
 import importlib.machinery
 import json as _json
+import re
 import socket as _real_socket
 import ssl as _real_ssl
 import sys
@@ -273,12 +274,60 @@ def _append_params(url, params):
     return url + ('&' if '?' in url else '?') + query
 
 
+class _SessionCookies:
+    """Small, operation-local jar. Only script-set values, never browser state."""
+
+    def __init__(self):
+        self._items = {}
+        self._first_host = None
+
+    def set(self, name, value, domain='', path='/', secure=False):
+        domain = (domain or '').lower().lstrip('.')
+        if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name):
+            raise ValueError('Cookie 名称无效')
+        if not path.startswith('/') or len(name) + len(domain) + len(path) > 1024:
+            raise ValueError('Cookie 范围无效')
+        key = (domain, path, name)
+        if value is None:
+            self._items.pop(key, None)
+            return
+        if not isinstance(value, str) or len(value) > 4096 or re.search(r'[;\x00-\x1f\x7f]', value):
+            raise ValueError('Cookie 内容无效')
+        if key not in self._items and len(self._items) >= 32:
+            raise ValueError('Cookie 数量超过限制')
+        self._items[key] = (value, secure)
+
+    def clear(self, domain=None, path=None, name=None):
+        for key in list(self._items):
+            if all(want is None or want == actual for want, actual in zip((domain, path, name), key)):
+                del self._items[key]
+
+    def get_dict(self):
+        return {key[2]: item[0] for key, item in self._items.items()}
+
+    def get(self, name, default=None):
+        return self.get_dict().get(name, default)
+
+    def header(self, url):
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname
+        if not host or '\\' in parsed.netloc or '@' in parsed.netloc:
+            return ''
+        if self._first_host is None:
+            self._first_host = host
+        result = []
+        for (domain, path, name), (value, secure) in self._items.items():
+            if host != (domain or self._first_host) or (secure and parsed.scheme != 'https'):
+                continue
+            if parsed.path == path or (parsed.path or '/').startswith(path.rstrip('/') + '/'):
+                result.append(name + '=' + value)
+        return '; '.join(result)
+
+
 def _request(method, url, params=None, data=None, json=None, headers=None,
              timeout=None, allow_redirects=True, verify=None, stream=False,
              cookies=None, proxies=None, auth=None, **kwargs):
-    # verify, proxies, cookies and auth are accepted and ignored: the host
-    # bridge always verifies TLS, never uses a proxy and never forwards
-    # credentials.
+    # The host owns proxy and TLS policy. No automatic credential loading.
     del verify, proxies, cookies, auth
     method = str(method).upper()
     if method not in ('GET', 'POST'):
@@ -331,6 +380,7 @@ def _install_requests():
     class Session:
         def __init__(self):
             self.headers = {}
+            self.cookies = _SessionCookies()
             self.params = {}
             self.verify = True
             self.timeout = None
@@ -338,6 +388,9 @@ def _install_requests():
         def request(self, method, url, **kwargs):
             merged = dict(self.headers)
             merged.update(kwargs.pop('headers', None) or {})
+            cookie = self.cookies.header(url)
+            if cookie and not any(key.strip().lower() == 'cookie' for key in merged):
+                merged['Cookie'] = cookie
             params = kwargs.pop('params', None)
             if self.params or params:
                 combined = dict(self.params)

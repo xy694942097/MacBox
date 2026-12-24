@@ -102,6 +102,106 @@ describe.skipIf(!pythonAvailable)('PythonSpiderService', () => {
     expect(playback.headers).toEqual({ 'User-Agent': 'FixtureUA', Referer: 'https://example.com' })
   }, helperTimeout)
 
+  it('treats only a missing or empty recommendation method as an empty home', async () => {
+    const service = new PythonSpiderService({ command: fixtureCommand })
+    for (const body of ['pass', 'def homeVideoContent(self): return {}']) {
+      const target = await fixtureTarget('', `class Spider:\n    ${body}`)
+      expect((await service.videos(target, undefined, 1)).items).toEqual([])
+    }
+    const malformed = await fixtureTarget('', 'class Spider:\n    def homeVideoContent(self): return {"bad": True}')
+    await expect(service.videos(malformed, undefined, 1)).rejects.toThrow('缺少 list')
+  }, helperTimeout)
+
+  it('fills only a blank name on the exact selected detail', async () => {
+    const service = new PythonSpiderService({ command: fixtureCommand })
+    const target = await fixtureTarget('', `
+class Spider:
+    def detailContent(self, ids):
+        return {"list": [{"vod_id": "a", "vod_name": "", "vod_play_url": "EP1$opaque"}]}
+`)
+    const detail = await service.detail(target, 'a', undefined, '列表片名')
+    expect(detail.summary).toEqual({ id: 'a', name: '列表片名' })
+    expect(detail.playSources[0].episodes[0].rawURL).toBe('opaque')
+    await expect(service.detail(target, 'b', undefined, '别的影片')).rejects.toThrow('ID 或名称')
+    await expect(service.detail(target, 'a')).rejects.toThrow('ID 或名称')
+    expect((await service.detail(await fixtureTarget(), 'fixture-1', undefined, '列表片名')).summary.name)
+      .toBe('独立进程 Fixture')
+  }, helperTimeout)
+
+  it('selects the first valid quality in source order and retains playback checks', async () => {
+    const service = new PythonSpiderService({ command: fixtureCommand })
+    const target = await fixtureTarget('', `
+class Spider:
+    def playerContent(self, flag, id, vip):
+        if flag == "oversized":
+            return {"url": ["HD", id] * 65}
+        return {"parse": 0, "url": [] if flag == "empty" else [
+            "bad", "http://127.0.0.1/p.mp4", "bad", "https://cdn.example.com/p.html",
+            "HD", "https://cdn.example.com/a.m3u8", "SD", "https://cdn.example.com/b.mp4"],
+            "header": {"Cookie": "blocked"} if flag == "unsafe" else {"User-Agent": "Fixture"}}
+`)
+    expect(await service.play(target, 'safe', 'opaque')).toMatchObject({
+      url: 'https://cdn.example.com/a.m3u8', headers: { 'User-Agent': 'Fixture' }
+    })
+    await expect(service.play(target, 'empty', 'opaque')).rejects.toThrow('清晰度')
+    await expect(service.play(target, 'oversized', 'opaque')).rejects.toThrow('64')
+    await expect(service.play(target, 'unsafe', 'opaque')).rejects.toThrow('不允许字段 Cookie')
+  }, helperTimeout)
+
+  it('sniffs only the selected web quality and never probes other choices', async () => {
+    const sniffed: string[] = []
+    const service = new PythonSpiderService({
+      command: fixtureCommand,
+      sniffer: async ({ url }) => {
+        sniffed.push(url)
+        return { url: 'https://cdn.example.com/index.m3u8', format: { kind: 'm3u8' } }
+      }
+    })
+    const target = await fixtureTarget('', `
+class Spider:
+    def playerContent(self, flag, id, vip):
+        return {"parse": 1, "playUrl": "https://example.com/", "url": ["HD", "one.html", "SD", "two.html"]}
+`)
+    expect((await service.play(target, 'web', 'opaque')).format.kind).toBe('m3u8')
+    expect(sniffed).toEqual(['https://example.com/one.html'])
+  }, helperTimeout)
+
+  it('scopes script-set cookies to one session, host, path and secure transport', async () => {
+    const requests: HttpRequestInit[] = []
+    const service = new PythonSpiderService({ command: fixtureCommand, httpClient: {
+      send: async request => {
+        requests.push(request)
+        if (requests.length === 1) return textResponse('', 302, { Location: 'https://other.example.com/v/1' })
+        if (requests.length === 3) return textResponse('', 302, { Location: '/other' })
+        return textResponse('ok', 200, { 'Set-Cookie': 'server=ignored' })
+      }
+    } })
+    const target = await fixtureTarget('', `
+import requests
+class Spider:
+    def homeContent(self, filter):
+        s = requests.Session()
+        s.cookies.clear()
+        s.cookies.set("mode", "fixture", domain="example.com", path="/v", secure=True)
+        assert s.cookies.get("mode") == "fixture"
+        url = "https://example.com/v/1"
+        assert "Set-Cookie" not in s.get(url).headers
+        s.get(url)
+        s.get("https://sub.example.com/v/1")
+        s.get("https://example.com/video")
+        s.get("http://example.com/v/1")
+        requests.Session().get(url)
+        assert s.cookies.get_dict() == {"mode": "fixture"}
+        s.cookies.clear()
+        s.get(url)
+        return {"class": []}
+`)
+    await service.categories(target)
+    expect(requests.map(r => r.headers?.Cookie)).toEqual([
+      'mode=fixture', undefined, 'mode=fixture', undefined, undefined, undefined, undefined, undefined, undefined
+    ])
+  }, helperTimeout)
+
   it('brokers HTTP through the injected bounded host client', async () => {
     const requests: HttpRequestInit[] = []
     const httpClient: HttpClient = {

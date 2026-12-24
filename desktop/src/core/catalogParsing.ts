@@ -111,13 +111,18 @@ function metaInt(container: JsonObject, root: JsonObject, keys: string[]): numbe
   return undefined
 }
 
-export function parseCatalogResourceSummary(value: JsonValue, baseURL?: string): CatalogResourceSummary | undefined {
+export function parseCatalogResourceSummary(
+  value: JsonValue,
+  baseURL?: string,
+  selected?: CatalogResourceSummary
+): CatalogResourceSummary | undefined {
   const object = asObject(value)
   if (!object) return undefined
   const id = firstString(object, ['vod_id', 'id', 'video_id', 'vid', 'vodId'])
   if (id === undefined) return undefined
   const name = firstString(object, ['vod_name', 'name', 'title', 'vodName'], true)
-  if (name === undefined) return undefined
+    ?? (selected?.id === id ? selected.name.trim() : undefined)
+  if (!name) return undefined
   const summary: CatalogResourceSummary = { id, name }
   const rawPoster = firstString(object, [
     'vod_pic',

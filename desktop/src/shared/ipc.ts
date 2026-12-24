@@ -154,6 +154,7 @@ export interface ScopedSearchQuery {
 export interface CMSDetailQuery {
   siteId: string
   videoId: string
+  videoName?: string
 }
 
 export interface ResolvePlaybackQuery {
