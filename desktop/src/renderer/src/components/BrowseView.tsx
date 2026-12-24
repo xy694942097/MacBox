@@ -62,6 +62,9 @@ const SPIDER_BANNERS = {
   }
 } as const
 
+// Categories shown as main tabs; the rest go to a second, quieter row.
+const PRIMARY_CATEGORY_COUNT = 4
+
 export function BrowseView({
   site,
   categories,
@@ -133,6 +136,8 @@ export function BrowseView({
   const isLive = site.compatibility.kind === 'huyaLive'
   const latestLabel = isLive ? '查看全部直播' : '查看最新内容'
   const isLatestList = !isSearch && selectedCategoryId === ''
+  const primaryCategories = categories.slice(0, PRIMARY_CATEGORY_COUNT)
+  const moreCategories = categories.slice(PRIMARY_CATEGORY_COUNT)
   // A source that cannot list categories and has no home list has nothing to browse.
   const selectedCategoryName = categories.find((category) => category.id === selectedCategoryId)?.name ?? '分类内容'
   // Suggestions come only from this MacBox's real search history and the real
@@ -163,6 +168,7 @@ export function BrowseView({
       )}
 
       {!isSearch && (categories.length > 0 || categoryFilterUnsupported) && (
+        <div className="category-block">
         <div className="category-row">
           {/* A source without a home list has no "全部" content to show. */}
           {!homeListUnavailable && (
@@ -175,7 +181,7 @@ export function BrowseView({
               全部
             </button>
           )}
-          {!categoryFilterUnsupported && categories.map((category) => (
+          {!categoryFilterUnsupported && primaryCategories.map((category) => (
             <button
               key={category.id}
               type="button"
@@ -186,6 +192,24 @@ export function BrowseView({
               {category.name}
             </button>
           ))}
+        </div>
+        {/* Sources often list dozens of narrow categories (NBA, 爽文短剧…). They get a quieter second
+            row instead of pushing the main tabs off screen, the way Netflix keeps genres below its tabs. */}
+        {moreCategories.length > 0 && (
+          <div className="category-sub-row" data-testid="category-more">
+            {moreCategories.map((category) => (
+              <button
+                key={category.id}
+                type="button"
+                className={`category-chip${selectedCategoryId === category.id ? ' active' : ''}`}
+                onClick={() => onSelectCategory(category.id)}
+                data-testid={`category-${category.id}`}
+              >
+                {category.name}
+              </button>
+            ))}
+          </div>
+        )}
         </div>
       )}
       {!isSearch && categoryFilterUnsupported && (

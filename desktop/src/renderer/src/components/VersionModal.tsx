@@ -1,4 +1,5 @@
 import { useEffect, type JSX } from 'react'
+import { Icon } from './Icon'
 import { RELEASE_NOTES, type ReleaseNotes } from '../../../shared/releaseNotes'
 
 interface VersionModalProps {
@@ -35,8 +36,15 @@ export function VersionModal({ version, onClose }: VersionModalProps): JSX.Eleme
       >
         <div className="modal-head">
           <h2 id="version-title">版本与更新说明</h2>
-          <button type="button" className="btn small ghost" onClick={onClose} data-testid="version-close">
-            关闭
+          <button
+            type="button"
+            className="modal-close"
+            onClick={onClose}
+            aria-label="关闭"
+            title="关闭（Esc）"
+            data-testid="version-close"
+          >
+            <Icon name="close" size={15} />
           </button>
         </div>
         <div className="modal-subtitle-row">

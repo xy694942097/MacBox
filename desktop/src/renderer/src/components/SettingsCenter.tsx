@@ -24,6 +24,8 @@ import {
 import { toErrorMessage } from '../utils'
 import { CloudLoginPanel } from './CloudLoginModal'
 import { ConfigPanel } from './ConfigModal'
+import { ConfirmButton } from './ConfirmButton'
+import { Icon } from './Icon'
 
 const api = window.macbox
 
@@ -269,10 +271,18 @@ function PlaybackSettings({ preferences, onUpdate }: PlaybackSettingsProps): JSX
           placeholder={'https://example.com\nhttp://192.168.1.7:9321'}
           value={serversDraft}
           onChange={(event) => setServersDraft(event.target.value)}
+          onBlur={commitServers}
           data-testid="settings-danmaku-servers"
         />
         <div className="settings-inline">
-          <button type="button" className="btn small" onClick={commitServers} data-testid="settings-danmaku-servers-save">
+          <button
+            type="button"
+            className="btn small"
+            onClick={commitServers}
+            disabled={serversDraft === preferences.danmakuServers.join('\n')}
+            title="改动在离开输入框时也会自动保存"
+            data-testid="settings-danmaku-servers-save"
+          >
             保存
           </button>
           {serversError && (
@@ -351,15 +361,14 @@ function HistorySettings({
             {searchCount} 条关键词
           </span>
         </div>
-        <button
-          type="button"
+        <ConfirmButton
+          label="清空"
+          confirmLabel="确认清空"
           className="btn small"
           disabled={busy !== null || searchCount === 0}
-          onClick={() => void run('search', onClearSearchHistory, '已清空搜索历史')}
-          data-testid="settings-clear-search-history"
-        >
-          清空
-        </button>
+          onConfirm={() => void run('search', onClearSearchHistory, '已清空搜索历史')}
+          testId="settings-clear-search-history"
+        />
       </div>
 
       <div className="settings-row">
@@ -369,15 +378,14 @@ function HistorySettings({
             {playbackCount} 条进度
           </span>
         </div>
-        <button
-          type="button"
+        <ConfirmButton
+          label="清空"
+          confirmLabel="确认清空"
           className="btn small"
           disabled={busy !== null || playbackCount === 0}
-          onClick={() => void run('playback', onClearPlaybackHistory, '已清空播放记录')}
-          data-testid="settings-clear-playback-history"
-        >
-          清空
-        </button>
+          onConfirm={() => void run('playback', onClearPlaybackHistory, '已清空播放记录')}
+          testId="settings-clear-playback-history"
+        />
       </div>
 
       <div className="settings-note">
@@ -455,15 +463,14 @@ function CacheSettings(): JSX.Element {
               <span className="settings-row-title">清理缓存</span>
               <span className="settings-row-meta">只删除本机缓存的元数据与封面，不影响配置与记录</span>
             </div>
-            <button
-              type="button"
+            <ConfirmButton
+              label={busy ? '清理中…' : '清理'}
+              confirmLabel="确认清理"
               className="btn small"
               disabled={busy}
-              onClick={() => void clear()}
-              data-testid="settings-clear-cache"
-            >
-              {busy ? '清理中…' : '清理'}
-            </button>
+              onConfirm={() => void clear()}
+              testId="settings-clear-cache"
+            />
           </div>
         </>
       )}
@@ -604,11 +611,13 @@ export function SettingsCenter({
             <h2 id="settings-center-title">{settingsCategoryLabel(activeCategory)}</h2>
             <button
               type="button"
-              className="btn small ghost"
+              className="modal-close"
               onClick={onClose}
+              aria-label="关闭设置"
+              title="关闭（Esc）"
               data-testid="settings-close"
             >
-              关闭
+              <Icon name="close" size={15} />
             </button>
           </header>
 

@@ -691,8 +691,7 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
-.repo-hidden-note,
-.repo-collapsed-note {
+.repo-hidden-note {
   color: var(--text-tertiary);
   font-size: 10.5px;
   padding: 3px 8px 6px 31px;
@@ -1994,6 +1993,53 @@ button:disabled {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Category tabs: main tabs on top, narrow source categories in a quieter row below. */
+.category-block {
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.category-block .category-row {
+  margin-bottom: 0;
+  border-bottom: none;
+}
+
+.category-sub-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 0 0 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.category-sub-row::-webkit-scrollbar {
+  display: none;
+}
+
+.category-chip {
+  flex: none;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.category-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+
+.category-chip.active {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
 .category-row::-webkit-scrollbar {
   display: none;
 }
@@ -2374,6 +2420,25 @@ button:disabled {
   font-size: 11.5px;
   margin-bottom: 0;
   padding: 0 2px;
+}
+
+.detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 18px 0 4px;
+}
+
+.detail-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 22px;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .detail-content {
@@ -3219,6 +3284,7 @@ input[type='range'].danmaku-panel-slider:hover::-webkit-slider-thumb {
   font-weight: 600;
 }
 
+.modal-close,
 .player-popover-close,
 .episode-drawer-close {
   display: inline-flex;
@@ -3234,6 +3300,7 @@ input[type='range'].danmaku-panel-slider:hover::-webkit-slider-thumb {
   cursor: pointer;
 }
 
+.modal-close:hover,
 .player-popover-close:hover,
 .episode-drawer-close:hover {
   background: var(--surface-hover);
@@ -4667,4 +4734,178 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Destructive actions read as red; the confirming state is unmistakable. */
+.btn.danger,
+.text-danger.danger {
+  color: var(--danger);
+}
+
+.btn.danger.confirm,
+.text-danger.danger.confirm {
+  color: var(--surface-app);
+  background-color: var(--danger);
+  border-color: var(--danger);
+}
+
+.text-danger:disabled {
+  color: inherit;
+  opacity: 0.5;
+}
+
+/* Search box in the top bar: the magnifier is the submit button. */
+.search-submit-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.search-submit-icon:hover:not(:disabled) {
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
+}
+
+.search-submit-icon:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Sidebar filter box with its funnel toggle inside. */
+.filter-field {
+  position: relative;
+}
+
+.filter-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.filter-toggle:hover,
+.filter-toggle.active {
+  color: var(--accent-text);
+  background-color: var(--accent-dim);
+}
+
+.filter-field input {
+  padding-right: 30px;
+}
+
+.sidebar-filters {
+  display: grid;
+  gap: 8px;
+}
+
+
+/* Cloud login is one quiet icon in the top bar. */
+.cloud-login-trigger {
+  position: relative;
+}
+
+.cloud-login-trigger .cloud-login-dot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 6px;
+  height: 6px;
+}
+
+/* While a video plays it gets the whole window. The player header takes the place of the top bar,
+   including the room macOS traffic lights need. */
+.app-shell.view-player:not(.player-no-chrome) .player-head {
+  display: none;
+}
+
+.app-shell.view-player.player-no-chrome .player-head {
+  -webkit-app-region: drag;
+  padding-top: 16px;
+  margin-bottom: 8px;
+}
+
+.app-shell.view-player.player-no-chrome .player-head button {
+  -webkit-app-region: no-drag;
+}
+
+:root[data-platform='darwin'] .app-shell.view-player.player-no-chrome .player-head {
+  padding-top: 42px;
+}
+
+.player-chrome-toggle {
+  margin-left: auto;
+}
+
+/* One quiet line under the player; the details open on request. */
+.player-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.player-foot-toggle {
+  margin-left: auto;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.player-foot-toggle:hover,
+.player-foot-toggle.active {
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+  background-color: var(--surface-hover);
+}
+
+.player-foot-panels {
+  display: grid;
+  gap: 12px;
+}
+
+.player-foot-panels[data-open='false'] {
+  display: none;
+}
+
+.player-foot-panels details > summary {
+  display: none;
+}
+
+.player-foot-panels .player-tech,
+.player-foot-panels .player-diagnostics {
+  margin-top: 0;
+}
+
+/* Without the sidebar the player spans the full window width, so a 16:9 stage
+   would grow taller than the window. Cap its width so the whole video, with the
+   title row above and the info row below, fits on the first screen. */
+.app-shell.view-player.player-no-chrome .player-view {
+  max-width: min(1280px, calc((100vh - 170px) * 16 / 9));
 }

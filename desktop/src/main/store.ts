@@ -235,11 +235,11 @@ export class StateStore {
           await fs.copyFile(sourceFile, backup)
           this.stateWarning = path.basename(sourceFile) === 'state.json'
             ? `旧版状态无法迁移，已保留备份（${path.basename(backup)}）`
-            : `状态文件损坏，已恢复预置仓并保留备份（${path.basename(backup)}）`
+            : `状态文件损坏，已恢复预置配置并保留备份（${path.basename(backup)}）`
         } catch {
           this.stateWarning = path.basename(sourceFile) === 'state.json'
             ? '旧版状态无法迁移，原文件保持不变'
-            : '状态文件损坏，已恢复预置仓'
+            : '状态文件损坏，已恢复预置配置'
         }
         console.error('[macbox] persisted state was unreadable; reset to defaults')
       }
@@ -687,7 +687,7 @@ export class StateStore {
   async removeConfig(configId: string): Promise<void> {
     const config = this.state.configs.find((item) => item.id === configId)
     if (!config) throw new Error('配置不存在')
-    if (config.kind === 'preset') throw new Error('预置仓不能删除，可在仓列表中查看状态')
+    if (config.kind === 'preset') throw new Error('预置配置不能删除，可在配置管理中查看状态')
     const previousWarehouseId = this.warehouseIdForSiteId(this.state.selectedSiteId)
     const ids = collectConfigTreeIds(this.state.configs, configId)
     const removedSiteIds = new Set<string>()

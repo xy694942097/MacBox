@@ -166,6 +166,12 @@ async function waitForBootstrap(page, predicate, description, timeout = 20_000) 
   throw new Error(`timed out waiting for bootstrap: ${description}; last=${JSON.stringify(last?.preferences ?? last)}`)
 }
 
+// The sidebar hides its filter and sort chips behind one toggle; open it only when it is closed.
+async function showSidebarFilters(target) {
+  const toggle = target.locator('[data-testid="site-filter-toggle"]')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+}
+
 function siteByName(bootstrap, name) {
   return bootstrap.sites.find((site) => site.name === name)
 }
@@ -291,6 +297,7 @@ async function main() {
       'single site hidden'
     )
     assert(boot.selectedSiteId === siteByName(boot, '子站一 CMS A').id, 'hiding selected site should advance selection')
+    await showSidebarFilters(page)
     await page.click('[data-testid="site-filter-hidden"]')
     boot = await waitForBootstrap(page, (b) => b.preferences.siteFilterMode === 'hidden', 'hidden filter active')
     await page.waitForSelector('[data-testid="site-restore-single_ok"]')
@@ -302,6 +309,7 @@ async function main() {
     )
 
     // Back to all; hide local unsupported site and leave hidden across restart.
+    await showSidebarFilters(page)
     await page.click('[data-testid="site-filter-all"]')
     boot = await waitForBootstrap(page, (b) => b.preferences.siteFilterMode === 'all', 'all filter active')
     const localBad = siteByName(boot, '本地不支持站点')
@@ -314,6 +322,7 @@ async function main() {
     )
 
     // Manual reorder in child-one: move A down so B is first.
+    await showSidebarFilters(page)
     await page.click('[data-testid="site-sort-manual"]')
     boot = await waitForBootstrap(page, (b) => b.preferences.sortMode === 'manual', 'manual sort active')
     const childOneA = siteByName(boot, '子站一 CMS A')
@@ -351,7 +360,11 @@ async function main() {
       (b) => b.preferences.collapsedRepoIds.includes(childOne.id),
       'child-one collapsed'
     )
-    await page.waitForSelector(`[data-testid="repo-collapsed-${childOne.id}"]`)
+    await page.waitForFunction(
+      (id) =>
+        document.querySelector(`[data-testid="repo-collapse-${id}"]`)?.getAttribute('aria-expanded') === 'false',
+      childOne.id
+    )
 
     // Hide child-two repository; verify hidden restore row, then leave hidden for restart.
     await page.click(`[data-testid="repo-hide-${childTwo.id}"]`)
@@ -360,6 +373,7 @@ async function main() {
       (b) => b.preferences.hiddenRepoIds.includes(childTwo.id),
       'child-two repo hidden'
     )
+    await showSidebarFilters(page)
     await page.click('[data-testid="site-filter-hidden"]')
     await waitForBootstrap(page, (b) => b.preferences.siteFilterMode === 'hidden', 'hidden filter for repo')
     await page.waitForSelector(`[data-testid="repo-restore-${childTwo.id}"]`)
@@ -370,6 +384,7 @@ async function main() {
       (b) => !b.preferences.hiddenRepoIds.includes(childTwo.id),
       'child-two repo restored'
     )
+    await showSidebarFilters(page)
     await page.click('[data-testid="site-filter-all"]')
     await waitForBootstrap(page, (b) => b.preferences.siteFilterMode === 'all', 'all filter again')
     await page.click(`[data-testid="repo-hide-${childTwo.id}"]`)
@@ -467,7 +482,11 @@ async function main() {
     // Hidden repo/site/collapsed state reflected in UI.
     assert((await page2.locator(`[data-testid="repo-group-${childTwo2.id}"]`).count()) === 0, 'hidden repo should not render in all view')
     assert((await page2.locator('[data-testid="site-local_bad"]').count()) === 0, 'hidden site should not render in all view')
-    await page2.waitForSelector(`[data-testid="repo-collapsed-${childOne2.id}"]`)
+    await page2.waitForFunction(
+      (id) =>
+        document.querySelector(`[data-testid="repo-collapse-${id}"]`)?.getAttribute('aria-expanded') === 'false',
+      childOne2.id
+    )
 
     evidence.steps.afterRestart = {
       configCount: boot.configs.length,
@@ -541,6 +560,7 @@ async function main() {
     await page2.click('[data-testid="settings-close"]')
 
     // Restore hidden repo from UI after restart.
+    await showSidebarFilters(page2)
     await page2.click('[data-testid="site-filter-hidden"]')
     await waitForBootstrap(page2, (b) => b.preferences.siteFilterMode === 'hidden', 'hidden filter after restart')
     await page2.click(`[data-testid="repo-restore-${childTwo2.id}"]`)

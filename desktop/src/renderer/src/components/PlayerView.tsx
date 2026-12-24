@@ -57,6 +57,9 @@ interface PlayerViewProps {
   onUpdatePlaybackPreferences: (patch: PlaybackPreferencesPatch) => void
   onBack: () => void
   onNavigate: (sourceIndex: number, episodeIndex: number) => void
+  /** Whether the sidebar and top bar are shown around the player. */
+  appChromeVisible: boolean
+  onToggleAppChrome: () => void
 }
 
 type PlayerOverlay = 'none' | 'danmaku' | 'episodes' | 'shortcuts'
@@ -145,7 +148,9 @@ export function PlayerView({
   onSaveProgress,
   onUpdatePlaybackPreferences,
   onBack,
-  onNavigate
+  onNavigate,
+  appChromeVisible,
+  onToggleAppChrome
 }: PlayerViewProps): JSX.Element {
   const engineRef = useRef<Html5PlaybackEngine | null>(null)
   if (!engineRef.current) engineRef.current = new Html5PlaybackEngine()
@@ -173,6 +178,8 @@ export function PlayerView({
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const [hud, setHud] = useState<'play' | 'pause' | null>(null)
+  // Playback details and the diagnostic log are for troubleshooting, so they stay closed until asked for.
+  const [infoOpen, setInfoOpen] = useState(false)
   const [danmakuResult, setDanmakuResult] = useState<DanmakuResult | null>(null)
   const [danmakuStatus, setDanmakuStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [danmakuError, setDanmakuError] = useState<string | undefined>()
@@ -1021,6 +1028,17 @@ export function PlayerView({
         <div className="player-head-copy">
           <h1 className="player-head-title">{detail.summary.name}</h1>
         </div>
+        <button
+          type="button"
+          className="icon-button player-chrome-toggle"
+          onClick={onToggleAppChrome}
+          title={appChromeVisible ? '收起侧栏，让视频占满窗口' : '显示侧栏'}
+          aria-label={appChromeVisible ? '收起侧栏' : '显示侧栏'}
+          aria-pressed={appChromeVisible}
+          data-testid="player-chrome-toggle"
+        >
+          <Icon name={appChromeVisible ? 'collapse' : 'expand'} />
+        </button>
       </div>
 
       {isHuya && errorText && (
@@ -1400,100 +1418,113 @@ export function PlayerView({
         </div>
       </div>
 
-      <div className="player-below">
-          <details className="player-tech">
-            <summary>
-              <span className="player-tech-heading">
-                <span>播放信息与技术细节</span>
-                <span className={`format-badge${format.kind === 'unsupported' ? ' bad' : ''}`}>
-                  {isWogg && !resolvedInfo
-                    ? resolving
-                      ? '云盘解析中'
-                      : '云盘'
-                    : mediaFormatBadge(format)}
-                  {format.kind === 'unsupported' && (resolvedInfo || !isWogg)
-                    ? ` · ${format.reason}`
-                    : ''}
-                </span>
-                {resolvedInfo && (
-                  <span className="format-provider">
-                    {resolvedInfo.qualityLabel} · {PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider}
-                  </span>
-                )}
+      <div className="player-foot">
+        <span className={`format-badge${format.kind === 'unsupported' ? ' bad' : ''}`}>
+          {isWogg && !resolvedInfo
+            ? resolving
+              ? '云盘解析中'
+              : '云盘'
+            : mediaFormatBadge(format)}
+          {format.kind === 'unsupported' && (resolvedInfo || !isWogg)
+            ? ` · ${format.reason}`
+            : ''}
+        </span>
+        {resolvedInfo && (
+          <span className="format-provider">
+            {resolvedInfo.qualityLabel} · {PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider}
+          </span>
+        )}
+        <button
+          type="button"
+          className={`player-foot-toggle${infoOpen ? ' active' : ''}`}
+          onClick={() => setInfoOpen((open) => !open)}
+          aria-expanded={infoOpen}
+          title="播放地址、线路与诊断日志"
+          data-testid="player-info-toggle"
+        >
+          播放信息
+        </button>
+      </div>
+
+      <div className="player-foot-panels" data-open={infoOpen ? 'true' : 'false'}>
+        <details className="player-tech" open>
+          <summary>
+            <span className="player-tech-heading">
+              <span>播放信息与技术细节</span>
+            </span>
+          </summary>
+          <div className="player-tech-body">
+            <div className="player-info-row">
+              <span className="player-info-label">播放地址</span>
+              {isWogg || isHuya ? (
+                <div className="player-url">
+                  {resolvedInfo
+                    ? `${PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider} · 临时地址已隐藏`
+                    : resolving
+                      ? '正在解析播放地址…'
+                      : '尚未解析'}
+                </div>
+              ) : (
+                <div className="player-url">{episode.rawURL || '（空）'}</div>
+              )}
+            </div>
+            <div className="player-info-row">
+              <span className="player-info-label">当前线路 / 选集</span>
+              <span className="player-tech-value">
+                {source.name} · {episode.title}
               </span>
-            </summary>
-            <div className="player-tech-body">
-              <div className="player-info-row">
-                <span className="player-info-label">播放地址</span>
-                {isWogg || isHuya ? (
-                  <div className="player-url">
-                    {resolvedInfo
-                      ? `${PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider} · 临时地址已隐藏`
-                      : resolving
-                        ? '正在解析播放地址…'
-                        : '尚未解析'}
-                  </div>
-                ) : (
-                  <div className="player-url">{episode.rawURL || '（空）'}</div>
-                )}
-              </div>
-              <div className="player-info-row">
-                <span className="player-info-label">当前线路 / 选集</span>
-                <span className="player-tech-value">
-                  {source.name} · {episode.title}
-                </span>
-              </div>
-              <div className="engine-note" data-testid="engine-note">
-                <strong>引擎：</strong>
-                {engineCaps.label}
-                <div className="engine-note-body">
-                  <div>{engineCaps.notes.join('；')}</div>
-                  <div style={{ marginTop: 4 }}>
-                    <strong>{PLANNED_MPV_CAPABILITIES.label}：</strong>
-                    {PLANNED_MPV_CAPABILITIES.unavailableReason}
-                  </div>
+            </div>
+            <div className="engine-note" data-testid="engine-note">
+              <strong>引擎：</strong>
+              {engineCaps.label}
+              <div className="engine-note-body">
+                <div>{engineCaps.notes.join('；')}</div>
+                <div style={{ marginTop: 4 }}>
+                  <strong>{PLANNED_MPV_CAPABILITIES.label}：</strong>
+                  {PLANNED_MPV_CAPABILITIES.unavailableReason}
                 </div>
               </div>
             </div>
-          </details>
-      </div>
+          </div>
+        </details>
 
-      <details className="player-diagnostics" data-testid="player-diagnostics">
-        <summary>
-          <span>诊断日志</span>
-          <span className="player-diagnostics-count">{debugLog.length}</span>
-        </summary>
-        <div className="player-diagnostics-body">
-          <div className="player-diagnostics-summary">
-            <span>实际解码：{videoDimensions.width > 0 ? `${videoDimensions.width}×${videoDimensions.height}` : '等待元数据'}</span>
-            <span>位置：{formatTime(snapshot.currentTime)} / {formatTime(snapshot.duration)}</span>
-            <button type="button" className="btn small ghost" onClick={() => setDebugLog([])}>清空</button>
-          </div>
-          {resolvedInfo?.temporaryPlayback && (
-            <div
-              className="player-diagnostics-copy"
-              data-testid="temporary-playback"
-              data-session-id={resolvedInfo.temporaryPlayback.sessionID}
-              data-provider={resolvedInfo.temporaryPlayback.provider}
-              data-temp-file-id={resolvedInfo.temporaryPlayback.fileID}
-              data-file-name={resolvedInfo.temporaryPlayback.fileName}
-              data-parent-id={resolvedInfo.temporaryPlayback.parentID}
-              data-file-size={resolvedInfo.temporaryPlayback.size}
-            >
-              临时副本：{resolvedInfo.temporaryPlayback.fileName} · {formatFileSize(resolvedInfo.temporaryPlayback.size)} · {resolvedInfo.temporaryPlayback.fileID}
-              {cleaningTemporary ? ' · 正在清理' : ''}
+        <details className="player-diagnostics" open data-testid="player-diagnostics">
+          <summary>
+            <span>诊断日志</span>
+            <span className="player-diagnostics-count">{debugLog.length}</span>
+          </summary>
+          <div className="player-diagnostics-body">
+            <div className="player-diagnostics-summary">
+              <span>实际解码：{videoDimensions.width > 0 ? `${videoDimensions.width}×${videoDimensions.height}` : '等待元数据'}</span>
+              <span>位置：{formatTime(snapshot.currentTime)} / {formatTime(snapshot.duration)}</span>
+              <button type="button" className="btn small ghost" onClick={() => setDebugLog([])}>清空</button>
             </div>
-          )}
-          <div className="player-diagnostics-log" data-testid="player-diagnostics-log">
-            {debugLog.length === 0 ? <div className="player-diagnostics-empty">暂无日志</div> : debugLog.map((entry) => (
-              <div className="player-diagnostics-entry" key={entry.id}>
-                <time>{entry.time}</time>
-                <span>{entry.message}</span>
+            {resolvedInfo?.temporaryPlayback && (
+              <div
+                className="player-diagnostics-copy"
+                data-testid="temporary-playback"
+                data-session-id={resolvedInfo.temporaryPlayback.sessionID}
+                data-provider={resolvedInfo.temporaryPlayback.provider}
+                data-temp-file-id={resolvedInfo.temporaryPlayback.fileID}
+                data-file-name={resolvedInfo.temporaryPlayback.fileName}
+                data-parent-id={resolvedInfo.temporaryPlayback.parentID}
+                data-file-size={resolvedInfo.temporaryPlayback.size}
+              >
+                临时副本：{resolvedInfo.temporaryPlayback.fileName} · {formatFileSize(resolvedInfo.temporaryPlayback.size)} · {resolvedInfo.temporaryPlayback.fileID}
+                {cleaningTemporary ? ' · 正在清理' : ''}
               </div>
-            ))}
+            )}
+            <div className="player-diagnostics-log" data-testid="player-diagnostics-log">
+              {debugLog.length === 0 ? <div className="player-diagnostics-empty">暂无日志</div> : debugLog.map((entry) => (
+                <div className="player-diagnostics-entry" key={entry.id}>
+                  <time>{entry.time}</time>
+                  <span>{entry.message}</span>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      </details>
+        </details>
+      </div>
     </div>
   )
 }

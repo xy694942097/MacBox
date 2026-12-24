@@ -19,7 +19,7 @@ export class SourceLocator {
 
   resolveSite(siteId: string): TVBoxSite {
     const found = this.store.findSite(siteId)
-    if (!found) throw new Error('源不存在或已失效，请刷新仓配置')
+    if (!found) throw new Error('源不存在或已失效，请刷新配置')
     return found.site
   }
 
