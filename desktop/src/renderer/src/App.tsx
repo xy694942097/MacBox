@@ -351,7 +351,7 @@ export default function App(): JSX.Element {
     isActive?: () => boolean
   ) => {
     await detailLoader.load(
-      { siteId: repositoryId, videoId: summary.id, resume, isActive },
+      { siteId: repositoryId, videoId: summary.id, videoName: summary.name, resume, isActive },
       {
         onStart: () => {
           setSelectedSummary(summary)

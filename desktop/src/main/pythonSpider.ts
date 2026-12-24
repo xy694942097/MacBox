@@ -19,6 +19,7 @@ import {
   parseCMSDetail,
   parseCMSList,
   redactSensitiveText,
+  resolveMediaURL,
   truncateMessage
 } from '../core'
 import {
@@ -148,7 +149,29 @@ interface ProtocolMessage {
  */
 const BENIGN_PLAYBACK_HEADER = /^(?:accept-charset|accept-encoding|connection|content-length|dnt|host|keep-alive|priority|purpose|range|sec-[a-z-]+|te|trailer|transfer-encoding|upgrade|upgrade-insecure-requests|x-requested-with)$/i
 
-function withoutBenignPlaybackHeaders(raw: string): string {
+/** Some players return [quality, URL, quality, URL, ...]. Only the selected
+ * URL may reach the sniffer or player. Never probe alternatives over HTTP. */
+function selectQuality(urls: unknown[], record: Record<string, unknown>): string {
+  // Bound synchronous URL parsing on Electron's main thread.
+  if (urls.length > 128) throw new Error('Python Spider 清晰度选项超过 64 组')
+  const prefix = typeof record.playUrl === 'string' ? record.playUrl : ''
+  const web = Number(record.parse) === 1 || Number(record.jx) === 1
+  for (let i = 1; i < urls.length; i += 2) {
+    const candidate = urls[i]
+    if (typeof candidate !== 'string' || !candidate.trim()) continue
+    const target = prefix + candidate.trim()
+    try {
+      assertSpiderHttpURL(target)
+      if (web || resolveMediaURL(target).ok) return candidate.trim()
+    } catch {
+      // A malformed or private address cannot be used for this quality.
+    }
+  }
+  if (typeof record.play_url === 'string' && record.play_url.trim()) return record.play_url
+  throw new Error('Python Spider 没有返回可用的清晰度播放地址')
+}
+
+function normalizePythonPlayback(raw: string): string {
   let value: unknown
   try {
     value = JSON.parse(raw)
@@ -157,6 +180,7 @@ function withoutBenignPlaybackHeaders(raw: string): string {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return raw
   const record = value as Record<string, unknown>
+  if (Array.isArray(record.url)) record.url = selectQuality(record.url, record)
   for (const field of ['header', 'headers'] as const) {
     const headers = record[field]
     if (typeof headers === 'string') {
@@ -418,9 +442,14 @@ export class PythonSpiderService {
     return parseSpiderList(raw, target.configURL)
   }
 
-  async detail(target: PythonSpiderTarget, videoId: string, signal?: AbortSignal): Promise<CMSVideoDetail> {
+  async detail(
+    target: PythonSpiderTarget,
+    videoId: string,
+    signal?: AbortSignal,
+    videoName?: string
+  ): Promise<CMSVideoDetail> {
     const raw = await this.invoke(target, 'detail', { videoId }, signal)
-    return parseCMSDetail(raw, target.configURL)
+    return parseCMSDetail(raw, target.configURL, videoName ? { id: videoId, name: videoName } : undefined)
   }
 
   async play(
@@ -432,7 +461,7 @@ export class PythonSpiderService {
   ): Promise<JSSpiderPlayback> {
     void videoId // Reserved for adapters whose play method also needs the detail ID.
     const raw = await this.invoke(target, 'play', { flag, episodeURL }, signal)
-    return resolveSpiderPlaybackResult(withoutBenignPlaybackHeaders(raw), this.sniffer)
+    return resolveSpiderPlaybackResult(normalizePythonPlayback(raw), this.sniffer)
   }
 
   /** Public for sanitized fixture tests; production callers use model methods above. */
@@ -692,6 +721,9 @@ export class PythonSpiderService {
             const next = assertSpiderHttpURL(new URL(location, current).toString())
             if (next.origin !== current.origin) {
               headers = Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(cookie|authorization)$/i.test(name)))
+            } else if (next.pathname !== current.pathname) {
+              // The helper scoped its Cookie header to the original path.
+              headers = Object.fromEntries(Object.entries(headers).filter(([name]) => !/^cookie$/i.test(name)))
             }
             if ((response.status === 301 || response.status === 302 || response.status === 303) && method === 'POST') {
               method = 'GET'

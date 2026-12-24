@@ -55,7 +55,9 @@ def call(instance, operation, args):
     if operation == 'categories':
         method, call_args = instance.homeContent, (True,)
     elif operation == 'homeVod':
-        method, call_args = instance.homeVideoContent, ()
+        method, call_args = getattr(instance, 'homeVideoContent', None), ()
+        if method is None:
+            return {'list': []}
     elif operation == 'videos':
         extend = args.get('extend')
         method = instance.categoryContent
@@ -70,6 +72,8 @@ def call(instance, operation, args):
     else:
         raise SpiderProtocolError('不允许调用未知 Python Spider 方法 %s' % operation)
     result = method(*call_args)
+    if operation == 'homeVod' and result == {}:
+        return {'list': []}
     if not isinstance(result, (dict, list)):
         raise SpiderProtocolError('%s() 必须返回 dict 或 list' % method.__name__)
     return result

@@ -3,9 +3,7 @@ import type { PlaybackHistoryEntry } from '../../core/playbackHistory'
 import type { CMSDetailQuery } from '../../shared/ipc'
 import { toErrorMessage } from './utils'
 
-interface DetailLoadOptions {
-  siteId: string
-  videoId: string
+interface DetailLoadOptions extends CMSDetailQuery {
   resume?: PlaybackHistoryEntry
   isActive?: () => boolean
 }
@@ -40,7 +38,8 @@ export class ResourceDetailLoader {
     const isCurrent = () => request === this.latestRequest && (options.isActive?.() ?? true)
     callbacks.onStart()
     try {
-      const detail = await this.fetchDetail({ siteId: options.siteId, videoId: options.videoId })
+      const { siteId, videoId, videoName } = options
+      const detail = await this.fetchDetail({ siteId, videoId, videoName })
       if (!isCurrent()) return
       if (options.resume) validateResumeTarget(detail, options.resume)
       callbacks.onSuccess(detail)

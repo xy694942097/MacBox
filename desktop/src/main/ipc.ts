@@ -454,7 +454,8 @@ export function registerIpcHandlers(
     const record = query as Record<string, unknown>
     return sourceGateway.detail({
       siteId: requireString(record.siteId, '源 ID', 1024),
-      videoId: record.videoId
+      videoId: record.videoId,
+      videoName: typeof record.videoName === 'string' ? record.videoName.trim().slice(0, 512) : undefined
     })
   })
 

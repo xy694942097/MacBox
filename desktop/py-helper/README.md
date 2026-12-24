@@ -100,7 +100,13 @@ One model operation is one short-lived helper process:
    `Content-Length`; hop-by-hop headers (`Connection`, `Keep-Alive`, `Upgrade`,
    `Transfer-Encoding`, `Proxy-*`, ...) are dropped, and `Accept-Encoding` is
    replaced with `gzip, deflate`. `proxies=`, `cookies=` and `auth=` arguments
-   are ignored. The host also enforces the deadline, the request and size limits
+   are ignored. A `Session` has a temporary `cookies` jar with `set`, `get`,
+   `get_dict` and `clear`. Only values set by that script in that session
+   are available, up to 32 entries. They are scoped to the exact host
+   (the session's first host if unspecified), path and `secure` flag.
+   No browser cookies or response `Set-Cookie` headers are imported.
+   Redirects to a different path also drop the cookie header.
+   The host also enforces the deadline, the request and size limits
    and the memory watchdog.
 
    In the app the client is Chromium's own network stack
@@ -133,6 +139,13 @@ configuration reaches the script as compact JSON. Results are the usual
 `{"list": [{... "vod_play_from", "vod_play_url"}]}` shapes and are parsed by the
 same catalog/detail code as every other source. Episode URLs stay opaque and
 are resolved one at a time by the playback resolver.
+
+Missing `homeVideoContent`, `{}` and empty home lists open the first available
+category. An unnamed detail can reuse the selected card or history title only
+for the same video ID. If `playerContent` returns `url` as alternating
+quality labels and URLs (up to 64 pairs), the first acceptable address in
+source order is selected locally. Only that address enters normal playback
+resolution. MacBox does not probe or retry the other qualities.
 
 ## Compatibility layer
 

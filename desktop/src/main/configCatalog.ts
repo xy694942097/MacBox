@@ -99,9 +99,10 @@ export function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string 
     raw.kind === 'preset' || raw.kind === 'local' || raw.kind === 'remote' ? raw.kind : 'remote'
   const role: StoredConfig['role'] = raw.role === 'repository' ? 'repository' : 'config'
   const sites = Array.isArray(raw.sites) ? cloneSiteArray(raw.sites as TVBoxSite[]) : []
-  // Reclassify older type=3 records and recover inherited root spider data.
+  // Older imports dropped object-valued Python ext, even on already classified sites.
   let reparsedSites: TVBoxSite[] | undefined
-  if (sites.some((site) => site.type === '3') && typeof raw.rawContent === 'string' && raw.rawContent !== '') {
+  const needsReparse = sites.some((site) => site.type === '3' || site.compatibility.kind === 'pythonSpider')
+  if (needsReparse && typeof raw.rawContent === 'string' && raw.rawContent !== '') {
     try {
       reparsedSites = parseTVBoxConfigText(raw.rawContent).sites
     } catch {
@@ -109,14 +110,19 @@ export function normalizeStoredConfig(raw: Partial<StoredConfig> & { id: string 
     }
   }
   sites.forEach((site, index) => {
+    const candidate = reparsedSites?.[index]
+    const reparsed = candidate?.key === site.key && candidate?.api === site.api ? candidate : undefined
     if (site.type === '3' && (site.compatibility.kind === 'unsupported' || site.compatibility.kind === 'huyaLive')) {
-      const reparsed = reparsedSites?.[index]
-      if (reparsed && reparsed.key === site.key && reparsed.api === site.api) {
+      if (reparsed) {
         site.compatibility = reparsed.compatibility
         site.spider = reparsed.spider
       } else {
         site.compatibility = classifySite(site.key, site.type, site.api, site.jar, site.ext, site.spider)
       }
+    }
+    if (site.compatibility.kind === 'pythonSpider' && !site.ext &&
+        reparsed?.compatibility.kind === 'pythonSpider' && reparsed.ext) {
+      site.ext = reparsed.ext
     }
   })
   const stored: StoredConfig = {
