@@ -28,6 +28,7 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
       '弹幕可按滚动、顶部、底部单独隐藏；弹幕设置和匹配收进播放器里的弹层。',
       '修复哔哩哔哩公开接口限流导致弹幕经常匹配失败的问题；可在设置里添加第三方弹幕接口。',
       '侧栏显示仓库和源的状态，悬停可看源类型说明。',
+      '新增内置源跨运行时真实播放测试集；首次启动的内置仓增加虎牙直播及 JS、Android、Python 代表源，Spider 仍需逐源启用。',
       '新增 Wogg 站点的首页与分类浏览。',
       '新增 Python Spider 和 Android/Java Spider 来源，Spider 在沙箱内运行。',
       '阿里云盘原画受限时自动创建临时副本播放，不再弹窗确认。',

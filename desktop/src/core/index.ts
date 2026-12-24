@@ -25,6 +25,7 @@ export * from './aliyunClient'
 export * from './ucClient'
 export * from './wogg'
 export * from './defaultSources'
+export * from './sourceTestMatrix'
 
 export * from './sourceCapabilities'
 export * from './sourceLibrary'

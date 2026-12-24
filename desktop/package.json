@@ -37,7 +37,8 @@
     "verify:danmaku": "npm run build && node scripts/verify-danmaku.mjs",
     "verify:danmaku-sources": "npm run build && node scripts/verify-danmaku-sources.mjs",
     "verify:wogg-aliyun": "npm run build && node scripts/verify-wogg-aliyun.mjs",
-    "verify:discovery": "npm run build && node scripts/verify-source-discovery.mjs"
+    "verify:discovery": "npm run build && node scripts/verify-source-discovery.mjs",
+    "verify:source-matrix": "npm run build:csp && npm run build:py && npm run build && node scripts/source-audit-runner.mjs --builtin-matrix"
   },
   "dependencies": {
     "@ffprobe-installer/ffprobe": "2.1.2",

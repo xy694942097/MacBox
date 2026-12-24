@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "cms-taopian-hls",
+      "sourceKey": "taopian",
+      "kind": "appleCMSJSON",
+      "selection": { "origin": "search", "keywords": ["流浪地球"], "titleIncludes": "流浪地球" },
+      "search": "required",
+      "expectedFormats": ["m3u8"],
+      "content": "vod",
+      "requiresSpiderAuthorization": false
+    },
+    {
+      "id": "cms-huya-hls",
+      "sourceKey": "huya",
+      "kind": "appleCMSJSON",
+      "selection": { "origin": "browse", "keywords": ["斗罗大陆"] },
+      "search": "required",
+      "expectedFormats": ["m3u8"],
+      "content": "vod",
+      "requiresSpiderAuthorization": false
+    },
+    {
+      "id": "cms-360-hls",
+      "sourceKey": "360zy",
+      "kind": "appleCMSJSON",
+      "selection": { "origin": "search", "keywords": ["流浪地球"], "titleIncludes": "流浪地球" },
+      "search": "required",
+      "expectedFormats": ["m3u8"],
+      "content": "vod",
+      "requiresSpiderAuthorization": false
+    },
+    {
+      "id": "wogg-aliyun-public-preview",
+      "sourceKey": "wogg",
+      "kind": "woggCloud",
+      "selection": { "origin": "search", "keywords": ["不灭钻石"], "titleIncludes": "不灭钻石" },
+      "search": "required",
+      "expectedFormats": ["m3u8", "mp4"],
+      "content": "public-preview",
+      "requiresSpiderAuthorization": false
+    },
+    {
+      "id": "native-huya-live-hls",
+      "sourceKey": "huya-live",
+      "kind": "huyaLive",
+      "selection": { "origin": "browse", "keywords": [] },
+      "search": "skip",
+      "expectedFormats": ["m3u8"],
+      "content": "live",
+      "requiresSpiderAuthorization": false
+    },
+    {
+      "id": "js-tuxiaobei-mp4",
+      "sourceKey": "tuxiaobei-js",
+      "kind": "jsSpider",
+      "selection": { "origin": "browse", "keywords": ["小企鹅"] },
+      "search": "allow-empty",
+      "expectedFormats": ["mp4"],
+      "content": "vod",
+      "requiresSpiderAuthorization": true
+    },
+    {
+      "id": "android-dianyingmifeng-hls",
+      "sourceKey": "dianyingmifeng-android",
+      "kind": "androidSpider",
+      "selection": { "origin": "search", "keywords": ["吞噬星空"], "titleIncludes": "吞噬星空" },
+      "search": "required",
+      "expectedFormats": ["m3u8"],
+      "content": "vod",
+      "requiresSpiderAuthorization": true
+    },
+    {
+      "id": "python-fanqie-hls",
+      "sourceKey": "fanqie-python",
+      "kind": "pythonSpider",
+      "selection": { "origin": "browse", "keywords": ["流浪地球"] },
+      "search": "allow-empty",
+      "expectedFormats": ["m3u8"],
+      "content": "vod",
+      "requiresSpiderAuthorization": true
+    }
+  ]
+}

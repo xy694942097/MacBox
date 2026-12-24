@@ -1,6 +1,6 @@
 {
   "name": "内置",
-  "author": "MacBox · CMS 站点定义取自公开 TVBox 配置并经 2026-12-21 联机实测可用；Wogg 为公开网页云盘聚合入口（Cloudflare 访问校验可能返回 403，不绕过）",
+  "author": "MacBox · 公开 TVBox/CMS 元数据；Spider 默认停用，仅在逐源授权后通过隔离运行时使用",
   "sites": [
     {
       "key": "taopian",
@@ -33,6 +33,43 @@
       "api": "https://www.wogg.net/",
       "searchable": 1,
       "quickSearch": 1
+    },
+    {
+      "key": "huya-live",
+      "name": "虎牙直播",
+      "type": 3,
+      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/Lightconer/tvbox-ysc-config/main/output/libs/js/drpy2.min.js",
+      "ext": "https://gh-proxy.org/https://raw.githubusercontent.com/Lightconer/tvbox-ysc-config/main/output/libs/js/虎牙直播.js",
+      "searchable": 0,
+      "quickSearch": 0
+    },
+    {
+      "key": "tuxiaobei-js",
+      "name": "兔小贝（JS Spider）",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/ccnuzw/tvbox/73bac3cf36a3fd3411fdad94d0d8fa736a8fac08/lib/drpy2.min.js",
+      "ext": "https://raw.githubusercontent.com/ccnuzw/tvbox/73bac3cf36a3fd3411fdad94d0d8fa736a8fac08/js/%E5%85%94%E5%B0%8F%E8%B4%9D.js",
+      "searchable": 1,
+      "quickSearch": 0
+    },
+    {
+      "key": "dianyingmifeng-android",
+      "name": "电影蜜蜂（Android Spider）",
+      "type": 3,
+      "api": "csp_XBPQ",
+      "jar": "https://gh-proxy.com/raw.githubusercontent.com/yw88075/tvbox/main/HeChengChaXiu.jar",
+      "ext": "https://gh-proxy.com/raw.githubusercontent.com/yw88075/tvbox/main/XBPQ/%E7%94%B5%E5%BD%B1%E8%9C%9C%E8%9C%82.json",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "fanqie-python",
+      "name": "番茄动漫（Python Spider）",
+      "type": 3,
+      "api": "https://clun.top/py/fqdm.py",
+      "searchable": 1,
+      "quickSearch": 0
     }
   ]
 }

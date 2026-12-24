@@ -410,23 +410,35 @@ describe('TVBoxConfigDecoder', () => {
 })
 
 describe('preset default sources', () => {
-  it('ships real CMS JSON sites plus Wogg without any credentials', () => {
-    expect(DEFAULT_SOURCES_JSON.sites).toHaveLength(4)
+  it('ships representative public runtimes without credentials or automatic Spider authorization', () => {
+    expect(DEFAULT_SOURCES_JSON.sites).toHaveLength(8)
     expect(DEFAULT_SOURCES_JSON.sites.map((site) => site.name)).toEqual([
       '淘片采集',
       '虎牙采集',
       '360采集',
-      '玩偶哥哥'
+      '玩偶哥哥',
+      '虎牙直播',
+      '兔小贝（JS Spider）',
+      '电影蜜蜂（Android Spider）',
+      '番茄动漫（Python Spider）'
     ])
     const config = parseDefaultSources()
-    expect(config.sites).toHaveLength(4)
-    expect(
-      config.sites
-        .filter((site) => site.compatibility.kind !== 'woggCloud')
-        .every((site) => site.compatibility.kind === 'appleCMSJSON')
-    ).toBe(true)
-    expect(config.sites.filter((site) => site.compatibility.kind === 'woggCloud')).toHaveLength(1)
-    expect(config.sites.every((site) => site.searchable && site.quickSearch)).toBe(true)
+    expect(config.sites.map((site) => site.compatibility.kind)).toEqual([
+      'appleCMSJSON',
+      'appleCMSJSON',
+      'appleCMSJSON',
+      'woggCloud',
+      'huyaLive',
+      'jsSpider',
+      'androidSpider',
+      'pythonSpider'
+    ])
+    expect(config.sites.filter((site) => site.compatibility.kind === 'appleCMSJSON')).toHaveLength(3)
+    expect(config.sites.find((site) => site.key === 'dianyingmifeng-android')).toMatchObject({
+      api: 'csp_XBPQ',
+      jar: 'https://gh-proxy.com/raw.githubusercontent.com/yw88075/tvbox/main/HeChengChaXiu.jar'
+    })
+    expect(config.sites.find((site) => site.key === 'tuxiaobei-js')?.ext).toContain('73bac3cf36a3fd3411fdad94d0d8fa736a8fac08')
     expect(DEFAULT_SOURCES_RAW).toContain('taopianapi.com')
     expect(DEFAULT_SOURCES_RAW.toLowerCase()).not.toContain('cookie')
     expect(DEFAULT_SOURCES_RAW.toLowerCase()).not.toContain('token')
