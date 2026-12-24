@@ -161,10 +161,23 @@ function buildApp(stamp) {
   return { outputDir, newBuiltDir, asarSha: sha256(asar) }
 }
 
+async function copyInto(source, destination) {
+  const stat = await fs.stat(source)
+  if (stat.isDirectory()) {
+    await fs.mkdir(destination, { recursive: true })
+    for (const entry of await fs.readdir(source)) {
+      await copyInto(path.join(source, entry), path.join(destination, entry))
+    }
+  } else {
+    // copyFile overwrites in place without unlinking the destination.
+    await fs.copyFile(source, destination)
+  }
+}
+
 async function syncBuild(newBuiltDir, asarSha) {
   step('Replacing installed build')
   for (const entry of await fs.readdir(newBuiltDir)) {
-    await fs.cp(path.join(newBuiltDir, entry), path.join(builtDir, entry), { recursive: true, force: true })
+    await copyInto(path.join(newBuiltDir, entry), path.join(builtDir, entry))
   }
   if (!existsSync(builtAsar) || sha256(builtAsar) !== asarSha) {
     throw new Error(`Installed app.asar does not match the build (${asarSha}).`)
@@ -208,7 +221,7 @@ async function backupApp(stamp) {
 async function restoreApp(backupDir) {
   const backupResources = path.join(backupDir, 'win-unpacked', 'resources')
   if (existsSync(backupResources)) {
-    await fs.cp(backupResources, builtResources, { recursive: true, force: true })
+    await copyInto(backupResources, builtResources)
   }
   console.error(`Replacement failed; the previous resources were restored from ${backupDir}.`)
 }
