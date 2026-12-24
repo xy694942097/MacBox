@@ -21,6 +21,7 @@ import { DetailView } from './components/DetailView'
 import { PlayerView } from './components/PlayerView'
 import { SettingsCenter } from './components/SettingsCenter'
 import { Icon } from './components/Icon'
+import { ConfirmButton } from './components/ConfirmButton'
 import type { SettingsCategory } from '../../shared/settingsCenter'
 import { formatTime, toErrorMessage } from './utils'
 import { compatibilityBadgeText, requiresSpiderAuthorization } from '../../core/tvbox'
@@ -147,6 +148,8 @@ export default function App(): JSX.Element {
   const closeSettings = useCallback(() => setSettingsCategory(null), [])
 
   const [versionOpen, setVersionOpen] = useState(false)
+  // On the playback page the sidebar and top bar step aside; the player header can bring them back.
+  const [playerAppChrome, setPlayerAppChrome] = useState(false)
 
   // ⌘K / Ctrl+K focuses the library search field (IINA-style quick access).
   useEffect(() => {
@@ -330,6 +333,7 @@ export default function App(): JSX.Element {
           setDetailError(undefined)
           setDetailLoading(true)
           setPlayerState(null)
+          setPlayerAppChrome(false)
           setView('detail')
         },
         onSuccess: (result) => {
@@ -419,36 +423,49 @@ export default function App(): JSX.Element {
   const searchPlaceholder = !canSearch
     ? customSearchScope && searchSources.length > 0
       ? '请至少选择一个搜索源'
-      : '当前仓没有支持搜索的源'
+      : '当前配置没有支持搜索的源'
     : customSearchScope
       ? `在已选 ${scopedRepositoryCount} 个源中搜索`
-      : allSourcesSelected
-        ? `搜索当前仓 ${scopedRepositoryCount} 个源`
-        : `搜索 ${selectedSite?.name ?? '当前源'}`
+      : '搜索影片'
   const selectedDisplayName = allSourcesSelected ? '全部源' : selectedSite ? selectedSite.name : 'MacBox'
+  const cloudLoggedIn = Boolean(cloudAuthStatus?.quark.loggedIn || cloudAuthStatus?.aliyun.loggedIn)
+  const cloudLoginLabel = cloudAuthStatus?.quark.loggedIn && cloudAuthStatus?.aliyun.loggedIn
+    ? '夸克 / 阿里云盘已登录 · 打开云盘登录'
+    : cloudAuthStatus?.quark.loggedIn
+      ? '夸克已登录 · 打开云盘登录'
+      : cloudAuthStatus?.aliyun.loggedIn
+        ? '阿里云盘已登录 · 打开云盘登录'
+        : '云盘登录（官方扫码，凭证仅保存在系统安全存储）'
+  // In follow mode the scope button does not repeat the source name: the picker on its left already shows it.
   const searchScopeLabel = customSearchScope
     ? effectiveSourceIds.length > 0
       ? `${effectiveSourceIds.length} 个源`
       : '未选择'
     : allSourcesSelected
       ? '全部源'
-      : selectedSite?.name ?? '当前源'
+      : '跟随'
+
+  // While a video plays it gets the whole window (IINA / Infuse style); the player header can bring the chrome back.
+  const hideAppChrome = view === 'player' && !playerAppChrome
 
   return (
-    <div className="app-shell" data-testid="app-shell">
-      <Sidebar
-        bootstrap={bootstrap}
-        selectedSiteId={bootstrap.selectedSiteId}
-        onSelectSite={(id) => void handleSelectSite(id)}
-        onOpenSettings={openSettings}
-        onOpenVersion={() => setVersionOpen(true)}
-        onUpdatePreferences={(patch) => {
-          void handleUpdatePreferences(patch).catch(() => undefined)
-        }}
-        onSetSpiderEnabled={(id, enabled) => void handleSetSpiderEnabled(id, enabled)}
-      />
+    <div className={`app-shell view-${view}${hideAppChrome ? " player-no-chrome" : ""}`} data-testid="app-shell">
+      {!hideAppChrome && (
+        <Sidebar
+          bootstrap={bootstrap}
+          selectedSiteId={bootstrap.selectedSiteId}
+          onSelectSite={(id) => void handleSelectSite(id)}
+          onOpenSettings={openSettings}
+          onOpenVersion={() => setVersionOpen(true)}
+          onUpdatePreferences={(patch) => {
+            void handleUpdatePreferences(patch).catch(() => undefined)
+          }}
+          onSetSpiderEnabled={(id, enabled) => void handleSetSpiderEnabled(id, enabled)}
+        />
+      )}
 
       <main className={`main view-${view}`}>
+        {!hideAppChrome && (
         <header className="topbar">
           <form
             className="search-form"
@@ -476,7 +493,6 @@ export default function App(): JSX.Element {
               data-testid="search-source-picker"
               title={`当前源：${selectedDisplayName}`}
             >
-              <span className="search-source-picker-prefix">源</span>
               <span className="search-source-picker-label">{selectedDisplayName}</span>
               <Icon name="chevron-down" size={12} />
             </button>
@@ -484,7 +500,7 @@ export default function App(): JSX.Element {
               <div className="history-popover search-source-menu" data-testid="search-source-menu" role="dialog" aria-label="切换搜索源">
                 <div className="search-source-menu-header">
                   <h2>切换源</h2>
-                  <p>{currentSource ? sourceDisplayName(currentSource) : '当前仓'} · 选择搜索与浏览使用的源</p>
+                  <p>{currentSource ? sourceDisplayName(currentSource) : '当前配置'} · 选择搜索与浏览使用的源</p>
                 </div>
                 <div className="search-source-menu-options">
                   <button
@@ -500,11 +516,11 @@ export default function App(): JSX.Element {
                     <span className="search-source-option-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
                     <span className="search-source-option-copy">
                       <strong>全部源</strong>
-                      <span>聚合搜索当前仓 {searchSources.length} 个可搜索源</span>
+                      <span>聚合搜索当前配置的 {searchSources.length} 个可搜索源</span>
                     </span>
                     <span className="search-source-option-check" aria-hidden="true">{allSourcesSelected ? '✓' : ''}</span>
                   </button>
-                  {searchSources.length === 0 && <div className="history-empty">当前仓没有支持搜索的源</div>}
+                  {searchSources.length === 0 && <div className="history-empty">当前配置没有支持搜索的源</div>}
                   {searchSources.map((source) => {
                     const selected = !allSourcesSelected && source.id === selectedSite?.id
                     const site = bootstrap.sites.find((item) => item.id === source.id)
@@ -534,7 +550,16 @@ export default function App(): JSX.Element {
               </div>
             )}
             <div className="search-field">
-              <Icon name="search" size={15} />
+              <button
+                type="submit"
+                className="search-submit-icon"
+                aria-label="搜索"
+                title="搜索（回车）"
+                disabled={!canSearch}
+                data-testid="search-button"
+              >
+                <Icon name="search" size={15} />
+              </button>
               <input
                 ref={searchInputRef}
                 className="search-input"
@@ -579,9 +604,6 @@ export default function App(): JSX.Element {
               />
               {canSearch && <kbd className="search-kbd">⌘K</kbd>}
             </div>
-            <button type="submit" className="btn primary search-submit" disabled={!canSearch} data-testid="search-button">
-              搜索
-            </button>
             <button
               type="button"
               className="btn small ghost search-scope-button"
@@ -609,7 +631,7 @@ export default function App(): JSX.Element {
                 <div className="search-scope-header">
                   <div>
                     <h2>选择搜索源</h2>
-                    <p>{currentSource ? sourceDisplayName(currentSource) : '当前仓'} · {searchSources.length} 个可搜索源</p>
+                    <p>{currentSource ? sourceDisplayName(currentSource) : '当前配置'} · {searchSources.length} 个可搜索源</p>
                   </div>
                   <button
                     type="button"
@@ -680,7 +702,7 @@ export default function App(): JSX.Element {
                   </div>
                 </div>
                 <div className="search-scope-options">
-                  {searchSources.length === 0 && <div className="history-empty">当前仓没有支持搜索的源</div>}
+                  {searchSources.length === 0 && <div className="history-empty">当前配置没有支持搜索的源</div>}
                   {searchSources.map((source) => {
                     const checked = effectiveSourceIds.includes(source.id)
                     const site = bootstrap.sites.find((item) => item.id === source.id)
@@ -730,14 +752,13 @@ export default function App(): JSX.Element {
                     >
                       管理
                     </button>
-                    <button
-                      type="button"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => void api.clearSearchHistory().then(setBootstrap)}
-                      data-testid="clear-search-history"
-                    >
-                      清空
-                    </button>
+                    <ConfirmButton
+                      label="清空"
+                      confirmLabel="确认清空"
+                      className="text-danger"
+                      onConfirm={() => void api.clearSearchHistory().then(setBootstrap)}
+                      testId="clear-search-history"
+                    />
                   </div>
                 </div>
                 {bootstrap.searchHistory.map((entry, index) => (
@@ -797,13 +818,13 @@ export default function App(): JSX.Element {
                       管理
                     </button>
                     {bootstrap.playbackHistory.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void api.clearPlaybackHistory().then(setBootstrap)}
-                        data-testid="clear-playback-history"
-                      >
-                        清空
-                      </button>
+                      <ConfirmButton
+                        label="清空"
+                        confirmLabel="确认清空"
+                        className="text-danger"
+                        onConfirm={() => void api.clearPlaybackHistory().then(setBootstrap)}
+                        testId="clear-playback-history"
+                      />
                     )}
                   </div>
                 </div>
@@ -816,7 +837,7 @@ export default function App(): JSX.Element {
                       ? sourceIdForRepository(repository.configId, bootstrap.configs)
                       : undefined
                     const rootSource = bootstrap.configs.find((config) => config.id === rootSourceId)
-                    const sourceName = rootSource ? sourceDisplayName(rootSource) : '已删除或停用的仓'
+                    const sourceName = rootSource ? sourceDisplayName(rootSource) : '已删除或停用的配置'
                     const repositoryName = repository?.name || entry.siteName
                     const progress = entry.durationSeconds > 0
                       ? Math.min(100, (entry.positionSeconds / entry.durationSeconds) * 100)
@@ -866,25 +887,17 @@ export default function App(): JSX.Element {
           </div>
           <button
             type="button"
-            className="btn small cloud-login-trigger"
+            className="icon-button cloud-login-trigger"
             onClick={() => openSettings('cloud')}
-            title="云盘官方扫码登录（凭证仅保存在系统安全存储）"
-            aria-label="打开云盘官方扫码登录"
+            title={cloudLoginLabel}
+            aria-label={cloudLoginLabel}
             data-testid="open-cloud-login"
           >
-            <span
-              className={`cloud-login-dot${cloudAuthStatus?.quark.loggedIn || cloudAuthStatus?.aliyun.loggedIn ? ' on' : ''}`}
-              aria-hidden="true"
-            />
-            {cloudAuthStatus?.quark.loggedIn && cloudAuthStatus?.aliyun.loggedIn
-              ? '夸克 / 阿里云盘已登录'
-              : cloudAuthStatus?.quark.loggedIn
-                ? '夸克已登录'
-                : cloudAuthStatus?.aliyun.loggedIn
-                  ? '阿里云盘已登录'
-                  : '云盘登录'}
+            <Icon name="cloud" size={16} />
+            {cloudLoggedIn && <span className="cloud-login-dot on" aria-hidden="true" />}
           </button>
         </header>
+        )}
 
         <div className="content">
           {bootstrap.stateWarning && (
@@ -896,7 +909,7 @@ export default function App(): JSX.Element {
             <div
               className="banner warn"
               data-testid="zero-compatible-warning"
-              title="可切换到“全部”查看不支持原因，或在“设置 → 仓管理”中刷新 / 启用其他仓。"
+              title="可切换到“全部”查看不支持原因，或在“设置 → 配置管理”中刷新 / 启用其他配置。"
             >
               当前没有兼容源，已暂停自动选择。
             </div>
@@ -905,7 +918,7 @@ export default function App(): JSX.Element {
 
           {noEnabledSites && (
             <div className="empty-state" data-testid="no-sites-state">
-              暂无启用源。请在“设置 → 仓管理”中添加或启用仓。
+              暂无启用源。请在“设置 → 配置管理”中添加或启用配置。
             </div>
           )}
 
@@ -950,6 +963,7 @@ export default function App(): JSX.Element {
               currentEpisode={playerState}
               loading={detailLoading}
               error={detailError}
+              playbackHistory={bootstrap.playbackHistory}
               onBack={() => setView('browse')}
               onPlayEpisode={(sourceIndex, episodeIndex) => {
                 setPlayerState({ sourceIndex, episodeIndex })
@@ -972,6 +986,8 @@ export default function App(): JSX.Element {
               onNavigate={(sourceIndex, episodeIndex) =>
                 setPlayerState({ sourceIndex, episodeIndex })
               }
+              appChromeVisible={playerAppChrome}
+              onToggleAppChrome={() => setPlayerAppChrome((visible) => !visible)}
             />
           )}
         </div>

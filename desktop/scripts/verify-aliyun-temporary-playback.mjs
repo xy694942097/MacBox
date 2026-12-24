@@ -55,8 +55,8 @@ try {
   page = await app.firstWindow({ timeout: 30_000 })
   const loginButton = page.getByTestId('open-cloud-login')
   await loginButton.waitFor({ timeout: 20_000 })
-  await page.waitForFunction(() => document.querySelector('[data-testid="open-cloud-login"]')?.textContent?.includes('阿里云盘已登录'), undefined, { timeout: 20_000 }).catch(async () => {
-    const text = await loginButton.innerText()
+  await page.waitForFunction(() => (document.querySelector('[data-testid="open-cloud-login"]')?.getAttribute('title') ?? '').includes('阿里云盘已登录'), undefined, { timeout: 20_000 }).catch(async () => {
+    const text = (await loginButton.getAttribute('title')) ?? ''
     throw new Error(`Encrypted Aliyun session did not survive restart; badge=${text}`)
   })
   const loginText = await loginButton.innerText()

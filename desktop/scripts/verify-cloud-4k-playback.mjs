@@ -165,7 +165,7 @@ try {
   const loginButton = page.getByTestId('open-cloud-login')
   await loginButton.waitFor({ timeout: 20_000 })
   await page.waitForFunction((providerKind) => {
-    const text = document.querySelector('[data-testid="open-cloud-login"]')?.textContent ?? ''
+    const text = document.querySelector('[data-testid="open-cloud-login"]')?.getAttribute('title') ?? ''
     return text.includes('已登录') && text.includes(providerKind === 'quark' ? '夸克' : '阿里云盘')
   }, provider, { timeout: 20_000 })
 

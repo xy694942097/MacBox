@@ -1,11 +1,11 @@
 /**
  * Item 109/120 scoped search domain.
  *
- * User-facing terminology: one configuration URL is a warehouse (仓), and
+ * User-facing terminology: one configuration URL is one configuration (配置), and
  * each TVBox sites[] entry below it is a source (源). The legacy type names
  * SearchSourceInput/SearchRepositoryInput are retained to limit the diff:
- * SearchSourceInput describes a warehouse and SearchRepositoryInput a source.
- * Selections contain source IDs and are always constrained to one warehouse.
+ * SearchSourceInput describes a configuration and SearchRepositoryInput a source.
+ * Selections contain source IDs and are always constrained to one configuration.
  */
 
 import type { CatalogPage, CatalogResourceSummary } from './catalog'

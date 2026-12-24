@@ -149,7 +149,7 @@ async function main() {
     await page.waitForSelector('[data-testid="config-panel"]', { timeout: 10_000 })
     const tabs = await page.locator('[data-testid^="settings-tab-"]').allTextContents()
     assert(
-      JSON.stringify(tabs) === JSON.stringify(['仓管理', '播放', '网络代理', '历史与隐私', '云盘登录', '缓存', '外观']),
+      JSON.stringify(tabs) === JSON.stringify(['配置管理', '播放', '网络代理', '历史与隐私', '云盘登录', '缓存', '外观']),
       `unexpected settings categories: ${JSON.stringify(tabs)}`
     )
     evidence.steps.open = { gearCount, tabs }
@@ -247,7 +247,9 @@ async function main() {
     const playbackCountText = (await page.textContent('[data-testid="settings-playback-history-count"]')) ?? ''
     assert(searchCountText.includes('1') && playbackCountText.includes('1'), `unexpected counts: ${searchCountText} / ${playbackCountText}`)
     await page.click('[data-testid="settings-clear-search-history"]')
+    await page.click('[data-testid="settings-clear-search-history"]')
     boot = await waitForBootstrap(page, (b) => b.searchHistory.length === 0, 'search history cleared')
+    await page.click('[data-testid="settings-clear-playback-history"]')
     await page.click('[data-testid="settings-clear-playback-history"]')
     boot = await waitForBootstrap(page, (b) => b.playbackHistory.length === 0, 'playback history cleared')
     await readStateWhen(
@@ -264,6 +266,7 @@ async function main() {
     // 7) Cache category reads real stats and clears without touching config or records.
     await page.click('[data-testid="settings-tab-cache"]')
     await page.waitForSelector('[data-testid="settings-cache-usage"]', { timeout: 10_000 })
+    await page.click('[data-testid="settings-clear-cache"]')
     await page.click('[data-testid="settings-clear-cache"]')
     await page.waitForFunction(
       () => {
@@ -285,13 +288,11 @@ async function main() {
     await page.waitForSelector('[data-testid="cloud-login-panel"]', { timeout: 10_000 })
     await page.waitForSelector('[data-testid="cloud-provider-quark"]', { timeout: 10_000 })
     await page.waitForSelector('[data-testid="cloud-provider-aliyun"]', { timeout: 10_000 })
-    assert(
-      (await page.locator('[data-testid="cloud-provider-aliyun"] button').count()) === 0,
-      'reserved Aliyun entry must not expose a login action'
-    )
+    // Aliyun used to be a reserved entry; it now offers a login like Quark does.
+    await page.waitForSelector('[data-testid="cloud-aliyun-start"]', { timeout: 10_000 })
     await page.keyboard.press('Escape')
     await page.waitForSelector('[data-testid="settings-center"]', { state: 'detached', timeout: 10_000 })
-    evidence.steps.cloud = { reservedAliyun: true }
+    evidence.steps.cloud = { aliyunLogin: true }
     await page.click('[data-testid="open-cloud-login"]')
     await page.waitForSelector('[data-testid="cloud-provider-aliyun"]', { timeout: 10_000 })
     await shot(page, 'item118-settings-cloud.png')

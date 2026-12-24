@@ -85,14 +85,14 @@ function ConfigAliasField({
 
   return (
     <div className="config-alias-field" data-testid={`config-alias-field-${config.id}`}>
-      <label htmlFor={`config-alias-input-${config.id}`}>仓别名</label>
+      <label htmlFor={`config-alias-input-${config.id}`}>配置别名</label>
       <input
         id={`config-alias-input-${config.id}`}
         value={draft}
         maxLength={CONFIG_ALIAS_MAX_LENGTH}
         placeholder={fallbackName}
         disabled={disabled || saving}
-        aria-label={`仓别名：${config.name}`}
+        aria-label={`配置别名：${config.name}`}
         title="留空回退到原配置名或主机名；原始地址不变"
         data-testid={`config-alias-input-${config.id}`}
         onChange={(event) => setDraft(event.target.value)}
@@ -220,8 +220,8 @@ export function ConfigPanel({
       await onUpdatePreferences({ configAliases: next })
       setMessage(
         trimmed === '' || trimmed === fallback
-          ? `已恢复仓名称：${fallback}`
-          : `已更新仓别名：${trimmed}`
+          ? `已恢复配置名称：${fallback}`
+          : `已更新配置别名：${trimmed}`
       )
       return true
     } catch (err) {
@@ -357,7 +357,7 @@ export function ConfigPanel({
 
   return (
     <div className="config-panel" data-testid="config-panel">
-      <div className="settings-hint">每个配置 URL 为一个仓，仓内 TVBox sites[] 站点为源；更改自动保存，刷新失败保留缓存。</div>
+      <div className="settings-hint">每个配置地址是一份配置，其中的 TVBox sites[] 站点是源；更改自动保存，刷新失败保留缓存。</div>
 
         {error && (
           <div className="banner error" style={{ marginBottom: 12 }}>
@@ -376,7 +376,7 @@ export function ConfigPanel({
         )}
         {bootstrap.configs.length > 0 && totalSupported === 0 && (
           <div className="banner warn" style={{ marginBottom: 12 }} data-testid="config-zero-compatible-warning">
-            当前仓中没有兼容源，请查看下方原因或启用其他仓。
+            当前配置中没有兼容源，请查看下方原因或启用其他配置。
           </div>
         )}
 
@@ -503,8 +503,8 @@ export function ConfigPanel({
             className="config-alias-add-input"
             value={addAlias}
             onChange={(event) => setAddAlias(event.target.value)}
-            placeholder="仓别名（可选）"
-            aria-label="仓别名（可选）"
+            placeholder="配置别名（可选）"
+            aria-label="配置别名（可选）"
             maxLength={CONFIG_ALIAS_MAX_LENGTH}
             title="添加时可选填；留空使用原配置名或主机名"
             onKeyDown={(event) => {

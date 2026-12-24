@@ -132,7 +132,7 @@ export function useBrowseContent({
         isSearch && siteId
           ? searchSourceCount > 0
             ? '请至少选择一个搜索源。'
-            : '当前仓没有支持搜索的源。'
+            : '当前配置没有支持搜索的源。'
           : undefined
       )
       return

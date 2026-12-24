@@ -111,6 +111,12 @@ async function waitForBootstrap(page, predicate, description, timeout = 15_000) 
   throw new Error(`timed out waiting for bootstrap: ${description}; last=${JSON.stringify(last?.preferences)}`)
 }
 
+// The sidebar hides its filter and sort chips behind one toggle; open it only when it is closed.
+async function showSidebarFilters(target) {
+  const toggle = target.locator('[data-testid="site-filter-toggle"]')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+}
+
 async function waitForText(page, selector, expected, timeout = 8_000) {
   await page.waitForFunction(
     ({ selector, expected }) =>
@@ -182,7 +188,7 @@ async function main() {
     await waitForText(page, '[data-testid="site-single_ok"] .site-name', originalSiteName)
     const cardDetails = await page.locator(`[data-testid="config-card-${config.id}"] .config-item-meta`).innerText()
     assert(cardDetails.includes(`原名：${originalConfigName}`), 'card should still show original config name')
-    assert(cardDetails.includes(`来源：${config.url}`), 'card should still show original URL')
+    assert(cardDetails.includes(`地址：${config.url}`), 'card should still show original URL')
     assert(
       boot.sites.find((site) => site.id === originalSite.id).name === originalSiteName &&
         boot.sites.find((site) => site.id === originalSite.id).api === originalSiteApi,
@@ -297,6 +303,7 @@ async function main() {
     await page.locator('[data-testid="site-hide-single_ok"]').focus()
     await page.keyboard.press('Enter')
     await waitForBootstrap(page, (b) => b.preferences.hiddenSiteIds.includes(originalSite.id), 'site hidden')
+    await showSidebarFilters(page)
     await page.click('[data-testid="site-filter-hidden"]')
     await waitForBootstrap(page, (b) => b.preferences.siteFilterMode === 'hidden', 'hidden filter')
     await page.waitForSelector('[data-testid="hidden-restore-list"]')
@@ -305,6 +312,7 @@ async function main() {
     assert(hiddenRowText.includes('老刘贝'), 'hidden site row should identify config by alias')
     await page.click('[data-testid="site-restore-single_ok"]')
     await waitForBootstrap(page, (b) => !b.preferences.hiddenSiteIds.includes(originalSite.id), 'site restored')
+    await showSidebarFilters(page)
     await page.click('[data-testid="site-filter-all"]')
     await waitForBootstrap(page, (b) => b.preferences.siteFilterMode === 'all', 'all filter')
     evidence.steps.hiddenRestore = { text: hiddenRowText }

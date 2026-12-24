@@ -426,7 +426,7 @@ export function registerIpcHandlers(
       )?.configId
       // The current warehouse is trusted main-process state, never a renderer argument.
       const targets = buildScopedSearchTargets(sourceIds, currentRepositoryConfigId, sources, repositories)
-      if (targets.length === 0) throw new Error('当前仓的所选源不可搜索')
+      if (targets.length === 0) throw new Error('当前配置的所选源不可搜索')
       return await aggregateScopedSearch({
         targets,
         keyword,

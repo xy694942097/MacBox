@@ -335,7 +335,7 @@ export function CloudLoginPanel({ onStatusChange }: CloudLoginPanelProps): JSX.E
         <div className="cloud-provider-meta" data-testid={`cloud-${view.provider}-meta`}>{renderStatusMeta(view)}</div>
         {selected && phase !== 'idle' ? renderLoginPanel() : (
           <div className="cloud-provider-actions">
-            <button type="button" className="btn primary small" disabled={busy || active} onClick={() => void startLogin(view.provider)} data-testid={`cloud-${view.provider}-start`}>{view.loggedIn ? '重新扫码登录' : '生成官方登录二维码'}</button>
+            <button type="button" className="btn small" disabled={busy || active} onClick={() => void startLogin(view.provider)} data-testid={`cloud-${view.provider}-start`}>{view.loggedIn ? `重新登录${PROVIDER_NAMES[view.provider]}` : `登录${PROVIDER_NAMES[view.provider]}`}</button>
           </div>
         )}
       </section>

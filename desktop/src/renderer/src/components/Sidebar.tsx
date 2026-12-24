@@ -116,6 +116,9 @@ export function Sidebar({
 }: SidebarProps): JSX.Element {
   const prefs = bootstrap.preferences
   const [queryInput, setQueryInput] = useState('')
+  // Filter and sort chips stay out of the way until asked for, unless a non-default choice is active
+  // (then they stay visible so the list never looks filtered for no visible reason).
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const siteById = useMemo(() => new Map(bootstrap.sites.map((site) => [site.id, site])), [bootstrap.sites])
 
@@ -278,6 +281,7 @@ export function Sidebar({
   }
 
   const hiddenCount = hiddenRepos.length + hiddenSites.length
+  const filtersVisible = filtersOpen || effectiveFilter !== 'available' || prefs.sortMode !== 'availability'
   const allSourcesSelected = prefs.siteSelectionMode === 'all'
 
   return (
@@ -326,9 +330,9 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-section-title">
-        <span>仓与源</span>
-        <button type="button" onClick={() => onOpenSettings('sources')} data-testid="open-config" title="仓管理">
-          <span>仓管理</span>
+        <span>配置与源</span>
+        <button type="button" onClick={() => onOpenSettings('sources')} data-testid="open-config" title="配置管理">
+          <span>配置管理</span>
         </button>
       </div>
 
@@ -354,7 +358,20 @@ export function Sidebar({
               ×
             </button>
           )}
-        </div>
+        <button
+          type="button"
+          className={`filter-toggle${filtersVisible ? ' active' : ''}`}
+          onClick={() => setFiltersOpen((open) => !open)}
+          aria-expanded={filtersVisible}
+          title="筛选与排序"
+          aria-label="筛选与排序"
+          data-testid="site-filter-toggle"
+        >
+          <Icon name="filter" size={14} />
+        </button>
+      </div>
+      {filtersVisible && (
+        <div className="sidebar-filters">
         <div className="chip-row filter-chips">
           {FILTER_OPTIONS.map((item) => (
             <button
@@ -383,8 +400,10 @@ export function Sidebar({
             </button>
           ))}
         </div>
+        </div>
+      )}
         {effectiveFilter !== prefs.siteFilterMode && (
-          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint" title="当前仓没有协议兼容源，已自动显示全部源">
+          <div className="filter-fallback-hint" data-testid="site-filter-fallback-hint" title="当前配置没有协议兼容源，已自动显示全部源">
             无兼容源，已显示全部
           </div>
         )}
@@ -393,7 +412,7 @@ export function Sidebar({
       <div className="site-list" data-testid="site-list">
         {effectiveFilter === 'hidden' ? (
           hiddenCount === 0 ? (
-            <div className="empty-state small">没有已隐藏的源或仓。</div>
+            <div className="empty-state small">没有已隐藏的源或配置。</div>
           ) : (
             <div className="hidden-restore" data-testid="hidden-restore-list">
               <div className="hidden-restore-head">
@@ -407,7 +426,7 @@ export function Sidebar({
                   <div className="hidden-row-copy">
                     <span className="hidden-row-name">{item.name}</span>
                     <span className="hidden-row-meta">
-                      仓{item.sourceHint ? ` · ${item.sourceHint}` : ''} · {item.siteCount} 个源
+                      配置{item.sourceHint ? ` · ${item.sourceHint}` : ''} · {item.siteCount} 个源
                     </span>
                   </div>
                   <button
@@ -449,9 +468,9 @@ export function Sidebar({
             </div>
           )
         ) : bootstrap.configs.length === 0 ? (
-          <div className="empty-state small">暂无仓。打开“设置 → 仓管理”添加或导入。</div>
+          <div className="empty-state small">还没有配置。打开“设置 → 配置管理”添加或导入。</div>
         ) : bootstrap.sites.length === 0 ? (
-          <div className="empty-state small">暂无启用源。请在“设置 → 仓管理”中启用仓。</div>
+          <div className="empty-state small">暂无启用源。请在“设置 → 配置管理”中启用配置。</div>
         ) : groups.length === 0 ? (
           <div className="empty-state small">
             {queryInput.trim() !== ''
@@ -496,9 +515,9 @@ export function Sidebar({
                       type="button"
                       className="repo-group-toggle"
                       onClick={() => toggleRepoCollapsed(group.configId)}
-                      aria-label={group.isCollapsed ? `展开仓 ${group.configName}` : `折叠仓 ${group.configName}`}
+                      aria-label={group.isCollapsed ? `展开配置 ${group.configName}` : `折叠配置 ${group.configName}`}
                       aria-expanded={!group.isCollapsed}
-                      title={group.isCollapsed ? `展开仓：${group.configName}` : `折叠仓：${group.configName}`}
+                      title={group.isCollapsed ? `展开配置：${group.configName}` : `折叠配置：${group.configName}`}
                       data-testid={`repo-collapse-${token}`}
                     >
                       <span className="repo-collapse-toggle" aria-hidden="true">
@@ -520,8 +539,8 @@ export function Sidebar({
                       type="button"
                       className="repo-action"
                       onClick={() => restoreRepo(group.hiddenByRepoId!)}
-                      title="恢复仓"
-                      aria-label={`恢复仓 ${group.hiddenRepoName ?? group.configName}`}
+                      title="恢复配置"
+                      aria-label={`恢复配置 ${group.hiddenRepoName ?? group.configName}`}
                       data-testid={`repo-restore-${token}`}
                     >
                       <Icon name="eye" size={13} />
@@ -531,8 +550,8 @@ export function Sidebar({
                       type="button"
                       className="repo-action"
                       onClick={() => hideRepo(group.configId)}
-                      title="隐藏此仓的全部源"
-                      aria-label={`隐藏仓 ${group.configName}`}
+                      title="隐藏此配置的全部源"
+                      aria-label={`隐藏配置 ${group.configName}`}
                       data-testid={`repo-hide-${token}`}
                     >
                       <Icon name="eye-off" size={13} />
@@ -546,14 +565,10 @@ export function Sidebar({
                 )}
                 {group.isHiddenRepo ? (
                   <div className="repo-hidden-note">
-                    已隐藏仓{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
+                    已隐藏配置{group.hiddenRepoName ? `「${group.hiddenRepoName}」` : ''}
                     {group.hiddenRepoSourceHint ? ` · ${group.hiddenRepoSourceHint}` : ''}
                   </div>
-                ) : group.isCollapsed ? (
-                  <div className="repo-collapsed-note" data-testid={`repo-collapsed-${token}`}>
-                    已折叠 · {group.entries.length} 个源
-                  </div>
-                ) : (
+                ) : group.isCollapsed ? null : (
                   <div className="site-rows">
                     {group.entries.map((entry, index) => {
                       const site = siteById.get(entry.id)

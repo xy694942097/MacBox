@@ -161,7 +161,7 @@ async function setScope(page, sourceIds) {
       .map((row) => row.getAttribute('data-source-id') || '')
   )
   const change = async (id, checked) => {
-    const input = page.locator(`[data-testid="search-scope-option"][data-source-id="${id}"]`).locator('input')
+    const input = page.locator(`[data-testid="search-scope-option"][data-source-id=${JSON.stringify(id)}]`).locator('input')
     if ((await input.isChecked()) !== checked) await input.click()
     await page.waitForFunction(({ sourceId, expected }) => {
       const row = [...document.querySelectorAll('[data-testid="search-scope-option"]')]
@@ -216,7 +216,7 @@ async function main() {
     const { mainId, secondId, otherId, selectedName } = initial
     assert(mainId && secondId && otherId && selectedName, 'could not identify fixture source IDs and selected name')
     const initialScope = await page.getByTestId('search-scope').textContent()
-    assert(initialScope?.includes(selectedName), `default scope does not follow the selected source: ${initialScope}`)
+    assert(initialScope?.includes('跟随'), `default scope does not follow the selected source: ${initialScope}`)
     const pickerBeforeInput = await page.evaluate(() => {
       const picker = document.querySelector('[data-testid="search-source-picker"]')
       const input = document.querySelector('[data-testid="search-input"]')
@@ -267,10 +267,11 @@ async function main() {
         return error instanceof Error ? error.message : String(error)
       }
     }, otherId)
-    assert(crossWarehouseError.includes('当前仓'), `cross-warehouse request was not rejected: ${crossWarehouseError}`)
+    assert(crossWarehouseError.includes('当前配置'), `cross-warehouse request was not rejected: ${crossWarehouseError}`)
     evidence.steps.crossWarehouseRejected = crossWarehouseError
 
-    await page.locator(`[data-testid="video-card"][data-repository-id="${secondId}"]`).click()
+    // Source IDs contain quotes, so they cannot be put inside a CSS selector; pick the card by its source name.
+    await page.locator('[data-testid="video-card"]').filter({ hasText: '本地测试第二源' }).first().click()
     await page.waitForSelector('[data-testid="detail-view"]', { timeout: 15_000 })
     const detailText = await page.getByTestId('detail-view').textContent()
     assert(detailText?.includes('本地测试第二源'), 'same-warehouse detail opened the wrong source')
@@ -328,7 +329,7 @@ async function main() {
     evidence.steps.selectNoneAndAll = { emptyDisabled: true, selectedAllCount: 4 }
 
     await page.getByTestId('search-source-picker').click()
-    await page.locator(`[data-testid="search-source-option"][data-source-id="${secondId}"]`).click()
+    await page.locator(`[data-testid="search-source-option"][data-source-id=${JSON.stringify(secondId)}]`).click()
     await page.waitForFunction(() =>
       document.querySelector('[data-testid="search-source-picker"]')?.textContent?.includes('本地测试第二源') &&
       document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('4 个源')
@@ -339,7 +340,7 @@ async function main() {
     await page.getByTestId('search-scope').click()
     await search(page)
     await waitForSourceCards(page, [secondId])
-    assert((await page.getByTestId('search-scope').textContent())?.includes('本地测试第二源'), 'restore-follow did not use the selected source')
+    assert((await page.getByTestId('search-scope').textContent())?.includes('跟随'), 'restore-follow did not use the selected source')
     evidence.steps.restoreFollow = { selectedName: '本地测试第二源', cards: await scopedCards(page) }
 
     await setScope(page, [mainId, secondId])
@@ -353,7 +354,7 @@ async function main() {
       state.preferences.searchSourceIds.length === 0
     )
     await page.waitForFunction(() =>
-      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('其他仓测试源') &&
+      document.querySelector('[data-testid="search-scope"]')?.textContent?.includes('跟随') &&
       document.querySelector('[data-testid="search-input"]')?.value === ''
     )
     await search(page)
@@ -368,7 +369,7 @@ async function main() {
     })
     cards = await scopedCards(page)
     assert(cards.length === 1 && cards.every((card) => card.origin.includes('其他仓别名')), 'warehouse switch returned stale warehouse results')
-    assert((await page.getByTestId('search-scope').textContent())?.includes('其他仓测试源'), 'warehouse switch did not restore follow-selection')
+    assert((await page.getByTestId('search-scope').textContent())?.includes('跟随'), 'warehouse switch did not restore follow-selection')
     evidence.steps.afterWarehouseSwitch = {
       selectedSiteId: switched.selectedSiteId,
       searchSourceIds: switched.preferences.searchSourceIds,
@@ -383,7 +384,7 @@ async function main() {
         return error instanceof Error ? error.message : String(error)
       }
     }, mainId)
-    assert(staleSelectionError.includes('当前仓'), `stale warehouse selection was not rejected: ${staleSelectionError}`)
+    assert(staleSelectionError.includes('当前配置'), `stale warehouse selection was not rejected: ${staleSelectionError}`)
     evidence.steps.staleSelectionRejected = staleSelectionError
 
     const pageErrors = logs.filter((line) => line.startsWith('[pageerror]'))

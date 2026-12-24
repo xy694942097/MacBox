@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import type { CMSVideoDetail, CMSVideoSummary } from '../../../core/cmsModels'
+import type { PlaybackHistoryEntry } from '../../../core/playbackHistory'
 import { describePlaybackResource } from '../../../core/playbackResource'
 import { WoggEpisodeURL } from '../../../core/wogg'
 import type { SiteView } from '../../../shared/ipc'
@@ -45,8 +46,40 @@ interface DetailViewProps {
   currentEpisode?: { sourceIndex: number; episodeIndex: number } | null
   loading: boolean
   error?: string
+  /** Used to offer “继续播放” when this title was watched here before. */
+  playbackHistory: PlaybackHistoryEntry[]
   onBack: () => void
   onPlayEpisode: (sourceIndex: number, episodeIndex: number) => void
+}
+
+interface PlayTarget {
+  sourceIndex: number
+  episodeIndex: number
+  /** Set when the target comes from a saved position rather than the first episode. */
+  resume?: PlaybackHistoryEntry
+}
+
+/**
+ * What the main play button starts: the saved episode when there is a usable one for this title
+ * on this source, otherwise the first playable episode of the selected line.
+ */
+function pickPlayTarget(
+  detail: CMSVideoDetail,
+  siteId: string,
+  sourceKind: SourceKind,
+  sourceIndex: number,
+  playbackHistory: PlaybackHistoryEntry[]
+): PlayTarget | undefined {
+  const saved = playbackHistory.find((entry) => entry.siteId === siteId && entry.videoId === detail.summary.id)
+  if (saved && !saved.completed) {
+    const savedEpisode = detail.playSources[saved.sourceIndex]?.episodes[saved.episodeIndex]
+    if (savedEpisode && episodeIsPlayable(savedEpisode.rawURL, sourceKind)) {
+      return { sourceIndex: saved.sourceIndex, episodeIndex: saved.episodeIndex, resume: saved }
+    }
+  }
+  const episodes = detail.playSources[sourceIndex]?.episodes ?? []
+  const firstPlayable = episodes.findIndex((episode) => episodeIsPlayable(episode.rawURL, sourceKind))
+  return firstPlayable >= 0 ? { sourceIndex, episodeIndex: firstPlayable } : undefined
 }
 
 function pickDefaultSource(detail: CMSVideoDetail, sourceKind: SourceKind): number {
@@ -63,6 +96,7 @@ export function DetailView({
   currentEpisode,
   loading,
   error,
+  playbackHistory,
   onBack,
   onPlayEpisode
 }: DetailViewProps): JSX.Element {
@@ -79,6 +113,7 @@ export function DetailView({
   const source = detail?.playSources[sourceIndex]
   const selectedEpisodeIndex =
     currentEpisode?.sourceIndex === sourceIndex ? currentEpisode.episodeIndex : undefined
+  const playTarget = detail ? pickPlayTarget(detail, site.id, sourceKind, sourceIndex, playbackHistory) : undefined
   const unsupportedEpisodes = source
     ? source.episodes.filter((episode) => !episodeIsPlayable(episode.rawURL, sourceKind))
     : []
@@ -138,6 +173,27 @@ export function DetailView({
             <div className="detail-meta">
               {detail.director && <span>导演：{detail.director}</span>}
               {detail.actors && <span>主演：{detail.actors}</span>}
+            </div>
+          )}
+
+          {/* The one thing to do on this page, so it is the only large button (Netflix / Plex style). */}
+          {playTarget && (
+            <div className="detail-actions">
+              <button
+                type="button"
+                className="btn primary detail-play"
+                onClick={() => onPlayEpisode(playTarget.sourceIndex, playTarget.episodeIndex)}
+                data-testid="detail-play"
+              >
+                <Icon name="play" size={16} />
+                {playTarget.resume
+                  ? `继续播放 · ${playTarget.resume.episodeTitle}`
+                  : site.compatibility.kind === 'huyaLive'
+                    ? '立即观看'
+                    : detail?.playSources[playTarget.sourceIndex]?.episodes.length === 1
+                      ? '立即播放'
+                      : `立即播放 · ${detail?.playSources[playTarget.sourceIndex]?.episodes[playTarget.episodeIndex]?.title ?? ''}`}
+              </button>
             </div>
           )}
 

@@ -16,7 +16,7 @@ try {
   const page = await app.firstWindow({ timeout: 30_000 })
   const loginButton = page.getByTestId('open-cloud-login')
   await loginButton.waitFor({ timeout: 20_000 })
-  const loginText = await loginButton.innerText()
+  const loginText = (await loginButton.getAttribute('title')) ?? ''
   if (!loginText.includes('阿里云盘已登录')) throw new Error('Encrypted Aliyun session did not survive restart')
   console.log('ALIYUN_RESTART_SESSION_OK')
 

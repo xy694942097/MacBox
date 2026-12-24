@@ -26,6 +26,8 @@ export type IconName =
   | 'chevron-down'
   | 'help'
   | 'info'
+  | 'cloud'
+  | 'filter'
 
 const ICONS: Record<IconName, JSX.Element> = {
   brand: (
@@ -34,6 +36,8 @@ const ICONS: Record<IconName, JSX.Element> = {
       <path d="M10 8.8v6.4l5.2-3.2z" fill="currentColor" stroke="none" />
     </>
   ),
+  cloud: <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6 9.3 4.5 4.5 0 0 0 7 18.5z" />,
+  filter: <path d="M4 6h16M7.5 12h9M10.5 18h3" />,
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />
