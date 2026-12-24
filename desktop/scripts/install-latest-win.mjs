@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Update this checkout to origin/main, back up and quit the running Windows
-// build, rebuild it in place, and relaunch MacBox if it was running.
+// build, rebuild it, sync the new resources into the installed app, and
+// relaunch MacBox if it was running.
 // Windows only; macOS uses scripts/install-latest-mac.sh.
 //
 //   npm --prefix desktop run install:win
@@ -18,7 +19,8 @@ const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = path.resolve(desktop, '..')
 const builtDir = path.join(desktop, 'release', 'win-unpacked')
 const builtExe = path.join(builtDir, 'MacBox.exe')
-const builtAsar = path.join(builtDir, 'resources', 'app.asar')
+const builtResources = path.join(builtDir, 'resources')
+const builtAsar = path.join(builtResources, 'app.asar')
 const stateFile = path.join(os.homedir(), '.macbox', 'desktop-state.json')
 const backupRoot = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'MacBoxBackups')
 const dependencyStamp = path.join(desktop, 'release', '.package-lock.win.sha256')
@@ -42,9 +44,9 @@ function git(args) {
   return result.stdout.trim()
 }
 
-function npmRun(args, cwd = desktop) {
+function npmRun(args) {
   const result = spawnSync('npm.cmd', ['--prefix', desktop, ...args], {
-    cwd,
+    cwd: desktop,
     stdio: 'inherit',
     shell: true
   })
@@ -128,8 +130,7 @@ function cspHelperReady() {
     existsSync(path.join(desktop, 'csp-helper', 'target', 'lib'))
 }
 
-function buildApp() {
-  step('Building Windows app')
+function buildCspHelper() {
   if (hasJava17()) {
     npmRun(['run', 'build:csp'])
   } else if (cspHelperReady()) {
@@ -137,15 +138,38 @@ function buildApp() {
   } else {
     throw new Error('Java 17 (JAVA_HOME or MACBOX_CSP_JAVA) is required to build csp-helper')
   }
+}
+
+function buildApp(stamp) {
+  step('Building Windows app')
+  buildCspHelper()
   npmRun(['run', 'build'])
-  const builder = spawnSync('npm.cmd', ['exec', '--', 'electron-builder', '--win', '--dir', '--publish', 'never'], {
-    cwd: desktop,
-    stdio: 'inherit',
-    shell: true
-  })
+  // Build into a fresh output directory so electron-builder never has to delete
+  // the running/occupied win-unpacked tree before extracting Electron.
+  const outputDir = path.join(desktop, 'release', `win-build-${stamp}`)
+  const cli = path.join(desktop, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js')
+  const builder = spawnSync(process.execPath, [
+    cli, '--win', '--dir', '--publish', 'never',
+    `--config.directories.output=${outputDir}`
+  ], { cwd: desktop, stdio: 'inherit' })
   if (builder.status !== 0) throw new Error(`electron-builder --win --dir exited ${builder.status}`)
-  if (!existsSync(builtAsar) || !existsSync(builtExe)) throw new Error(`${builtDir} was not produced completely.`)
-  return sha256(builtAsar)
+  const newBuiltDir = path.join(outputDir, 'win-unpacked')
+  const asar = path.join(newBuiltDir, 'resources', 'app.asar')
+  if (!existsSync(asar) || !existsSync(path.join(newBuiltDir, 'MacBox.exe'))) {
+    throw new Error(`${newBuiltDir} was not produced completely.`)
+  }
+  return { outputDir, newBuiltDir, asarSha: sha256(asar) }
+}
+
+async function syncResources(newBuiltDir, asarSha) {
+  step('Replacing installed resources')
+  const source = path.join(newBuiltDir, 'resources')
+  for (const entry of await fs.readdir(source)) {
+    await fs.cp(path.join(source, entry), path.join(builtResources, entry), { recursive: true, force: true })
+  }
+  if (!existsSync(builtAsar) || sha256(builtAsar) !== asarSha) {
+    throw new Error(`Installed app.asar does not match the build (${asarSha}).`)
+  }
 }
 
 async function quitApp() {
@@ -169,30 +193,25 @@ async function quitApp() {
   throw new Error('MacBox is still running, so nothing was replaced.')
 }
 
-async function backupApp() {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+async function backupApp(stamp) {
   const backupDir = path.join(backupRoot, stamp)
   await fs.mkdir(backupDir, { recursive: true })
-  let stagedDir
   if (existsSync(builtDir)) {
-    // Backups may be on another drive, so copy first and move the old build
-    // aside within the same drive (no cross-device rename).
     await fs.cp(builtDir, path.join(backupDir, 'win-unpacked'), { recursive: true })
-    stagedDir = path.join(desktop, 'release', `.win-unpacked-prev-${stamp}`)
-    await fs.rename(builtDir, stagedDir)
   }
   if (existsSync(stateFile)) {
     await fs.copyFile(stateFile, path.join(backupDir, 'desktop-state.json'))
   }
   console.log(`Previous build and state kept in ${backupDir}`)
-  return { backupDir, stagedDir }
+  return backupDir
 }
 
-async function restoreApp({ backupDir, stagedDir }) {
-  if (stagedDir && existsSync(stagedDir) && !existsSync(builtDir)) {
-    await fs.rename(stagedDir, builtDir)
+async function restoreApp(backupDir) {
+  const backupResources = path.join(backupDir, 'win-unpacked', 'resources')
+  if (existsSync(backupResources)) {
+    await fs.cp(backupResources, builtResources, { recursive: true, force: true })
   }
-  console.error(`Build failed; the previous build was restored from ${backupDir}.`)
+  console.error(`Replacement failed; the previous resources were restored from ${backupDir}.`)
 }
 
 async function relaunchApp() {
@@ -214,32 +233,30 @@ async function main() {
     console.error('This script installs the Windows app only.')
     process.exit(1)
   }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   updateCheckout()
   await installDependencies()
   if (dryRun) {
     step('Dry run: building without replacing the installed app')
-    if (hasJava17()) npmRun(['run', 'build:csp'])
-    else if (cspHelperReady()) console.log('Java 17 not found; reusing the existing csp-helper/target artifacts.')
-    else throw new Error('Java 17 (JAVA_HOME or MACBOX_CSP_JAVA) is required to build csp-helper')
+    buildCspHelper()
     npmRun(['run', 'build'])
-    console.log(`Dry run: built ${builtDir} was left untouched.`)
+    console.log(`Dry run: ${builtDir} was left untouched.`)
     return
   }
   const wasRunning = await quitApp()
-  const backup = await backupApp()
-  let builtSha
+  const backupDir = await backupApp(stamp)
+  let built
   try {
-    builtSha = buildApp()
+    built = buildApp(stamp)
+    await syncResources(built.newBuiltDir, built.asarSha)
   } catch (error) {
-    await restoreApp(backup)
+    await restoreApp(backupDir)
     throw error
   }
-  if (backup.stagedDir) {
-    try {
-      await fs.rm(backup.stagedDir, { recursive: true, force: true })
-    } catch {
-      console.log(`Previous unpacked build kept at ${backup.stagedDir} (safe to delete manually).`)
-    }
+  try {
+    await fs.rm(built.outputDir, { recursive: true, force: true })
+  } catch {
+    console.log(`Temporary build output kept at ${built.outputDir} (safe to delete manually).`)
   }
   if (!wasRunning) {
     console.log('MacBox was not running, so it was not started.')
@@ -247,7 +264,7 @@ async function main() {
     await relaunchApp()
   }
   step('Installed')
-  console.log(`Build: ${builtSha}`)
+  console.log(`Build: ${built.asarSha}`)
 }
 
 main().catch((error) => {
