@@ -19,6 +19,8 @@ described below; the other runtime dependency jars are unmodified.
   ArrayList/LinkedHashMap/HashMap public no-args constructor lookups for collection fields,
   and only the JDK-generated proxy lifecycle for a converted model's host
   `SerializedName` annotation on the exact `AnnotationParser`/`Proxy` call path.
+  The patch also fixes TypeToken's optional system property lookup to the
+  unset default, keeping Gson's restriction on captured type variables.
 - Jsoup 1.18.3: MIT License, Copyright (c) 2009-2024 Jonathan Hedley.
   Its license is retained inside the unmodified jar at `META-INF/LICENSE`.
   https://jsoup.org/

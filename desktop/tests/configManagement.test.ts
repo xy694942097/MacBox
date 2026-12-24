@@ -207,6 +207,22 @@ describe('configuration catalog management', () => {
   })
 })
 
+it('preserves an Android object ext and restores it only for the same rule and JAR', () => {
+  const ext = { categories: ['电影', '剧集'], page: 1, flags: { live: false } }
+  const rawContent = JSON.stringify({ spider: './rules.jar', sites: [
+    { type: 3, key: 'fixture', api: 'csp_XBPQ', ext }
+  ] })
+  const site = parseTVBoxConfigText(rawContent).sites[0]
+  expect(site.ext).toBe(JSON.stringify(ext))
+  const missing = { ...site, ext: undefined }
+  const restore = (entry: typeof site) => normalizeStoredConfig({ id: 'fixture', rawContent, sites: [entry] }).sites[0]
+  expect(restore(missing).ext).toBe(JSON.stringify(ext))
+  expect(restore({ ...missing, jar: './other.jar' }).ext).toBeUndefined()
+  expect(restore({ ...missing, key: 'other' }).ext).toBeUndefined()
+  expect(restore({ ...missing, api: 'csp_Other' }).ext).toBeUndefined()
+  expect(restore({ ...missing, ext: 'explicit' }).ext).toBe('explicit')
+})
+
 it('recovers missing Python ext only from the same raw site, including legacy records', () => {
   const ext = { site: ['https://example.test'] }
   const rawContent = JSON.stringify({ sites: [{ type: 3, key: 'py', name: 'Fixture', api: './fixture.py', ext }] })

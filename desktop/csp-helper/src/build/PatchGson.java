@@ -12,17 +12,19 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** Adds target-class observations to Gson without changing its serialization behavior. */
+/** Instrument pinned Gson for sandboxed model reflection and host-independent TypeToken defaults. */
 public final class PatchGson {
     private static final String FACTORY = "com/google/gson/internal/bind/ReflectiveTypeAdapterFactory";
     private static final String HELPER = "com/google/gson/internal/reflect/ReflectionHelper";
     private static final String CONSTRUCTOR = "com/google/gson/internal/ConstructorConstructor";
     private static int patches;
+    private static int propertyReads;
 
     public static void main(String[] args) throws Exception {
         Path jar = Path.of(args[0]).toAbsolutePath();
         Path temporary = jar.resolveSibling(jar.getFileName() + ".patched");
         patches = 0;
+        propertyReads = 0;
         try (JarFile input = new JarFile(jar.toFile()); JarOutputStream output = new JarOutputStream(Files.newOutputStream(temporary))) {
             Enumeration<JarEntry> entries = input.entries();
             while (entries.hasMoreElements()) {
@@ -33,6 +35,7 @@ public final class PatchGson {
                     if (entry.getName().equals(FACTORY + ".class")) content = patchFactory(content);
                     if (entry.getName().equals(HELPER + ".class")) content = patchHelper(content);
                     if (entry.getName().equals(CONSTRUCTOR + ".class")) content = patchConstructor(content);
+                    if (entry.getName().equals("com/google/gson/reflect/TypeToken.class")) content = patchTypeToken(content);
                     output.write(content);
                 }
                 output.closeEntry();
@@ -41,11 +44,36 @@ public final class PatchGson {
             Files.deleteIfExists(temporary);
             throw error;
         }
-        if (patches != 7) {
+        if (patches != 7 || propertyReads != 1) {
             Files.deleteIfExists(temporary);
-            throw new IllegalStateException("Expected seven Gson safety hooks, got " + patches);
+            throw new IllegalStateException("Unexpected Gson patch counts: hooks=" + patches + ", properties=" + propertyReads);
         }
         Files.move(temporary, jar, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static byte[] patchTypeToken(byte[] bytes) {
+        ClassReader reader = new ClassReader(bytes);
+        ClassWriter writer = new ClassWriter(reader, 0);
+        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                MethodVisitor method = super.visitMethod(access, name, descriptor, signature, exceptions);
+                if (!name.equals("isCapturingTypeVariablesForbidden") || !descriptor.equals("()Z")) return method;
+                return new MethodVisitor(Opcodes.ASM9, method) {
+                    @Override public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean isInterface) {
+                        if (opcode == Opcodes.INVOKESTATIC && owner.equals("java/lang/System")
+                                && name.equals("getProperty") && desc.equals("(Ljava/lang/String;)Ljava/lang/String;")) {
+                            // As if gson.allowCapturingTypeVariables were unset: keep the strict default.
+                            super.visitInsn(Opcodes.POP);
+                            super.visitInsn(Opcodes.ACONST_NULL);
+                            propertyReads++;
+                            return;
+                        }
+                        super.visitMethodInsn(opcode, owner, name, desc, isInterface);
+                    }
+                };
+            }
+        }, 0);
+        return writer.toByteArray();
     }
 
     private static byte[] patchFactory(byte[] bytes) {

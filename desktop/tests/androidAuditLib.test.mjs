@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyDiagnostic, sanitizeDiagnostic, summarizeAuditResults } from '../scripts/android-audit-lib.mjs'
+import { classifyDiagnostic, isSourceStoppingError, sanitizeDiagnostic, summarizeAuditResults } from '../scripts/android-audit-lib.mjs'
 
 describe('sanitizeDiagnostic', () => {
   it('strips URLs, bearer tokens and absolute paths', () => {
@@ -16,6 +16,13 @@ describe('sanitizeDiagnostic', () => {
 })
 
 describe('classifyDiagnostic', () => {
+  it('stops on failed prerequisites and access denials without hiding independent operation failures', () => {
+    for (const message of ['Android Spider JAR 下载失败：HTTP 403', 'Android Spider ext 配置下载失败：HTTP 429',
+      'Android Spider JAR 与配置声明的 MD5 不一致', 'Native Android libraries are not supported']) {
+      expect(isSourceStoppingError(classifyDiagnostic(message))).toBe(true)
+    }
+    expect(isSourceStoppingError(classifyDiagnostic('接口返回格式错误：响应内容为空'))).toBe(false)
+  })
   it.each([
     ['Android Spider 需要 Java 17；请安装 Java 17 或设置 MACBOX_CSP_JAVA', 'helper-environment-java'],
     ['Android Spider helper 未安装，请先构建或安装 csp-helper', 'helper-environment-missing'],
@@ -32,6 +39,7 @@ describe('classifyDiagnostic', () => {
     ['page.evaluate: Error: NoSuchMethodError: android.content.Context.getPackageManager()', 'helper-shim-incompatibility'],
     ['page.evaluate: Error: ClassNotFoundException: android.webkit.WebViewClient', 'helper-shim-incompatibility'],
     ['page.evaluate: Error: ClassFormatError: Bad string initial value in class file com/github/catvod/spider/Init', 'jar-conversion-failure'],
+    ['IllegalArgumentException: DEX 转换失败: ArrayIndexOutOfBoundsException', 'jar-conversion-failure'],
     ['page.evaluate: Error: NullPointerException: Cannot invoke "com.googlecode.d2j.dex.DexExceptionHandler.handleFileException(java.lang.Exception)" because the return value of "com.googlecode.d2j.dex.Dex2jar.access$100(com.googlecode.d2j.dex.Dex2jar)" is null', 'jar-conversion-failure'],
     ['page.evaluate: Error: IllegalArgumentException: Native Android libraries are not supported', 'native-android-unsupported'],
     ['page.evaluate: Error: UnsupportedOperationException: Native Android Dialog UI is not supported', 'native-android-unsupported'],

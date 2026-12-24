@@ -27,6 +27,16 @@ public final class Fixture extends Spider {
     }
 
     @Override public String homeContent(boolean filter) throws Exception {
+        if ("gson-generic".equals(extend)) {
+            java.lang.reflect.Type type = new com.google.gson.reflect.TypeToken<List<String>>() {}.getType();
+            List<String> values = new com.google.gson.Gson().fromJson("[\"泛型分类\"]", type);
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(values.get(0)) + "}]}";
+        }
+        if ("gson-property".equals(extend)) System.getProperty("gson.allowCapturingTypeVariables");
+        if ("url-spaces".equals(extend)) {
+            String url = new Request.Builder().url("https://example.com/tv show?q=a b%20c&season=1").build().url().toString();
+            return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(OkHttp.string(url)) + "}]}";
+        }
         if ("network".equals(extend) || "private-network".equals(extend)) {
             String url = "network".equals(extend) ? "https://example.com/category.txt" : "http://127.0.0.1/private.txt";
             return "{\"class\":[{\"type_id\":\"movie\",\"type_name\":" + quote(OkHttp.string(url)) + "}]}";
@@ -138,10 +148,21 @@ public final class Fixture extends Spider {
     }
 
     @Override public String homeVideoContent() {
+        if ("null-home".equals(extend)) return null;
+        if ("blank-home".equals(extend)) return "  ";
+        if ("broken-home".equals(extend)) return "<error>";
+        if ("http-home".equals(extend)) {
+            try { OkHttp.string("https://example.com/home"); } catch (Exception ignored) {}
+            return "";
+        }
         return "{\"list\":[{\"vod_id\":\"fixture-1\",\"vod_name\":\"独立进程 Fixture\"}]}";
     }
 
     @Override public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) {
+        if ("null-after-denial".equals(tid)) {
+            try { OkHttp.string("https://example.com/category"); } catch (Exception ignored) {}
+            return null;
+        }
         return "{\"list\":[{\"vod_id\":\"fixture-1\",\"vod_name\":\"分类:" + tid + ":" + pg + "\"}],\"pagecount\":2}";
     }
 

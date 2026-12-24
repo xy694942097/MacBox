@@ -152,6 +152,8 @@ try {
   }
   const fixtureJar = path.join(target, 'csp-fixture.jar')
   run(jar, ['--create', '--file', fixtureJar, '-C', dexOutput, 'classes.dex'])
+  run(javaExe, ['-cp', path.join(lib, '*'), path.join(helperRoot, 'src/test/OversizedFixture.java'),
+    path.join(target, 'csp-oversized-fixture.jar')])
   console.log(`Built ${helperJar}`)
   console.log(`Built ${fixtureJar} (DEX ${dexVersion})`)
 } finally {

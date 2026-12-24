@@ -709,9 +709,9 @@ function parseSite(object: JsonObject, _index: number, rootSpider?: string): TVB
   const ext = getNonEmptyString(object, 'ext')
   const inheritedSpider = jar === undefined ? rootSpider : undefined
   const compatibility = classifySite(key, rawType, api, jar, ext, inheritedSpider)
-  // Python Spider entries carry their ext as an object; keep it as compact
-  // JSON so the script receives the same value the configuration declared.
-  const objectExt = compatibility.kind === 'pythonSpider' && ext === undefined && asObject(object.ext) !== undefined
+  // Both helpers accept JSON text for object-valued rule parameters.
+  const objectExt = (compatibility.kind === 'pythonSpider' || compatibility.kind === 'androidSpider') &&
+    ext === undefined && asObject(object.ext) !== undefined
     ? JSON.stringify(object.ext)
     : undefined
   const site: TVBoxSite = {
