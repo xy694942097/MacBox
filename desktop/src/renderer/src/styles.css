@@ -1730,7 +1730,45 @@ button:disabled {
 }
 
 .playback-history-time {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--text-tertiary);
+}
+
+.undo-toast {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 9px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--surface-panel);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 28%);
+  color: var(--text-secondary);
+  font-size: 12px;
+  transform: translateX(-50%);
+}
+
+.undo-toast span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-toast button {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .playback-history-progress {
@@ -4908,4 +4946,12 @@ summary:focus-visible {
    title row above and the info row below, fits on the first screen. */
 .app-shell.view-player.player-no-chrome .player-view {
   max-width: min(1280px, calc((100vh - 170px) * 16 / 9));
+}
+
+/* An error that offers a retry puts the button on the same line as the message. */
+.banner.cache-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }

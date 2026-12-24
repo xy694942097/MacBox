@@ -16,6 +16,7 @@ import {
   normalizeSourceLibraryPreferences,
   selectionCandidates,
   sidebarFilterCounts,
+  sourceHost,
   type LibraryConfigMeta,
   type LibrarySiteDescriptor,
   type SourceLibraryPreferences
@@ -516,5 +517,29 @@ describe('SiteSelectionResolver', () => {
     const noSupported = candidates.map((item) => ({ ...item, isSupported: false }))
     expect(SiteSelectionResolver.reconcile('s1', 's1', noSupported)).toBe('s1')
     expect(SiteSelectionResolver.nextCompatible('s1', noSupported)).toBeUndefined()
+  })
+})
+
+describe('config summary counts', () => {
+  const descriptor = (id: string, status: 'ok' | 'testing' | 'unsupported'): LibrarySiteDescriptor => ({
+    id,
+    configId: 'cfg',
+    configName: '配置',
+    name: id,
+    api: '',
+    key: '',
+    isSupported: status !== 'unsupported',
+    status
+  })
+
+  it('counts stable and testing sources separately from unsupported ones', () => {
+    const sites = [descriptor('a', 'ok'), descriptor('b', 'testing'), descriptor('c', 'testing'), descriptor('d', 'unsupported')]
+    const [group] = buildSidebarGroups(sites, [{ id: 'cfg', name: '配置', enabled: true }], defaultSourceLibraryPreferences(), 'all', '')
+    expect([group.totalStable, group.totalTesting, group.totalUnsupported]).toEqual([1, 2, 1])
+  })
+
+  it('names only the host of a source address', () => {
+    expect(sourceHost('https://example.com:8443/api.php/provide/vod/?key=secret')).toBe('example.com:8443')
+    expect(sourceHost('not a url')).toBeUndefined()
   })
 })

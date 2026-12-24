@@ -15,6 +15,7 @@ import {
   buildSidebarGroups,
   effectiveSiteFilter,
   siteBadgeClass,
+  sourceHost,
   siteStatus,
   sidebarFilterCounts
 } from '../../../core/sourceLibrary'
@@ -99,6 +100,19 @@ export function SiteKindHelp({ site }: { site: Pick<SiteView, 'key' | 'name' | '
       )}
     </button>
   )
+}
+
+// "可用" covers both stable and testing sources. When a config has both, name them separately so the
+// total does not read as if every source were stable.
+function groupCountText(group: SidebarSiteGroup): string {
+  if (group.totalTesting === 0) return `${group.totalStable} 可用`
+  return [
+    group.totalStable > 0 ? `${group.totalStable} 稳定` : '',
+    `${group.totalTesting} 测试中`,
+    group.totalUnsupported > 0 ? `${group.totalUnsupported} 不支持` : ''
+  ]
+    .filter((part) => part !== '')
+    .join(' · ')
 }
 
 function groupVisibleKey(group: SidebarSiteGroup): string {
@@ -506,8 +520,7 @@ export function Sidebar({
                       <span className="repo-group-meta">
                         {group.isMultiRepoChild && group.rootName ? `${group.rootName} · ` : ''}
                         {duplicateHint ? `${duplicateHint} · ` : ''}
-                        {group.totalSupported} 可用
-                        {group.totalUnsupported > 0 ? ` / ${group.totalUnsupported} 不支持` : ''}
+                        {groupCountText(group)}
                       </span>
                     </div>
                   ) : (
@@ -528,8 +541,7 @@ export function Sidebar({
                         <span className="repo-group-meta">
                           {group.isMultiRepoChild && group.rootName ? `${group.rootName} · ` : ''}
                           {duplicateHint ? `${duplicateHint} · ` : ''}
-                          {group.totalSupported} 可用
-                          {group.totalUnsupported > 0 ? ` / ${group.totalUnsupported} 不支持` : ''}
+                          {groupCountText(group)}
                         </span>
                       </span>
                     </button>
@@ -578,9 +590,10 @@ export function Sidebar({
                       const tooltip = [
                         site.name,
                         `状态：${siteStatusLabel(site)}`,
-                        compatibilitySummaryText(site.compatibility),
-                        site.key ? `key：${site.key}` : '',
-                        site.api
+                        `类型：${compatibilityBadgeText(site.compatibility)}`,
+                        // The full address can carry keys or tokens, so the tooltip only names the host.
+                        sourceHost(site.api) ? `域名：${sourceHost(site.api)}` : '',
+                        site.key ? `key：${site.key}` : ''
                       ]
                         .filter((line) => line !== '')
                         .join('\n')
@@ -592,6 +605,7 @@ export function Sidebar({
                             onClick={() => onSelectSite(site.id)}
                             data-testid={`site-${site.key || site.name}`}
                             title={tooltip}
+                            aria-label={`${displayName}，${siteStatusLabel(site)}`}
                           >
                             <span className="site-name">{displayName}</span>
                             <span
