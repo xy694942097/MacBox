@@ -161,11 +161,10 @@ function buildApp(stamp) {
   return { outputDir, newBuiltDir, asarSha: sha256(asar) }
 }
 
-async function syncResources(newBuiltDir, asarSha) {
-  step('Replacing installed resources')
-  const source = path.join(newBuiltDir, 'resources')
-  for (const entry of await fs.readdir(source)) {
-    await fs.cp(path.join(source, entry), path.join(builtResources, entry), { recursive: true, force: true })
+async function syncBuild(newBuiltDir, asarSha) {
+  step('Replacing installed build')
+  for (const entry of await fs.readdir(newBuiltDir)) {
+    await fs.cp(path.join(newBuiltDir, entry), path.join(builtDir, entry), { recursive: true, force: true })
   }
   if (!existsSync(builtAsar) || sha256(builtAsar) !== asarSha) {
     throw new Error(`Installed app.asar does not match the build (${asarSha}).`)
@@ -248,7 +247,7 @@ async function main() {
   let built
   try {
     built = buildApp(stamp)
-    await syncResources(built.newBuiltDir, built.asarSha)
+    await syncBuild(built.newBuiltDir, built.asarSha)
   } catch (error) {
     await restoreApp(backupDir)
     throw error
