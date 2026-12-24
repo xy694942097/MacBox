@@ -6,7 +6,7 @@ Electron + React + TypeScript 桌面版：共享 TypeScript Core 支持真实 CM
 
 ## TVBox type=3 JavaScript Spider（Item 123）
 
-`type=3` 且自身 `api` 指向 `.js` 的站点由主进程 QuickJS/WASM 沙箱运行；`csp_` key 不会覆盖真实 `.js` API 的识别，根级 `spider` JAR 也不会误伤这些条目。显式 JAR/DEX、Python、其他 `csp_` 类型仍显示为不支持，不下载、不执行，也未引入 Android 运行时。原生虎牙和 Wogg 适配器保持原路径。
+`type=3` 且自身 `api` 指向 `.js` 的站点由主进程 QuickJS/WASM 沙箱运行；`csp_` key 不会覆盖真实 `.js` API 的识别，根级 `spider` JAR 也不会误伤这些条目。`csp_` Android/Java 与 `.py` Python 来源分别使用独立受限 helper，三类 Spider 都需要逐源明确授权。原生虎牙和 Wogg 适配器保持原路径。
 
 - **逐源明确授权**：导入后所有 JS Spider 默认停用，不参与默认源、聚合搜索或仓内勾选搜索。侧栏「启」和浏览页「明确启用此源」会展示远程代码风险提示；只有授权后 main 才允许下载该源脚本。停用同时撤销选择与搜索资格，授权状态跨重启保存。
 - **当前协议子集**：普通全局脚本与 ES module；同步 `init` / `home` / `homeVod` / `category` / `search` / `detail` / `play`，并复用现有 CMS 分类、列表、详情、选集与缓存模型。提供有界 `req`、文本 `fetch`、`http.get/post(...).json()/text()`、基础 drpy2 Cheerio `pdfh/pdfa/pd`、字符串和同步定时器兼容层。异步 Promise 方法、完整浏览器事件循环和全部 drpy2 扩展 API 尚不支持。
@@ -17,7 +17,7 @@ Electron + React + TypeScript 桌面版：共享 TypeScript Core 支持真实 CM
 
 验证：`tests/jsSpider.test.ts` 使用脱敏 fixture 覆盖模型映射、ES module/drpy2 初始化、HTTP 包装、CSS helper、Node/文件隔离、死循环、QuickJS 堆与 WASM 后备存储上限、请求/响应上限、本地路径逃逸和播放拒绝；`tests/statePersistence.test.ts` 覆盖逐源授权持久化与搜索排除。默认测试不执行远程脚本。
 
-`MACBOX_LIVE_SPIDER=1 npx vitest run tests/jsSpiderLive.test.ts` 是显式联网用例，固定公开配置/规则提交，只输出数量，不输出凭据、播放地址或正文；为公开规则声明的 TVBox 内置 Cheerio/CryptoJS 资产，测试单独固定到公开明文依赖提交，生产没有此回退。2026-12-22 本机探测中，公开 drpy2 脚本完成加载/初始化并进入有界请求，但目标站请求超时；另一公开独立 JS 源返回 403，未绕过。因此**尚无不失败的真实源 home/search/detail 验收证据**，不能把该用例默认跳过误报为真实源已通过。
+`MACBOX_LIVE_SPIDER=1 npx vitest run tests/jsSpiderLive.test.ts` 是显式联网用例，固定公开配置/规则提交，只输出数量，不输出凭据、播放地址或正文；为公开规则声明的 TVBox 内置 Cheerio/CryptoJS 资产，测试单独固定到公开明文依赖提交，生产没有此回退。它仍是单条 JS 规则探测，不代表所有第三方规则可用。跨 CMS、云盘公开预览、原生直播及三类 Spider 的固定真实播放验收使用 [`docs/source-test-matrix.md`](docs/source-test-matrix.md) 中的内置测试集。
 
 ## 虎牙直播
 
@@ -87,7 +87,8 @@ desktop/
       wogg.ts                  Wogg HTML 首页/分类/搜索/详情解析、wogg:// 选集与云盘解析
       redaction.ts             异常消息中的 token/Cookie/签名 URL 脱敏
       looseJson.ts             未知 JSON 值的安全读取辅助
-      defaultSources.json      预置仓配置（三个 CMS 源 + 玩偶哥哥 Wogg 源）
+      defaultSources.json      预置仓：CMS、Wogg、原生虎牙与三类 Spider 代表源
+      sourceTestMatrix.json    每个内置源的固定搜索、选片、格式与播放预期
       sourceLibrary.ts         纯逻辑站点库：偏好、筛选/排序/多仓分组、隐藏链、默认选择解析
       http.ts                  HttpClient 接口与带超时/大小上限的 fetch 实现
     shared/ipc.ts              主进程 / preload / renderer 共享的受限类型化 IPC 契约
@@ -110,6 +111,7 @@ desktop/
         Html5PlaybackEngine.ts HTML5 video + hls.js 实现
   tests/                       共享 Core 单元测试（含默认跳过的真实网络测试）
   scripts/verify-real-playback.mjs  第一阶段/第三阶段真实 CMS 核心播放与控制验证脚本
+  scripts/source-audit-runner.mjs   固定审计与内置测试集共用的隔离真实源 runner
   scripts/verify-phase3.mjs    第三阶段配置持久化、偏好与失败恢复冒烟脚本
   scripts/verify-cloud-login-ui.mjs 夸克登录 sheet UI 冒烟脚本（运行时 IPC fixture，仅验证界面状态，不发起真实登录）
   scripts/verify-cloud-4k-playback.mjs 单个明确授权阿里/夸克 4K 文件的自然播放与精确清理验收；阿里另验证生产逐文件确认及清理回读（需隔离的已登录 profile）
@@ -140,8 +142,8 @@ desktop/
 - **站点分类**：保守分类，明确标注真实 `.js` Spider、`csp_`、JAR/DEX、Python、XML、type=2/3/4、缺少/无效 api；逐源结合 `api`、`jar` 与继承的根级 `spider` 判断；`wogg` API 识别为 `woggCloud`。
 - **多仓**：`urls`/`repos`/`storeHouse`/`configs`/map/数组/包裹形态、相对地址解析；递归加载支持失败隔离、重复跳过、循环检测和最大深度；桌面端“添加远程配置”会自动展开多仓子配置。
 - **CMS（type=1）**：分类、最新/分类列表、搜索、详情（`ac=detail` 失败/空列表/HTML 时回退 `ac=videolist`）、多线路多选集解析、HTML 实体与 HTML 字段清洗；支持 `pageindex`/`recordcount`/`data`/`result`、`JSONP` 等真实站点变体。
-- **JS Spider（type=3，Item 123）**：逐源授权的 QuickJS/WASM 隔离执行、同步 Spider/drpy2 子集、分类/首页/搜索/详情/播放解析与有界缓存；具体协议、安全限制及真实源未通过的验收边界见上方专节。
-- **预置仓**：首次启动自动加载 `defaultSources.json`（淘片采集、虎牙采集、360采集、玩偶哥哥四个源），无需手工导入 JSON；状态持久化到 `MACBOX_STATE_DIR` 或 `~/.macbox/desktop-state.json`。
+- **JS Spider（type=3，Item 123）**：逐源授权的 QuickJS/WASM 隔离执行、同步 Spider/drpy2 子集、分类/首页/搜索/详情/播放解析与有界缓存；具体协议、安全限制及真实源验收方式见上方专节。
+- **预置仓**：首次启动自动加载 `defaultSources.json` 的八个代表源，覆盖 CMS、Wogg、原生虎牙、JS、Android 和 Python；Spider 默认停用，无需手工导入 JSON。已有状态继续保留用户保存的内置仓内容，不在升级时静默合并或重写。状态持久化到 `MACBOX_STATE_DIR` 或 `~/.macbox/desktop-state.json`。
 - **配置管理**：支持添加远程 TVBox/多仓地址、导入本地 JSON/本地多仓、启用/停用配置、逐配置/全部刷新、两段确认删除（多仓根同时清理子树）；刷新失败保留缓存站点/子仓库缓存并显示错误，恢复后可刷新清除。
 - **本地持久化协议**：仓和源配置、仓别名、搜索范围、搜索历史、播放记录、续播进度及全部偏好默认写入 `~/.macbox/desktop-state.json`；首次启动自动迁移原 Application Support 目录中的桌面状态、旧 Electron `state.json` 和加密云盘凭据，且不改写或删除旧文件。新目录已有凭据不会被旧文件覆盖，缓存则在新目录重建。字段、原子写入、损坏备份与版本规则见 [`docs/local-persistence.md`](docs/local-persistence.md)。
 - **仓内搜索（Item 109/120）**：一个远程或本地配置 URL 是一个**仓**，其 TVBox `sites[]` 条目是**源**。搜索默认聚合当前仓全部支持搜索的可用源，也可勾选一个或多个源；不会跨仓搜索。切换仓会清空旧仓的源选择并回退到新仓全部源；失效选择同样回退到当前仓全部源。主进程独立校验当前仓，结果保留仓别名和源名称，单源失败不影响其他源。配置别名始终是整仓别名。
@@ -178,6 +180,7 @@ npm run package:mac   # 生成 release/mac-arm64/MacBox.app（不安装到 /Appl
 npm run install:mac   # 拉取最新 origin/main、打包、备份并替换 /Applications/MacBox.app，然后重新启动
 npm run dist:mac      # 生成 macOS zip（electron-builder）
 npm run verify:real   # 构建后运行一次真实 CMS 核心播放与控制验证并输出 artifacts/
+npm run verify:source-matrix # 显式重型验证：构建三类 Spider 依赖并实测八个内置源
 npm run verify:cache  # 构建后运行一次真实公共 CMS 有界缓存 miss/hit 冒烟
 npm run verify:phase3 # 构建后运行一次配置持久化/偏好/失败恢复冒烟并输出 artifacts/
 npm run verify:cloud-login # 构建后运行夸克/阿里云盘登录面板 + CMS 切换 fixture 冒烟，不发起真实登录

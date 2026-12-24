@@ -37,7 +37,15 @@ class StageTimeout extends Error {
 }
 
 function parseArgs(argv) {
-  const options = { concurrency: 2, requestTimeoutMs: 25_000, sourceBudgetMs: 90_000, sampleIds: [], extraInputs: [] }
+  const builtinMatrix = argv.includes('--builtin-matrix')
+  const options = {
+    builtinMatrix,
+    concurrency: builtinMatrix ? 1 : 2,
+    requestTimeoutMs: builtinMatrix ? 30_000 : 25_000,
+    sourceBudgetMs: builtinMatrix ? 150_000 : 90_000,
+    sampleIds: [],
+    extraInputs: []
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     const value = () => {
@@ -45,6 +53,7 @@ function parseArgs(argv) {
       if (index >= argv.length) throw new Error(`${argument} requires a value`)
       return argv[index]
     }
+    if (argument === '--builtin-matrix') continue
     if (argument === '--input') options.input = value()
     else if (argument === '--extra-input') options.extraInputs.push(value())
     else if (argument === '--output-dir') options.outputDir = value()
@@ -56,24 +65,28 @@ function parseArgs(argv) {
     else throw new Error(`Unknown argument: ${argument}`)
   }
   if (options.help) return options
-  if (!options.input || !options.outputDir) throw new Error('--input and --output-dir are required')
+  if ((!options.builtinMatrix && (!options.input || !options.outputDir)) || (options.builtinMatrix && options.input)) {
+    throw new Error('Fixed audits require --input and --output-dir; --builtin-matrix creates its own preset state and forbids --input')
+  }
+  if (options.builtinMatrix && options.extraInputs.length > 0) throw new Error('--extra-input is not valid with --builtin-matrix')
   if (!Number.isInteger(options.concurrency) || options.concurrency < 1 || options.concurrency > 3) {
     throw new Error('--concurrency must be an integer from 1 to 3')
   }
   if (!Number.isInteger(options.requestTimeoutMs) || options.requestTimeoutMs < 1000 || options.requestTimeoutMs > 30_000) {
     throw new Error('--request-timeout-ms must be from 1000 to 30000')
   }
-  if (!Number.isInteger(options.sourceBudgetMs) || options.sourceBudgetMs < 5000 || options.sourceBudgetMs > 120_000) {
-    throw new Error('--source-budget-ms must be from 5000 to 120000')
+  const maximumBudget = options.builtinMatrix ? 300_000 : 120_000
+  if (!Number.isInteger(options.sourceBudgetMs) || options.sourceBudgetMs < 5000 || options.sourceBudgetMs > maximumBudget) {
+    throw new Error(`--source-budget-ms must be from 5000 to ${maximumBudget}`)
   }
-  options.input = path.resolve(options.input)
+  if (options.input) options.input = path.resolve(options.input)
   options.extraInputs = options.extraInputs.map((file) => path.resolve(file))
-  options.outputDir = path.resolve(options.outputDir)
+  if (options.outputDir) options.outputDir = path.resolve(options.outputDir)
   return options
 }
 
 function usage() {
-  return `Usage:\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --output-dir /path/results [--sample-id S001] [--concurrency 2]\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --extra-input /path/authorized-supplement.json --sample-id A001 --sample-id A002 --sample-id A003 --output-dir /path/js-results\n\nThe output directory must be empty. A full run audits every auditEntry; sample-id is only for explicit runner verification. Extra inputs are separate cohorts (authorizedSupplement, jsReachableSupplement) and never alter the fixed random100/supplement input.`
+  return `Usage:\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --output-dir /path/results [--sample-id S001] [--concurrency 2]\n  node desktop/scripts/source-audit-runner.mjs --input /path/audit-input.json --extra-input /path/authorized-supplement.json --sample-id A001 --sample-id A002 --sample-id A003 --output-dir /path/js-results\n  node desktop/scripts/source-audit-runner.mjs --builtin-matrix [--output-dir /path/results] [--sample-id cms-360-hls]\n\nThe output directory must be empty. A full fixed run audits every auditEntry; sample-id is only for explicit runner verification. Extra inputs are separate cohorts and never alter the fixed random100/supplement input. The built-in matrix seeds a fresh preset, authorizes only the current Spider in a temporary state, and fails unless its declared format and real HTML5 playback expectations pass.`
 }
 
 async function fileDigest(filePath) {
@@ -209,7 +222,7 @@ function sensitiveRuleSourceIds(configs) {
   return sensitive
 }
 
-async function prepareIsolatedState(input) {
+async function prepareIsolatedState(input, entry) {
   const sourceFile = path.join(input.stateDir, 'desktop-state.json')
   const state = JSON.parse(await fs.readFile(sourceFile, 'utf8'))
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'macbox-source-audit-'))
@@ -227,6 +240,11 @@ async function prepareIsolatedState(input) {
     searchScopeMode: 'follow',
     siteSelectionMode: 'single'
   }
+  if (input.builtinMatrix) {
+    // Exactly the current Spider is authorized in this disposable copy. CMS,
+    // Wogg and native Huya runs explicitly clear every inherited authorization.
+    state.preferences.enabledSpiderSiteIds = entry.test.requiresSpiderAuthorization ? [entry.sourceId] : []
+  }
   state.playbackPreferences = {
     ...(state.playbackPreferences ?? {}),
     muted: true,
@@ -237,12 +255,13 @@ async function prepareIsolatedState(input) {
   state.searchHistory = []
   state.playbackHistory = []
   delete state.selectedSiteId
+  if (input.builtinMatrix) state.selectedSiteId = entry.sourceId
   await fs.writeFile(path.join(stateDir, 'desktop-state.json'), JSON.stringify(state), { mode: 0o600 })
   return { root, stateDir, userDataDir, allSiteIds, sensitiveRuleInputs }
 }
 
-function loadPlaybackResourceDescriptor() {
-  // Run the repository's real classifier without adding a production audit IPC.
+function loadCoreModules() {
+  // Run the repository's real classifiers without adding production audit IPC.
   require.extensions['.ts'] = (module, filename) => {
     const source = require('node:fs').readFileSync(filename, 'utf8')
     const output = ts.transpileModule(source, {
@@ -251,7 +270,65 @@ function loadPlaybackResourceDescriptor() {
     })
     module._compile(output.outputText, filename)
   }
-  return require(path.join(desktopRoot, 'src/core/playbackResource.ts')).describePlaybackResource
+  const { describePlaybackResource } = require(path.join(desktopRoot, 'src/core/playbackResource.ts'))
+  const { parseDefaultSources } = require(path.join(desktopRoot, 'src/core/defaultSources.ts'))
+  const matrix = require(path.join(desktopRoot, 'src/core/sourceTestMatrix.ts'))
+  return {
+    describePlaybackResource,
+    getSourceTestMatrix: () => matrix.getSourceTestMatrix(parseDefaultSources().sites),
+    sourceTestFailures: matrix.sourceTestFailures
+  }
+}
+
+async function prepareBuiltinMatrixInput(outputDir, core) {
+  const definitions = core.getSourceTestMatrix()
+  const root = path.join(outputDir, '.builtin-seed')
+  const stateDir = path.join(root, 'state')
+  const userDataDir = path.join(root, 'electron-profile')
+  let app
+  try {
+    app = await electron.launch({
+      args: [desktopRoot, `--user-data-dir=${userDataDir}`],
+      env: { ...process.env, MACBOX_STATE_DIR: stateDir, MACBOX_DISABLE_AUTO_DEFAULTS: '0' },
+      timeout: 30_000
+    })
+    const page = await app.firstWindow({ timeout: 30_000 })
+    await page.waitForSelector('[data-testid="app-shell"]', { timeout: 15_000 })
+    const bootstrap = await page.evaluate(() => window.macbox.bootstrap())
+    if (bootstrap.configs.length !== 1 || bootstrap.configs[0].id !== 'preset-default') {
+      throw new Error('Built-in matrix must start from exactly one fresh preset')
+    }
+    const auditEntries = definitions.map((definition) => {
+      const matches = bootstrap.sites.filter((site) => site.key === definition.sourceKey)
+      if (matches.length !== 1) throw new Error(`Expected one runtime site for ${definition.sourceKey}, got ${matches.length}`)
+      const site = matches[0]
+      if (site.compatibility.kind !== definition.kind) throw new Error(`Runtime kind mismatch for ${definition.id}`)
+      if (site.spiderEnabled === true) throw new Error(`Fresh preset unexpectedly authorized Spider ${definition.id}`)
+      return {
+        sampleId: definition.id,
+        cohort: 'builtinMatrix',
+        sourceId: site.id,
+        configId: site.configId,
+        name: site.name,
+        kind: site.compatibility.kind,
+        test: definition
+      }
+    })
+    return {
+      input: {
+        schemaVersion: 1,
+        builtinMatrix: true,
+        seed: 'builtin-preset-v1',
+        stateDir,
+        isolatedAuditAuthorization: true,
+        auditEntries
+      },
+      seedRoot: root,
+      manifestSha256: createHash('sha256').update(JSON.stringify(definitions)).digest('hex')
+    }
+  } finally {
+    if (app) await app.close().catch(() => undefined)
+  }
 }
 
 function emptyResult(entry, run, startedAt) {
@@ -516,7 +593,7 @@ async function auditEntry(entry, context) {
     logFlushes.push(flush)
   }
   try {
-    isolated = await prepareIsolatedState(context.input)
+    isolated = await prepareIsolatedState(context.input, entry)
     app = await electron.launch({
       args: [desktopRoot, `--user-data-dir=${isolated.userDataDir}`],
       env: {
@@ -553,12 +630,13 @@ async function auditEntry(entry, context) {
       addClassification(result, 'operation-failed')
       return result
     }
+    const spiderRuntime = ['jsSpider', 'androidSpider', 'pythonSpider'].includes(site.compatibility.kind)
     result.runtime = {
       kind: site.compatibility.kind,
       capabilities: site.capabilities.operations,
       searchable: site.searchable,
       spiderEnabled: site.spiderEnabled === true,
-      runtimeAuthorized: site.compatibility.kind === 'jsSpider' ? site.spiderEnabled === true : undefined,
+      runtimeAuthorized: spiderRuntime ? site.spiderEnabled === true : undefined,
       sensitiveRuleInput: site.compatibility.kind === 'jsSpider' ? isolated.sensitiveRuleInputs.has(site.id) : undefined,
       kindMatchesInput: site.compatibility.kind === entry.kind
     }
@@ -567,11 +645,11 @@ async function auditEntry(entry, context) {
       skipStages(result, 'declared-unsupported')
       return result
     }
-    if (site.compatibility.kind === 'androidSpider') {
+    if (site.compatibility.kind === 'androidSpider' && !context.input.builtinMatrix) {
       skipStages(result, 'android-jar-not-run')
       return result
     }
-    if (site.compatibility.kind === 'jsSpider' && site.spiderEnabled !== true) {
+    if (spiderRuntime && site.spiderEnabled !== true) {
       skipStages(result, 'unauthorized-runtime')
       return result
     }
@@ -617,11 +695,15 @@ async function auditEntry(entry, context) {
 
     let searchItems = []
     let selectedSearchKeyword
-    if (available('search')) {
+    if (entry.test?.search === 'skip') {
+      skipStagesAfterBootstrap(result, 'search', 'matrix-not-requested')
+    } else if (available('search')) {
       const searchStarted = Date.now()
-      const keywords = browseItems[0]?.name
-        ? [String(browseItems[0].name).slice(0, 200)]
-        : COMMON_KEYWORDS.slice(0, 2)
+      const keywords = entry.test
+        ? entry.test.selection.keywords.slice()
+        : browseItems[0]?.name
+          ? [String(browseItems[0].name).slice(0, 200)]
+          : COMMON_KEYWORDS.slice(0, 2)
       const attempts = []
       for (const keyword of keywords) {
         const attemptStarted = Date.now()
@@ -674,14 +756,16 @@ async function auditEntry(entry, context) {
       }
     } else skipStagesAfterBootstrap(result, 'search', 'declared-unsupported')
 
-    const selectedResource = browseItems[0] ?? searchItems[0]
+    const resourceOrigin = entry.test?.selection.origin ?? (browseItems.length > 0 ? 'browse' : 'search')
+    const candidates = resourceOrigin === 'browse' ? browseItems : searchItems
+    const titleIncludes = entry.test?.selection.titleIncludes
+    const selectedResource = candidates.find((item) => !titleIncludes || String(item.name).includes(titleIncludes))
     if (!selectedResource) {
       for (const name of ['detail', 'playbackResolve', 'playbackStart']) {
-        result.stages[name] = { status: 'not-run', reason: 'no-browse-or-search-resource' }
+        result.stages[name] = { status: 'not-run', reason: titleIncludes ? 'matrix-resource-not-found' : 'no-browse-or-search-resource' }
       }
       return result
     }
-    const resourceOrigin = browseItems.length > 0 ? 'browse' : 'search'
     const detailResponse = await callIpc(result, 'detail', deadline, context.options.requestTimeoutMs,
       () => page.evaluate((query) => window.macbox.cmsDetail(query), { siteId: site.id, videoId: selectedResource.id }),
       publicDetail)
@@ -699,6 +783,7 @@ async function auditEntry(entry, context) {
 
     let mayStart = false
     if (selected.resource.resolution === 'ready') {
+      result.playback.actual = { formatKind: selected.resource.formatKind, isLive: false, officialPreview: false }
       result.stages.playbackResolve = {
         status: 'direct-ready',
         ipcRequired: false,
@@ -725,6 +810,11 @@ async function auditEntry(entry, context) {
           mediaUrlRecorded: false
         }))
       if (response.stage.status === 'ok') {
+        result.playback.actual = {
+          formatKind: response.value.format?.kind,
+          isLive: response.value.isLive === true,
+          officialPreview: Boolean(response.value.officialPreviewNotice)
+        }
         addClassification(result, 'playback-resolve-ok')
         mayStart = true
         if (response.value.temporaryPlayback) {
@@ -802,14 +892,32 @@ async function main() {
     console.log(usage())
     return
   }
-  const input = JSON.parse(await fs.readFile(options.input, 'utf8'))
-  validateAuditInput(input)
-  // Checked one after another, so each extra input is compared with the earlier ones.
+  if (!options.outputDir) options.outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'macbox-source-test-matrix-'))
+  await fs.mkdir(options.outputDir, { recursive: true })
+  const existing = await fs.readdir(options.outputDir)
+  if (existing.length > 0) throw new Error(`Output directory is not empty: ${options.outputDir}`)
+  await fs.access(path.join(desktopRoot, 'out/main/index.js'))
+  const core = loadCoreModules()
+  let input
+  let inputSha256
+  let manifestSha256
+  let seedRoot
   const extraInputs = []
-  for (const file of options.extraInputs) {
-    const extra = JSON.parse(await fs.readFile(file, 'utf8'))
-    validateExtraInput(extra, input, extraInputs)
-    extraInputs.push({ file, input: extra, sha256: await fileDigest(file) })
+  if (options.builtinMatrix) {
+    const prepared = await prepareBuiltinMatrixInput(options.outputDir, core)
+    input = prepared.input
+    manifestSha256 = prepared.manifestSha256
+    seedRoot = prepared.seedRoot
+  } else {
+    input = JSON.parse(await fs.readFile(options.input, 'utf8'))
+    validateAuditInput(input)
+    inputSha256 = await fileDigest(options.input)
+    // Checked one after another, so each extra input is compared with the earlier ones.
+    for (const file of options.extraInputs) {
+      const extra = JSON.parse(await fs.readFile(file, 'utf8'))
+      validateExtraInput(extra, input, extraInputs)
+      extraInputs.push({ file, input: extra, sha256: await fileDigest(file) })
+    }
   }
   const allEntries = [...input.auditEntries, ...extraInputs.flatMap((extra) => extra.input.entries)]
   const selectedIds = new Set(options.sampleIds)
@@ -818,20 +926,18 @@ async function main() {
   const entries = selectedIds.size > 0
     ? allEntries.filter((entry) => selectedIds.has(entry.sampleId))
     : allEntries
-  await fs.mkdir(options.outputDir, { recursive: true })
-  const existing = await fs.readdir(options.outputDir)
-  if (existing.length > 0) throw new Error(`Output directory is not empty: ${options.outputDir}`)
   await fs.mkdir(path.join(options.outputDir, 'entries'))
   await fs.mkdir(path.join(options.outputDir, 'fixtures'))
-  await fs.access(path.join(desktopRoot, 'out/main/index.js'))
   const stateFile = path.join(input.stateDir, 'desktop-state.json')
   const stateDigestBefore = await fileDigest(stateFile)
-  const [inputSha256, code] = await Promise.all([fileDigest(options.input), gitMetadata()])
+  const code = await gitMetadata()
   const run = {
     command: ['node', 'desktop/scripts/source-audit-runner.mjs', ...process.argv.slice(2)],
     code,
+    suite: options.builtinMatrix ? 'builtin-matrix' : 'fixed-source-audit',
     seed: input.seed,
     inputSha256,
+    manifestSha256,
     extraInputs: extraInputs.map((extra) => ({
       cohort: extra.input.cohort,
       file: extra.file,
@@ -841,13 +947,15 @@ async function main() {
     })),
     mainAtSampling: input.mainAtSampling,
     isolatedAuditAuthorization: input.isolatedAuditAuthorization === true,
-    selection: selectedIds.size > 0 ? { sampleIds: [...selectedIds] } : { allAuditEntries: true },
+    selection: selectedIds.size > 0 ? { sampleIds: [...selectedIds] } : { allEntries: true },
     concurrency: options.concurrency,
     requestTimeoutMs: options.requestTimeoutMs,
     sourceBudgetMs: options.sourceBudgetMs,
-    stateIsolation: 'temporary desktop-state.json only; all sites hidden during IPC; separate Electron user-data-dir; no credentials copied'
+    stateIsolation: options.builtinMatrix
+      ? 'fresh preset seed; temporary desktop-state.json and Electron profile per source; only the current Spider authorized; no credentials copied'
+      : 'temporary desktop-state.json only; all sites hidden during IPC; separate Electron user-data-dir; no credentials copied'
   }
-  const context = { input, options, run, describePlaybackResource: loadPlaybackResourceDescriptor() }
+  const context = { input, options, run, describePlaybackResource: core.describePlaybackResource }
   const results = new Array(entries.length)
   let cursor = 0
   let writeQueue = Promise.resolve()
@@ -859,6 +967,10 @@ async function main() {
       const entry = entries[index]
       console.log(`[audit] start ${entry.sampleId} ${entry.cohort} ${entry.kind}`)
       const result = await auditEntry(entry, context)
+      if (entry.test) {
+        const failures = core.sourceTestFailures(entry.test, result)
+        result.matrix = { passed: failures.length === 0, failures }
+      }
       results[index] = result
       const serialized = JSON.stringify(result)
       writeQueue = writeQueue.then(async () => {
@@ -885,14 +997,34 @@ async function main() {
           await fs.writeFile(path.join(options.outputDir, 'fixtures', `${entry.sampleId}-${name}${suffix}.json`), JSON.stringify(fixture, null, 2))
         }
       }
-      console.log(`[audit] done ${entry.sampleId} ${result.classifications.join(',') || 'no-classification'} ${result.durationMs}ms`)
+      console.log(`[audit] done ${entry.sampleId} ${result.matrix ? (result.matrix.passed ? 'PASS' : `FAIL:${result.matrix.failures.join(',')}`) : result.classifications.join(',') || 'no-classification'} ${result.durationMs}ms`)
     }
   }
   await Promise.all(Array.from({ length: Math.min(options.concurrency, entries.length) }, worker))
   await writeQueue
   const stateDigestAfter = await fileDigest(stateFile)
   if (stateDigestAfter !== stateDigestBefore) throw new Error('Input state changed during the audit; refusing to certify isolation')
-  const summary = summarizeAuditResults(results, {
+  const summary = input.builtinMatrix ? {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    run,
+    passed: results.every((result) => result.matrix?.passed === true),
+    resultCount: results.length,
+    passedCount: results.filter((result) => result.matrix?.passed === true).length,
+    inputStateSha256: stateDigestBefore,
+    inputStateUnchanged: true,
+    resultsJsonl: jsonlPath,
+    note: 'Every entry requires real HTML5 playback. Skips, empty required searches, format mismatches and resolve-only results are failures.',
+    results: results.map((result) => ({
+      id: result.sampleId,
+      sourceKey: entries.find((entry) => entry.sampleId === result.sampleId)?.test.sourceKey,
+      kind: result.runtime?.kind,
+      passed: result.matrix?.passed === true,
+      failures: result.matrix?.failures ?? ['matrix-not-evaluated'],
+      actual: result.playback?.actual,
+      stages: Object.fromEntries(Object.entries(result.stages).map(([name, stage]) => [name, stage.status]))
+    }))
+  } : summarizeAuditResults(results, {
     run,
     isolatedAuditAuthorization: run.isolatedAuditAuthorization,
     resultCount: results.length,
@@ -902,6 +1034,8 @@ async function main() {
   })
   const summaryPath = path.join(options.outputDir, 'summary.json')
   await fs.writeFile(summaryPath, JSON.stringify(summary, null, 2))
+  if (seedRoot) await fs.rm(seedRoot, { recursive: true, force: true })
+  if (input.builtinMatrix && !summary.passed) process.exitCode = 1
   console.log(`[audit] complete ${results.length} results; summary=${summaryPath}`)
 }
 

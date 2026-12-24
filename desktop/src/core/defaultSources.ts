@@ -14,6 +14,11 @@ export interface PresetSourceDefinition {
   api: string
   searchable?: number
   quickSearch?: number
+  filterable?: number
+  /** Absolute public rule/script URL; a combined preset has no repository base URL. */
+  ext?: string
+  /** Android Spider only. It is downloaded and run solely after per-site authorization. */
+  jar?: string
 }
 
 export interface PresetDefaultsFile {
