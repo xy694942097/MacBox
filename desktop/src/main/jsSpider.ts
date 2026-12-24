@@ -730,6 +730,11 @@ export class JSSpiderService {
       }).consume((handle) => context!.setProp(global, '__macboxJoinUrl', handle))
 
       const throwScriptError = (errorHandle: QuickJSHandle): never => {
+        // QuickJS's interrupt handler throws "interrupted" when the deadline
+        // expires mid-execution; normalize it to the same deadline errors as
+        // awaitWithDeadline so callers see a consistent reason.
+        if (signal?.aborted) throw new Error('Spider 操作已取消')
+        if (Date.now() >= deadline) throw new Error(`Spider ${methodLabel(method)}执行超时`)
         const dumped = errorHandle.consume((handle) => context!.dump(handle)) as unknown
         const errorMessage = dumped && typeof dumped === 'object' && 'message' in dumped
           ? String((dumped as { message: unknown }).message)
@@ -947,11 +952,12 @@ export class JSSpiderService {
     } catch (error) {
       throw publicError(error, `Spider ${methodLabel(method)}失败`)
     } finally {
-      try {
-        context?.dispose()
-      } finally {
-        runtime?.dispose()
-      }
+      // A deadline/abort can leave QuickJS with suspended async jobs. Releasing
+      // that runtime may trip a WASM assertion; never let teardown mask the
+      // original timeout/cancellation error.
+      try { runtime?.setInterruptHandler(undefined) } catch {}
+      try { context?.dispose() } catch {}
+      try { runtime?.dispose() } catch {}
     }
   }
 

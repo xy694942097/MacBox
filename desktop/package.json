@@ -23,6 +23,7 @@
     "test:py": "npm run build:py && vitest run tests/pythonSpider.test.ts",
     "package:mac": "node scripts/check-media-tools.cjs darwin arm64 && npm run build:csp && npm run build:py && npm run build && electron-builder --mac --dir --publish never",
     "install:mac": "bash scripts/install-latest-mac.sh",
+    "install:win": "node scripts/install-latest-win.mjs",
     "package:win": "node scripts/check-media-tools.cjs win32 x64 && npm run build:csp && npm run build && electron-builder --win --x64 --publish never",
     "verify:real": "npm run build && node scripts/verify-real-playback.mjs",
     "verify:cache": "npm run build && node scripts/verify-cache-smoke.mjs",

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import * as os from 'node:os'
@@ -19,6 +20,34 @@ import {
 const tempDirs: string[] = []
 const fixtureHelper = path.resolve(__dirname, 'fixtures/csp-helper-fixture.mjs')
 const dexFixture = process.env.MACBOX_CSP_FIXTURE_JAR || path.resolve(__dirname, '../csp-helper/target/csp-fixture.jar')
+
+/** Match findJava17() in cspSpider.ts so DEX fixtures skip cleanly when Java 17 is absent. */
+function hasJava17(): boolean {
+  const isJava17 = (executable: string): boolean => {
+    try {
+      const result = spawnSync(executable, ['-version'], { encoding: 'utf8', timeout: 5_000 })
+      const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
+      return result.status === 0 && /version "17(?:\.|")/.test(output)
+    } catch {
+      return false
+    }
+  }
+  if (process.env.MACBOX_CSP_JAVA) return isJava17(path.resolve(process.env.MACBOX_CSP_JAVA))
+  if (process.platform === 'darwin') {
+    try {
+      const home = spawnSync('/usr/libexec/java_home', ['-v', '17'], { encoding: 'utf8', timeout: 5_000 })
+      if (home.status === 0 && home.stdout.trim()) {
+        return isJava17(path.join(home.stdout.trim(), 'bin', 'java'))
+      }
+    } catch {
+      // Fall through to JAVA_HOME / PATH.
+    }
+  }
+  const executableName = process.platform === 'win32' ? 'java.exe' : 'java'
+  const candidates = process.env.JAVA_HOME ? [path.join(process.env.JAVA_HOME, 'bin', executableName)] : []
+  candidates.push(executableName)
+  return candidates.some(isJava17)
+}
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
@@ -302,7 +331,7 @@ describe('CspSpiderService', () => {
   })
 })
 
-describe.skipIf(!existsSync(dexFixture))('real repository-owned DEX fixture', () => {
+describe.skipIf(!existsSync(dexFixture) || !hasJava17())('real repository-owned DEX fixture', () => {
   async function realTarget(ext = ''): Promise<CspSpiderTarget> {
     const target = await fixtureTarget(ext)
     await fs.copyFile(dexFixture, path.join(path.dirname(target.configPath!), 'fixture.jar'))
