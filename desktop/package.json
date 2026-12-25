@@ -16,6 +16,7 @@
     "build:spider-assets": "node scripts/build-spider-assets.mjs",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "pretest": "npm run build:csp",
     "test": "vitest run",
     "build:csp": "node scripts/build-csp-helper.mjs",
     "test:csp": "npm run build:csp && vitest run tests/cspSpider.test.ts",
