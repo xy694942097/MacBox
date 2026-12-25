@@ -1,43 +1,14 @@
 import { useEffect, useState, type JSX } from 'react'
 import type { CMSVideoDetail, CMSVideoSummary } from '../../../core/cmsModels'
 import type { PlaybackHistoryEntry } from '../../../core/playbackHistory'
-import { describePlaybackResource } from '../../../core/playbackResource'
-import { WoggEpisodeURL } from '../../../core/wogg'
+import { describeEpisodePlayback } from '../../../core/episodePlayback'
 import type { SiteView } from '../../../shared/ipc'
 import { CachedPoster } from './CachedPoster'
 import { displayRemarks } from '../../../shared/videoMeta'
-import { EpisodeGrid, type EpisodePresentation } from './EpisodeGrid'
+import { EpisodeGrid } from './EpisodeGrid'
 import { Icon } from './Icon'
 
 type SourceKind = SiteView['compatibility']['kind']
-
-function isWoggEpisode(rawURL: string): boolean {
-  return WoggEpisodeURL.parse(rawURL) !== undefined
-}
-
-function episodeIsPlayable(rawURL: string, sourceKind: SourceKind): boolean {
-  return describePlaybackResource(rawURL, sourceKind).resolution !== 'unsupported'
-}
-
-function episodePresentation(rawURL: string, sourceKind: SourceKind): EpisodePresentation {
-  const resource = describePlaybackResource(rawURL, sourceKind)
-  if (resource.resolution === 'deferred') {
-    if (resource.kind === 'jsSpider' || resource.kind === 'androidSpider' || resource.kind === 'pythonSpider') {
-      return { playable: true, tooltip: '播放时由已启用的 Spider 解析公开播放地址' }
-    }
-    if (resource.kind === 'huyaLive') {
-      return { playable: true, tooltip: '播放时获取虎牙公开直播地址' }
-    }
-    return {
-      playable: true,
-      tooltip: '云盘公开分享选集，播放时解析临时播放地址'
-    }
-  }
-  if (resource.resolution === 'ready') {
-    return { playable: true, tooltip: rawURL }
-  }
-  return { playable: false, tooltip: resource.reason }
-}
 
 interface DetailViewProps {
   site: SiteView
@@ -73,18 +44,18 @@ function pickPlayTarget(
   const saved = playbackHistory.find((entry) => entry.siteId === siteId && entry.videoId === detail.summary.id)
   if (saved && !saved.completed) {
     const savedEpisode = detail.playSources[saved.sourceIndex]?.episodes[saved.episodeIndex]
-    if (savedEpisode && episodeIsPlayable(savedEpisode.rawURL, sourceKind)) {
+    if (savedEpisode && describeEpisodePlayback(savedEpisode.rawURL, sourceKind).playable) {
       return { sourceIndex: saved.sourceIndex, episodeIndex: saved.episodeIndex, resume: saved }
     }
   }
   const episodes = detail.playSources[sourceIndex]?.episodes ?? []
-  const firstPlayable = episodes.findIndex((episode) => episodeIsPlayable(episode.rawURL, sourceKind))
+  const firstPlayable = episodes.findIndex((episode) => describeEpisodePlayback(episode.rawURL, sourceKind).playable)
   return firstPlayable >= 0 ? { sourceIndex, episodeIndex: firstPlayable } : undefined
 }
 
 function pickDefaultSource(detail: CMSVideoDetail, sourceKind: SourceKind): number {
   const withPlayable = detail.playSources.findIndex((source) =>
-    source.episodes.some((episode) => episodeIsPlayable(episode.rawURL, sourceKind))
+    source.episodes.some((episode) => describeEpisodePlayback(episode.rawURL, sourceKind).playable)
   )
   return withPlayable >= 0 ? withPlayable : 0
 }
@@ -115,7 +86,7 @@ export function DetailView({
     currentEpisode?.sourceIndex === sourceIndex ? currentEpisode.episodeIndex : undefined
   const playTarget = detail ? pickPlayTarget(detail, site.id, sourceKind, sourceIndex, playbackHistory) : undefined
   const unsupportedEpisodes = source
-    ? source.episodes.filter((episode) => !episodeIsPlayable(episode.rawURL, sourceKind))
+    ? source.episodes.filter((episode) => !describeEpisodePlayback(episode.rawURL, sourceKind).playable)
     : []
 
   return (
@@ -201,7 +172,7 @@ export function DetailView({
 
           {(site.compatibility.kind === 'woggCloud' ||
             detail?.playSources.some((item) =>
-              item.episodes.some((episode) => isWoggEpisode(episode.rawURL))
+              item.episodes.some((episode) => describeEpisodePlayback(episode.rawURL, sourceKind).resource.kind === 'cloudDrive')
             )) && (
             <div
               className="banner warn"
@@ -255,7 +226,7 @@ export function DetailView({
                     episodes={source.episodes}
                     resetKey={`${site.id}:${detail.summary.id}:${sourceIndex}`}
                     selectedEpisodeIndex={selectedEpisodeIndex}
-                    getPresentation={(episode) => episodePresentation(episode.rawURL, sourceKind)}
+                    getPresentation={(episode) => describeEpisodePlayback(episode.rawURL, sourceKind)}
                     onSelect={(episodeIndex) => onPlayEpisode(sourceIndex, episodeIndex)}
                     buttonTestId="episode-button"
                     gridTestId="episode-grid"
@@ -266,7 +237,7 @@ export function DetailView({
                     该线路中有 {unsupportedEpisodes.length} 个条目不是直链 MP4/M3U8，已标记为不支持并禁用：
                     {unsupportedEpisodes
                       .slice(0, 3)
-                      .map((episode) => `「${episode.title}」${episodePresentation(episode.rawURL, sourceKind).tooltip}`)
+                      .map((episode) => `「${episode.title}」${describeEpisodePlayback(episode.rawURL, sourceKind).tooltip}`)
                       .join('；')}
                   </div>
                 )}

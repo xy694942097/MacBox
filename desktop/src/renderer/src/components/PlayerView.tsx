@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent
 } from 'react'
 import { toBufferedPercentRanges } from '../../../core/bufferedRanges'
-import type { CMSVideoDetail, CMSEpisode } from '../../../core/cmsModels'
+import type { CMSVideoDetail } from '../../../core/cmsModels'
 import {
   resumePositionForEntry,
   type PlaybackHistoryEntry,
@@ -16,14 +16,9 @@ import {
   type PlaybackPreferencesPatch,
   type PlaybackProgressInput
 } from '../../../core/playbackHistory'
-import {
-  classifyMediaURL,
-  mediaFormatBadge,
-  type MediaFormat
-} from '../../../core/media'
+import { mediaFormatBadge, type MediaFormat } from '../../../core/media'
+import { describeEpisodePlayback } from '../../../core/episodePlayback'
 import { describePlaybackResource } from '../../../core/playbackResource'
-import { huyaEpisodeFormat } from '../../../core/huya'
-import { WoggEpisodeURL } from '../../../core/wogg'
 import type { DanmakuResult } from '../../../core/danmaku'
 import type { ResolvedPlaybackView, SiteView } from '../../../shared/ipc'
 import { DanmakuCanvasRenderer } from '../playback/DanmakuCanvasRenderer'
@@ -43,7 +38,6 @@ import { formatTime, toErrorMessage } from '../utils'
 import { DanmakuSettingsPanel } from './DanmakuSettingsPanel'
 import { DanmakuMatchSection, withDanmakuSourceHint } from './DanmakuMatchSection'
 import { EpisodeDrawer } from './EpisodeDrawer'
-import type { EpisodePresentation } from './EpisodeGrid'
 import { Icon } from './Icon'
 
 interface PlayerViewProps {
@@ -83,22 +77,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   quark: '夸克网盘',
   aliyun: '阿里云盘',
   uc: 'UC网盘'
-}
-
-function isWoggEpisode(rawURL: string): boolean {
-  return WoggEpisodeURL.parse(rawURL) !== undefined
-}
-
-/** Whether an episode can be played and what to say about it on hover. */
-function episodePresentation(episode: CMSEpisode, isLive: boolean): EpisodePresentation {
-  const cloudShare = isWoggEpisode(episode.rawURL)
-  // Live rooms resolve their stream at play time instead of a file address.
-  const format: MediaFormat = isLive ? { kind: 'flv' } : classifyMediaURL(episode.rawURL)
-  const playable = cloudShare || format.kind !== 'unsupported'
-  if (cloudShare) {
-    return { playable, tooltip: '云盘公开分享选集，播放时解析临时播放地址' }
-  }
-  return { playable, tooltip: playable ? episode.rawURL : format.reason }
 }
 
 function formatFileSize(bytes: number): string {
@@ -861,7 +839,7 @@ export function PlayerView({
     const nextSource = detail.playSources[index]
     if (!nextSource) return
     const firstPlayable = nextSource.episodes.findIndex((item) =>
-      describePlaybackResource(item.rawURL, site.compatibility.kind).resolution !== 'unsupported'
+      describeEpisodePlayback(item.rawURL, site.compatibility.kind).playable
     )
     void navigateAfterCleanup(index, firstPlayable >= 0 ? firstPlayable : 0)
   }
@@ -986,14 +964,9 @@ export function PlayerView({
     )
   }
 
-  const isWogg = isWoggEpisode(episode.rawURL)
-  const format: MediaFormat =
-    resolvedInfo?.format ??
-    (isHuya
-      ? (huyaEpisodeFormat(episode.rawURL) ?? { kind: 'flv' })
-      : isWogg
-        ? { kind: 'httpOther' }
-        : classifyMediaURL(episode.rawURL))
+  const episodePlayback = describeEpisodePlayback(episode.rawURL, site.compatibility.kind)
+  const isCloudDrive = episodePlayback.resource.kind === 'cloudDrive'
+  const format: MediaFormat | undefined = resolvedInfo?.format ?? episodePlayback.format
   const errorText = snapshot.error ?? localError
   // A failed match is the one danmaku state worth pointing at while the panel is closed.
   const danmakuFailed = playbackPreferences.danmakuEnabled && danmakuStatus === 'error'
@@ -1397,7 +1370,7 @@ export function PlayerView({
             episodes={source.episodes}
             resetKey={`${site.id}:${detail.summary.id}:${safeSourceIndex}`}
             selectedEpisodeIndex={safeEpisodeIndex}
-            getPresentation={(item) => episodePresentation(item, isHuya)}
+            getPresentation={(item) => describeEpisodePlayback(item.rawURL, site.compatibility.kind)}
             onSelectEpisode={(index) => {
               setOverlay('none')
               void navigateAfterCleanup(safeSourceIndex, index)
@@ -1419,13 +1392,17 @@ export function PlayerView({
       </div>
 
       <div className="player-foot">
-        <span className={`format-badge${format.kind === 'unsupported' ? ' bad' : ''}`}>
-          {isWogg && !resolvedInfo
+        <span className={`format-badge${format?.kind === 'unsupported' ? ' bad' : ''}`}>
+          {isCloudDrive && !resolvedInfo
             ? resolving
               ? '云盘解析中'
               : '云盘'
-            : mediaFormatBadge(format)}
-          {format.kind === 'unsupported' && (resolvedInfo || !isWogg)
+            : format
+              ? mediaFormatBadge(format)
+              : resolving
+                ? '地址解析中'
+                : '播放时解析'}
+          {format?.kind === 'unsupported' && (resolvedInfo || !isCloudDrive)
             ? ` · ${format.reason}`
             : ''}
         </span>
@@ -1456,7 +1433,7 @@ export function PlayerView({
           <div className="player-tech-body">
             <div className="player-info-row">
               <span className="player-info-label">播放地址</span>
-              {isWogg || isHuya ? (
+              {isCloudDrive || isHuya ? (
                 <div className="player-url">
                   {resolvedInfo
                     ? `${PROVIDER_LABELS[resolvedInfo.provider] ?? resolvedInfo.provider} · 临时地址已隐藏`
