@@ -42,9 +42,15 @@ describe('per-site source capabilities', () => {
     expect(deriveSourceCapabilities(site('appleCMSJSON', false)).operations.search).toBe('unsupported')
   })
 
-  it('keeps native Huya search available despite its legacy declaration', () => {
+  it('keeps every native Huya operation available despite its legacy declaration', () => {
     const capabilities = deriveSourceCapabilities(site('huyaLive', false))
-    expect(capabilities.operations.search).toBe('supported')
+    expect(capabilities.operations).toEqual({
+      categories: 'supported',
+      browse: 'supported',
+      search: 'supported',
+      detail: 'supported',
+      playback: 'supported'
+    })
   })
 
   it('marks Wogg homepage/category browsing, search, detail and playback available', () => {
@@ -73,6 +79,17 @@ describe('per-site source capabilities', () => {
       expect(deriveSourceCapabilities(site(kind, false)).operations.search).toBe('unsupported')
     }
   )
+
+  it('fails closed for an unclassified runtime kind', () => {
+    const compatibility = { kind: 'futureSpider' } as unknown as SiteCompatibility
+    expect(deriveSourceCapabilities({ searchable: true, compatibility }).operations).toEqual({
+      categories: 'runtime-dependent',
+      browse: 'runtime-dependent',
+      search: 'runtime-dependent',
+      detail: 'runtime-dependent',
+      playback: 'runtime-dependent'
+    })
+  })
 
   it('marks every operation unsupported for an unrecognized source', () => {
     expect(deriveSourceCapabilities(site('unsupported')).operations).toEqual({

@@ -44,10 +44,31 @@ export type SiteCompatibility =
   | { kind: 'pythonSpider' }
   | { kind: 'unsupported'; reason: SiteUnsupportedReason }
 
+type SourceKind = SiteCompatibility['kind']
+
+// Every SourceKind needs an explicit decision. Unknown runtime values fail closed
+// as Spider so a missing registration cannot bypass per-site authorization.
+const SOURCE_KIND_METADATA = {
+  appleCMSJSON: { spider: false },
+  huyaLive: { spider: false },
+  woggCloud: { spider: false },
+  jsSpider: { spider: true },
+  androidSpider: { spider: true },
+  pythonSpider: { spider: true },
+  unsupported: { spider: false }
+} as const satisfies Record<SourceKind, { spider: boolean }>
+
+export type SpiderSourceKind = {
+  [Kind in SourceKind]: (typeof SOURCE_KIND_METADATA)[Kind]['spider'] extends true ? Kind : never
+}[SourceKind]
+
+export function isSpiderSourceKind(sourceKind: SourceKind): sourceKind is SpiderSourceKind {
+  const metadata: { spider: boolean } | undefined = SOURCE_KIND_METADATA[sourceKind]
+  return metadata?.spider ?? true
+}
+
 export function requiresSpiderAuthorization(compatibility: SiteCompatibility): boolean {
-  return compatibility.kind === 'jsSpider' ||
-    compatibility.kind === 'androidSpider' ||
-    compatibility.kind === 'pythonSpider'
+  return isSpiderSourceKind(compatibility.kind)
 }
 
 export interface TVBoxSite {

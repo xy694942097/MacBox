@@ -1,5 +1,5 @@
 import { resolveMediaURL, type DirectMediaFormat } from './media'
-import type { SiteCompatibility } from './tvbox'
+import { isSpiderSourceKind, type SiteCompatibility, type SpiderSourceKind } from './tvbox'
 import { WoggEpisodeURL } from './wogg'
 
 export type PlaybackTransport = 'native' | 'hls' | 'flv'
@@ -14,7 +14,7 @@ export interface ReadyPlaybackResource {
 
 export interface DeferredPlaybackResource {
   resolution: 'deferred'
-  kind: 'cloudDrive' | 'huyaLive' | 'jsSpider' | 'androidSpider' | 'pythonSpider'
+  kind: 'cloudDrive' | 'huyaLive' | SpiderSourceKind
   rawURL: string
 }
 
@@ -55,12 +55,7 @@ export function describePlaybackResource(
   rawURL: string,
   sourceKind: SiteCompatibility['kind']
 ): PlaybackResource {
-  if (
-    sourceKind === 'jsSpider' ||
-    sourceKind === 'androidSpider' ||
-    sourceKind === 'pythonSpider' ||
-    sourceKind === 'huyaLive'
-  ) {
+  if (isSpiderSourceKind(sourceKind) || sourceKind === 'huyaLive') {
     return { resolution: 'deferred', kind: sourceKind, rawURL }
   }
   if (WoggEpisodeURL.parse(rawURL) !== undefined) {
