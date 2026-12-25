@@ -1,6 +1,6 @@
 # MacBox
 
-MacBox 是一个基于 Electron + React + TypeScript 的跨平台桌面影视播放器，位于 [`desktop/`](desktop/README.md)。它可以消费 TVBox `sites` 配置，通过 HTTP 苹果 CMS JSON 接口浏览、搜索、查看详情与选集并实际播放 MP4/M3U8/HTTP-FLV；支持 Wogg 公开页面、夸克/阿里云盘/UC 公开分享、逐源授权的 JavaScript、Android/Java 与 Python Spider 隔离运行时、虎牙直播，以及官方消费者扫码登录与受限的单文件临时原画播放。无法执行的 XML 等站点会明确标注“不支持”和原因，不会伪装加载或播放。
+MacBox 是一个基于 Electron + React + TypeScript 的跨平台桌面影视播放器，位于 [`desktop/`](desktop/README.md)。它可以消费 TVBox `sites` 配置，通过 HTTP 苹果 CMS JSON 接口浏览、搜索、查看详情与选集并实际播放 MP4/M3U8/HTTP-FLV；支持 Wogg 公开页面、夸克/阿里云盘/UC 公开分享、逐源授权的 JavaScript、Android/Java 与 Python Spider 隔离运行时（Python 生产运行当前仅 macOS）、虎牙直播，以及官方消费者扫码登录与受限的单文件临时原画播放。无法执行的 XML 等站点会明确标注“不支持”和原因，不会伪装加载或播放。
 
 ## 功能
 
