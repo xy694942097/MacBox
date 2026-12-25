@@ -6,18 +6,22 @@ Electron + React + TypeScript 桌面版：共享 TypeScript Core 支持真实 CM
 
 ## TVBox type=3 JavaScript Spider（Item 123）
 
-`type=3` 且自身 `api` 指向 `.js` 的站点由主进程 QuickJS/WASM 沙箱运行；`csp_` key 不会覆盖真实 `.js` API 的识别，根级 `spider` JAR 也不会误伤这些条目。`csp_` Android/Java 与 `.py` Python 来源分别使用独立受限 helper，三类 Spider 都需要逐源明确授权。原生虎牙和 Wogg 适配器保持原路径。
+`type=3` 且自身 `api` 指向 `.js` 的站点由主进程 QuickJS/WASM 沙箱运行；`csp_` key 不会覆盖真实 `.js` API 的识别，根级 `spider` JAR 也不会误伤这些条目。`csp_` Android/Java 与 `.py` Python 来源分别使用独立受限 helper，三类 Spider 都需要逐源明确授权；Python 的生产平台边界见下节。原生虎牙和 Wogg 适配器保持原路径。
 
 - **逐源明确授权**：导入后所有 JS Spider 默认停用，不参与默认源、聚合搜索或仓内勾选搜索。侧栏「启」和浏览页「明确启用此源」会展示远程代码风险提示；只有授权后 main 才允许下载该源脚本。停用同时撤销选择与搜索资格，授权状态跨重启保存。
-- **当前协议子集**：普通全局脚本与 ES module；同步 `init` / `home` / `homeVod` / `category` / `search` / `detail` / `play`，并复用现有 CMS 分类、列表、详情、选集与缓存模型。提供有界 `req`、文本 `fetch`、`http.get/post(...).json()/text()`、基础 drpy2 Cheerio `pdfh/pdfa/pd`、字符串和同步定时器兼容层。异步 Promise 方法、完整浏览器事件循环和全部 drpy2 扩展 API 尚不支持。
+- **当前协议子集**：普通全局脚本与 ES module；`init` 和 `home` / `homeVod` / `category` / `search` / `detail` / `play` 六类模型方法，其中后六者可同步返回或返回 Promise，main 会等待结果并传播 Promise 拒绝，并复用现有 CMS 分类、列表、详情、选集与缓存模型。提供有界 `req`、文本 `fetch`、`http.get/post(...).json()/text()`、基础 drpy2 Cheerio `pdfh/pdfa/pd`、字符串和同步定时器兼容层。完整浏览器事件循环和全部 drpy2 扩展 API 尚不支持。
 - **首页与空页面**：JS Spider 源没有 `homeVod()`、`homeVod()` 返回 `{}` 或首页列表为空时，main 自动改取第一个真实分类的第一页，并在结果上附带 `fallbackCategory` 导航提示（仅 main 进程生成，不写入上游条目或缓存）；浏览页选中该分类、隐藏「全部」、翻页停留在同一分类，并显示「该源没有首页列表」。分类或列表请求失败显示原因和重试按钮，不会被当作空列表；分类、搜索为空时只提供真实可用的下一步（查看最新内容、搜索此源、本机搜索历史与当前分类名），不生成推荐或热词，不跨源填充。真实 Electron 隔离验收：`npm run verify:discovery`。
-- **依赖边界**：支持远程 HTTP(S) 相对模块、配置根下的 `assets://` 和限制在已导入配置目录内的本地依赖。不会静默改下第三方脚本，也不内置 TVBox 的 `assets://js/lib/*` 副本；配置缺少这些依赖时会明确失败。本地 realpath 与路径包含校验共同阻止目录逃逸。
+- **依赖边界**：支持远程 HTTP(S) 相对模块、限制在已导入配置目录内的本地依赖，以及 `assets://js/lib/` 与 `assets://js/vendor/` 下固定的 `cheerio.min.js`、`crypto-js.js` 内置兼容资产。不会静默改下第三方脚本，也不会把缺失的远程依赖替换为内置副本；未登记的 `assets://` 依赖会明确失败。本地 realpath 与路径包含校验共同阻止目录逃逸。
 - **资源限制**：每次操作使用全新 runtime/context，默认 25 秒、64 MiB QuickJS 堆、1 MiB 栈；另有独立 WASM 内存硬上限，覆盖 QuickJS 不计入堆限制的 `ArrayBuffer` 后备存储。单次最多 16 个请求，单响应 2 MiB、聚合响应 10 MiB；脚本数量/大小和返回值也有上限。HTTP 流达到上限即取消，不先分配完整响应。
-- **能力与播放边界**：guest 没有 Node、process、Buffer、文件系统、Shell、IPC 或云盘凭据对象；console 仅是无输出兼容层。网络桥和模块下载只允许公网 HTTP(S) 地址，拒绝 localhost、`.local`、回环、私网、链路本地、保留地址及 IPv4-mapped 私网地址；重定向最多 5 跳并逐跳重新校验。网络桥仅允许 GET/POST，拒绝 URL 凭据和危险请求头，响应不向 guest 暴露 `Set-Cookie`。播放仅接受可校验的公开 MP4/HLS 直链；外部解析、嗅探和自定义媒体请求头明确报错，不绕过登录、DRM、Cloudflare、付费或访问控制。
+- **能力与播放边界**：guest 没有 Node、process、Buffer、文件系统、Shell、IPC 或云盘凭据对象；console 仅是无输出兼容层。网络桥和模块下载只允许公网 HTTP(S) 地址，拒绝 localhost、`.local`、回环、私网、链路本地、保留地址及 IPv4-mapped 私网地址；应用内网络桥使用代理感知的 Chromium 网络栈并遵循会话代理，直连仍校验目标地址。重定向最多 5 跳并逐跳重新校验。网络桥仅允许 GET/POST，拒绝 URL 凭据和危险请求头，响应不向 guest 暴露 `Set-Cookie`。播放支持 `playUrl` 前缀与 `parse=1` / `jx=1` 的隔离网页嗅探，直链仍按现有媒体格式能力校验；只转发白名单安全媒体请求头，拒绝 Cookie、Authorization 等凭据头。`json:` / `parse:` 指定的外部解析服务仍明确拒绝，不绕过登录、DRM、Cloudflare、付费或访问控制。
 
-验证：`tests/jsSpider.test.ts` 使用脱敏 fixture 覆盖模型映射、ES module/drpy2 初始化、HTTP 包装、CSS helper、Node/文件隔离、死循环、QuickJS 堆与 WASM 后备存储上限、请求/响应上限、本地路径逃逸和播放拒绝；`tests/statePersistence.test.ts` 覆盖逐源授权持久化与搜索排除。默认测试不执行远程脚本。
+验证：`tests/jsSpider.test.ts` 使用脱敏 fixture 覆盖模型映射、Promise 解决/拒绝、ES module/drpy2 初始化、内置资产、HTTP 包装、CSS helper、网页嗅探与安全播放请求头、Node/文件隔离、死循环、QuickJS 堆与 WASM 后备存储上限、请求/响应上限、本地路径逃逸和播放拒绝；`tests/statePersistence.test.ts` 覆盖逐源授权持久化与搜索排除。默认测试不执行远程脚本。
 
-`MACBOX_LIVE_SPIDER=1 npx vitest run tests/jsSpiderLive.test.ts` 是显式联网用例，固定公开配置/规则提交，只输出数量，不输出凭据、播放地址或正文；为公开规则声明的 TVBox 内置 Cheerio/CryptoJS 资产，测试单独固定到公开明文依赖提交，生产没有此回退。它仍是单条 JS 规则探测，不代表所有第三方规则可用。跨 CMS、云盘公开预览、原生直播及三类 Spider 的固定真实播放验收使用 [`docs/source-test-matrix.md`](docs/source-test-matrix.md) 中的内置测试集。
+`MACBOX_LIVE_SPIDER=1 npx vitest run tests/jsSpiderLive.test.ts` 是显式联网用例，固定公开配置/规则提交，只输出数量，不输出凭据、播放地址或正文。它仍是单条 JS 规则探测，不代表所有第三方规则可用。跨 CMS、云盘公开预览、原生直播及三类 Spider 的固定真实播放验收使用 [`docs/source-test-matrix.md`](docs/source-test-matrix.md) 中的内置测试集。
+
+## Python Spider 平台边界
+
+`.py` Spider 的生产运行当前仅支持 macOS：主进程要求系统 `/usr/bin/sandbox-exec` 和 Python 3.9+，非 macOS 会明确拒绝执行，不会退化为无沙箱运行。`scripts/build-py-helper.mjs` 只检查 helper 源码语法，其固定的第三方 bundle 只包含面向 macOS CPython 3.9 的 universal2 wheels；非 CPython 3.9 解释器不安装该 bundle，使用 helper 自带 shim。Windows 打包配置会复制 helper 源码资源，但这不表示 Windows Python helper 已完整支持。详细协议、依赖和沙箱边界见 [`py-helper/README.md`](py-helper/README.md)。
 
 ## 虎牙直播
 
@@ -209,7 +213,7 @@ MACBOX_LIVE_ALIYUN_COMPARE=1 npx vitest run tests/liveAliyunCompare.test.ts
 - `MACBOX_LIVE_PHASE2=1`：显式开启 `tests/liveProviders.test.ts` 的真实公开分享探测。
 - `MACBOX_CLOUD_TEST_PROFILE`：仅用于显式真实 4K 验收的隔离 Electron profile，需已登录目标网盘；`MACBOX_CLOUD_SCREENSHOT_DIR` 可指定不含签名 URL 的截图目录。该验收会临时写入当前选集，成功和失败路径都只清理本轮新副本。
 
-CI：`.github/workflows/desktop-build.yml` 配置了 `macos-latest` 与 `windows-latest` 的依赖安装、单测、构建、zip 打包与 artifact 上传；尚未推送或触发远端 CI。
+CI：`.github/workflows/desktop-build.yml` 在 `desktop/**` 或该 workflow 变更的 push / pull request 以及手动触发时，于 `macos-latest` 与 `windows-latest` 安装依赖、运行单测和构建、完成 zip 打包并上传 artifact；`.github/workflows/sdlc-harness.yml` 在 push / pull request 和手动触发时运行 macOS / Windows fast verify（含隔离 smoke）并上传报告。这里只描述当前配置与触发条件，不代表最近一次远端运行已通过。
 
 ## 版本与更新说明
 
@@ -231,5 +235,5 @@ CI：`.github/workflows/desktop-build.yml` 配置了 `macos-latest` 与 `windows
 - 不实现持久化、后台或任意文件转存授权；逐文件确认的原画路线只处理当前文件，每次清理只针对本会话新副本。早期版本同款 Open/AList 原画链路已完成真实超过两分钟、后续媒体数据、原文件总字节、实际宽高及新副本删除验收；当时本集实际为 1080p，新逐文件确认实现需对授权 4K 文件另行验收。源码同款 Open/AList 原画链路已完成真实超过两分钟、后续媒体数据、原文件总字节、实际宽高及新副本删除验收；本集实际为 1080p，4K 仍需以其他 4K 文件的真实解码宽高单独验证。
 - 未接入 libmpv，MKV/ASS 等格式当前明确不支持；无外挂字幕/音轨切换 UI。
 - 未实现完整真实源兼容矩阵页面等剩余边缘交互；上一集/下一集在本次真实单集主流程中仅验证了单集禁用状态。
-- Windows 尚未在本机实际运行验证；CI 构建配置已准备但未推送触发。
+- Windows 尚未在本机实际运行验证；上述 CI 已配置 Windows 单测、构建、打包和 fast verify，但不能替代 Windows 真机交互验证。Python Spider 生产运行时仅支持 macOS，不能由 Windows 打包配置推断其可用。
 - 仅做本机 ad-hoc 签名；未做 Developer ID 签名、公证与自动发布。
