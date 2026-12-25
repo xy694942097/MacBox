@@ -48,6 +48,33 @@ function resolverWith(overrides: {
   })
 }
 
+const spiderCases = [
+  {
+    kind: 'jsSpider',
+    siteId: 'js-source',
+    target: { siteId: 'js-source', name: 'JS Fixture', api: 'fixture.js' },
+    locatorMethod: 'resolveJSSpiderTarget',
+    serviceName: 'jsSpider',
+    qualityLabel: 'Spider 解析'
+  },
+  {
+    kind: 'androidSpider',
+    siteId: 'android-source',
+    target: { siteId: 'android-source', name: 'Android Fixture', api: 'fixture.dex' },
+    locatorMethod: 'resolveCspSpiderTarget',
+    serviceName: 'cspSpider',
+    qualityLabel: 'Android Spider 解析'
+  },
+  {
+    kind: 'pythonSpider',
+    siteId: 'python-source',
+    target: { siteId: 'python-source', name: 'Python Fixture', api: 'fixture.py' },
+    locatorMethod: 'resolvePythonSpiderTarget',
+    serviceName: 'pythonSpider',
+    qualityLabel: 'Python Spider 解析'
+  }
+] as const
+
 describe('PlaybackResolver', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -55,41 +82,44 @@ describe('PlaybackResolver', () => {
     headerMocks.proxy.mockResolvedValue('http://127.0.0.1:3000/spider/ticket')
   })
 
-  it('keeps Spider target authorization, playback tickets and sender teardown', async () => {
+  it.each(spiderCases)('keeps $kind target authorization, playback tickets and sender teardown', async (testCase) => {
+    const { kind, siteId, target, locatorMethod, serviceName, qualityLabel } = testCase
     const sender = senderWithID(7)
-    const target = { siteId: 'js-source', name: 'Fixture', api: 'fixture.js' }
     const playback = {
       url: 'https://media.example.test/movie.m3u8',
       headers: { 'User-Agent': 'fixture' },
       format: { kind: 'hls' }
     }
     const play = vi.fn().mockResolvedValue(playback)
+    const resolveTarget = vi.fn(() => target)
     const revokeOwner = vi.fn()
     const locator = {
-      resolveSite: vi.fn(() => ({ compatibility: { kind: 'jsSpider' } })),
-      resolveJSSpiderTarget: vi.fn(() => target)
+      resolveSite: vi.fn(() => ({ compatibility: { kind } })),
+      [locatorMethod]: resolveTarget
     } as unknown as SourceLocator
     const resolver = resolverWith({
       locator,
-      services: { jsSpider: { play } } as unknown as SourceRuntimeServices,
+      services: { [serviceName]: { play } } as unknown as SourceRuntimeServices,
       mediaRemux: { revokeOwner } as unknown as MediaRemuxService
     })
 
     const view = await resolver.resolve({
-      siteId: 'js-source',
+      siteId,
       rawUrl: 'opaque-episode',
       flag: ' line ',
       videoId: ' video '
     }, sender)
 
     expect(revokeOwner).toHaveBeenCalledWith(7)
+    expect(resolveTarget).toHaveBeenCalledWith(siteId)
     expect(play).toHaveBeenCalledWith(target, 'line', 'opaque-episode', 'video')
     expect(headerMocks.register).toHaveBeenCalledWith(7, 41, playback.url, playback.headers)
+    expect(headerMocks.proxy).toHaveBeenCalledWith(7, 41)
     expect(view).toEqual({
-      provider: 'jsSpider',
+      provider: kind,
       url: 'http://127.0.0.1:3000/spider/ticket',
       format: { kind: 'hls' },
-      qualityLabel: 'Spider 解析',
+      qualityLabel,
       officialPreviewNotice: ''
     })
 
@@ -97,6 +127,57 @@ describe('PlaybackResolver', () => {
     expect(headerMocks.clear).toHaveBeenCalledWith(7)
     sender.emit('destroyed')
     expect(headerMocks.destroy).toHaveBeenCalledWith(7)
+  })
+
+  it.each(spiderCases)('propagates $kind playback failures without creating a playback proxy', async (testCase) => {
+    const { kind, siteId, target, locatorMethod, serviceName } = testCase
+    const failure = new Error(`${kind} playback failed`)
+    const play = vi.fn().mockRejectedValue(failure)
+    const resolveTarget = vi.fn(() => target)
+    const resolver = resolverWith({
+      locator: {
+        resolveSite: vi.fn(() => ({ compatibility: { kind } })),
+        [locatorMethod]: resolveTarget
+      } as unknown as SourceLocator,
+      services: { [serviceName]: { play } } as unknown as SourceRuntimeServices
+    })
+
+    await expect(resolver.resolve({ siteId, rawUrl: 'opaque-episode' }, senderWithID(8)))
+      .rejects.toBe(failure)
+    expect(resolveTarget).toHaveBeenCalledWith(siteId)
+    expect(play).toHaveBeenCalledWith(target, '', 'opaque-episode', undefined)
+    expect(headerMocks.register).not.toHaveBeenCalled()
+    expect(headerMocks.proxy).not.toHaveBeenCalled()
+  })
+
+  it('keeps Huya live playback outside the Spider proxy contract', async () => {
+    const resolved = {
+      url: 'https://huya.example.test/live.flv',
+      format: { kind: 'flv' },
+      qualityLabel: '蓝光 10M',
+      isLive: true
+    }
+    const resolvePlayback = vi.fn().mockResolvedValue(resolved)
+    const resolver = resolverWith({
+      locator: {
+        resolveSite: vi.fn(() => ({ compatibility: { kind: 'huyaLive' } }))
+      } as unknown as SourceLocator,
+      services: { huya: { resolvePlayback } } as unknown as SourceRuntimeServices
+    })
+
+    const view = await resolver.resolve({
+      siteId: 'huya',
+      rawUrl: 'https://www.huya.test/room'
+    }, senderWithID(8))
+
+    expect(resolvePlayback).toHaveBeenCalledWith('https://www.huya.test/room')
+    expect(view).toEqual({
+      provider: 'huya',
+      ...resolved,
+      officialPreviewNotice: ''
+    })
+    expect(headerMocks.register).not.toHaveBeenCalled()
+    expect(headerMocks.proxy).not.toHaveBeenCalled()
   })
 
   it('keeps Quark MKV lossless remux orchestration in the playback module', async () => {

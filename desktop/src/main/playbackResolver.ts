@@ -3,9 +3,11 @@ import type { ResolvedPlaybackView } from '../shared/ipc'
 import {
   cloudPreviewNotice,
   cloudProviderLabel,
+  isSpiderSourceKind,
   mediaFormatForCloudPlayback,
   type CloudDrivePlaybackInfo,
-  type CloudDrivePlaybackOptions
+  type CloudDrivePlaybackOptions,
+  type SpiderSourceKind
 } from '../core'
 import type { CloudAuthManager } from './cloudAuth'
 import type { CloudMediaRequestAuthorizer } from './cloudMediaRequestAuthorizer'
@@ -50,59 +52,8 @@ export class PlaybackResolver {
     const site = this.deps.locator.resolveSite(siteId)
     const resource = describePlaybackResource(rawUrl, site.compatibility.kind)
     const playbackGeneration = this.beginPlayback(sender)
-    if (resource.kind === 'jsSpider') {
-      const flag = optionalString(query.flag, 300) ?? ''
-      const videoId = optionalString(query.videoId, 200)
-      const playback = await this.deps.services.jsSpider.play(
-        this.deps.locator.resolveJSSpiderTarget(siteId),
-        flag,
-        rawUrl,
-        videoId
-      )
-      registerSpiderPlaybackHeaders(sender.id, playbackGeneration, playback.url, playback.headers)
-      return {
-        provider: 'jsSpider',
-        url: await resolveSpiderPlaybackProxyURL(sender.id, playbackGeneration),
-        format: playback.format,
-        qualityLabel: 'Spider 解析',
-        officialPreviewNotice: ''
-      }
-    }
-    if (resource.kind === 'androidSpider') {
-      const flag = optionalString(query.flag, 300) ?? ''
-      const videoId = optionalString(query.videoId, 200)
-      const playback = await this.deps.services.cspSpider.play(
-        this.deps.locator.resolveCspSpiderTarget(siteId),
-        flag,
-        rawUrl,
-        videoId
-      )
-      registerSpiderPlaybackHeaders(sender.id, playbackGeneration, playback.url, playback.headers)
-      return {
-        provider: 'androidSpider',
-        url: await resolveSpiderPlaybackProxyURL(sender.id, playbackGeneration),
-        format: playback.format,
-        qualityLabel: 'Android Spider 解析',
-        officialPreviewNotice: ''
-      }
-    }
-    if (resource.kind === 'pythonSpider') {
-      const flag = optionalString(query.flag, 300) ?? ''
-      const videoId = optionalString(query.videoId, 200)
-      const playback = await this.deps.services.pythonSpider.play(
-        this.deps.locator.resolvePythonSpiderTarget(siteId),
-        flag,
-        rawUrl,
-        videoId
-      )
-      registerSpiderPlaybackHeaders(sender.id, playbackGeneration, playback.url, playback.headers)
-      return {
-        provider: 'pythonSpider',
-        url: await resolveSpiderPlaybackProxyURL(sender.id, playbackGeneration),
-        format: playback.format,
-        qualityLabel: 'Python Spider 解析',
-        officialPreviewNotice: ''
-      }
+    if (isSpiderSourceKind(site.compatibility.kind)) {
+      return this.resolveSpiderPlayback(site.compatibility.kind, query, sender, playbackGeneration)
     }
     if (resource.kind === 'huyaLive') {
       // The temporary line URL is resolved here and only kept in renderer memory.
@@ -138,6 +89,56 @@ export class PlaybackResolver {
     } finally {
       this.deps.mediaRemux?.revoke(sessionID)
       this.deps.cloudMediaRequests.revoke(sessionID)
+    }
+  }
+
+  private async resolveSpiderPlayback(
+    kind: SpiderSourceKind,
+    query: PlaybackQuery,
+    sender: WebContents,
+    playbackGeneration: number
+  ): Promise<ResolvedPlaybackView> {
+    const { siteId, rawUrl } = query
+    const flag = optionalString(query.flag, 300) ?? ''
+    const videoId = optionalString(query.videoId, 200)
+    const runtimes = {
+      jsSpider: {
+        qualityLabel: 'Spider 解析',
+        play: () => this.deps.services.jsSpider.play(
+          this.deps.locator.resolveJSSpiderTarget(siteId),
+          flag,
+          rawUrl,
+          videoId
+        )
+      },
+      androidSpider: {
+        qualityLabel: 'Android Spider 解析',
+        play: () => this.deps.services.cspSpider.play(
+          this.deps.locator.resolveCspSpiderTarget(siteId),
+          flag,
+          rawUrl,
+          videoId
+        )
+      },
+      pythonSpider: {
+        qualityLabel: 'Python Spider 解析',
+        play: () => this.deps.services.pythonSpider.play(
+          this.deps.locator.resolvePythonSpiderTarget(siteId),
+          flag,
+          rawUrl,
+          videoId
+        )
+      }
+    }
+    const runtime = runtimes[kind]
+    const playback = await runtime.play()
+    registerSpiderPlaybackHeaders(sender.id, playbackGeneration, playback.url, playback.headers)
+    return {
+      provider: kind,
+      url: await resolveSpiderPlaybackProxyURL(sender.id, playbackGeneration),
+      format: playback.format,
+      qualityLabel: runtime.qualityLabel,
+      officialPreviewNotice: ''
     }
   }
 
