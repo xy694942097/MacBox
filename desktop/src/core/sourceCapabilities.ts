@@ -6,7 +6,7 @@
  * the user authorizes that site and its rule finishes loading.
  */
 
-import type { TVBoxSite } from './tvbox'
+import { isSpiderSourceKind, type TVBoxSite } from './tvbox'
 
 export type SourceOperationSupport = 'supported' | 'runtime-dependent' | 'unsupported'
 
@@ -25,7 +25,20 @@ export interface SourceCapabilities {
 export type SourceCapabilityInput = Pick<TVBoxSite, 'searchable' | 'compatibility'>
 
 export function deriveSourceCapabilities(site: SourceCapabilityInput): SourceCapabilities {
-  switch (site.compatibility.kind) {
+  const kind = site.compatibility.kind
+  if (isSpiderSourceKind(kind)) {
+    return {
+      operations: {
+        categories: 'runtime-dependent',
+        browse: 'runtime-dependent',
+        search: site.searchable ? 'runtime-dependent' : 'unsupported',
+        detail: 'runtime-dependent',
+        playback: 'runtime-dependent'
+      }
+    }
+  }
+
+  switch (kind) {
     case 'appleCMSJSON':
       return {
         operations: {
@@ -58,18 +71,6 @@ export function deriveSourceCapabilities(site: SourceCapabilityInput): SourceCap
           playback: 'supported'
         }
       }
-    case 'jsSpider':
-    case 'androidSpider':
-    case 'pythonSpider':
-      return {
-        operations: {
-          categories: 'runtime-dependent',
-          browse: 'runtime-dependent',
-          search: site.searchable ? 'runtime-dependent' : 'unsupported',
-          detail: 'runtime-dependent',
-          playback: 'runtime-dependent'
-        }
-      }
     case 'unsupported':
       return {
         operations: {
@@ -80,6 +81,10 @@ export function deriveSourceCapabilities(site: SourceCapabilityInput): SourceCap
           playback: 'unsupported'
         }
       }
+    default: {
+      const unhandledKind: never = kind
+      throw new Error(`Unclassified source kind: ${String(unhandledKind)}`)
+    }
   }
 }
 

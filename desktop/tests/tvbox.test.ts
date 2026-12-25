@@ -15,9 +15,38 @@ import {
   parseTVBoxConfigBytes,
   parseTVBoxConfigText,
   relaxConfigJSONText,
+  requiresSpiderAuthorization,
   stripJsonComments,
   unwrapBase64Payload
 } from '../src/core'
+import type { SiteCompatibility } from '../src/core/tvbox'
+
+describe('Spider source authorization', () => {
+  it.each([
+    { kind: 'jsSpider' },
+    { kind: 'androidSpider' },
+    { kind: 'pythonSpider' }
+  ] as const)('requires per-site authorization for $kind', (compatibility) => {
+    expect(requiresSpiderAuthorization(compatibility)).toBe(true)
+  })
+
+  it.each([
+    { kind: 'appleCMSJSON', baseURL: 'https://example.test' },
+    { kind: 'huyaLive', baseURL: 'https://example.test' },
+    { kind: 'woggCloud', baseURL: 'https://example.test' },
+    {
+      kind: 'unsupported',
+      reason: { kind: 'unknownType', code: 'unknownType', message: 'Unsupported' }
+    }
+  ] as const)('does not require Spider authorization for $kind', (compatibility) => {
+    expect(requiresSpiderAuthorization(compatibility)).toBe(false)
+  })
+
+  it('fails closed for a runtime kind that has not been classified yet', () => {
+    const compatibility = { kind: 'futureSpider' } as unknown as SiteCompatibility
+    expect(requiresSpiderAuthorization(compatibility)).toBe(true)
+  })
+})
 
 describe('TVBoxConfigParser', () => {
   it('parses common TVBox config with variants and conservative compatibility', () => {

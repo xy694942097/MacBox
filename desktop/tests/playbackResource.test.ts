@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CMSVideoDetail } from '../src/core/cmsModels'
 import { describePlaybackResource } from '../src/core/playbackResource'
+import type { SiteCompatibility } from '../src/core/tvbox'
 import { WoggEpisodeURL } from '../src/core/wogg'
 
 function detailWithEpisodes(rawURLs: string[]): CMSVideoDetail {
@@ -83,11 +84,24 @@ describe('playback resources', () => {
     )
   })
 
-  it('preserves deferred source priority over a cloud-looking opaque Spider URL', () => {
-    const rawURL = WoggEpisodeURL.make('share-q', 'file-q', 'token-q', 'root', '01.mp4')
-    expect(describePlaybackResource(rawURL, 'jsSpider')).toEqual({
+  it.each(['jsSpider', 'androidSpider', 'pythonSpider', 'huyaLive'] as const)(
+    'preserves deferred %s priority over a cloud-looking opaque URL',
+    (kind) => {
+      const rawURL = WoggEpisodeURL.make('share-q', 'file-q', 'token-q', 'root', '01.mp4')
+      expect(describePlaybackResource(rawURL, kind)).toEqual({
+        resolution: 'deferred',
+        kind,
+        rawURL
+      })
+    }
+  )
+
+  it('defers an unclassified runtime kind instead of treating its URL as direct media', () => {
+    const sourceKind = 'futureSpider' as unknown as SiteCompatibility['kind']
+    const rawURL = 'https://media.example.test/episode.mp4'
+    expect(describePlaybackResource(rawURL, sourceKind)).toEqual({
       resolution: 'deferred',
-      kind: 'jsSpider',
+      kind: 'futureSpider',
       rawURL
     })
   })
