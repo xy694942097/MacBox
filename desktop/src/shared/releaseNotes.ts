@@ -23,6 +23,7 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
     version: '0.4.0',
     changes: [
+      'Windows 安装始终重新构建当前源码和 Android helper，使用全新的隔离目录；只有新构建成功才替换现有版本，失败时恢复完整旧版本。',
       '在非 macOS 平台使用 Python Spider 时，会在读取或下载规则前明确提示仅支持 macOS，不再产生规则网络请求。',
       '统一详情页与播放页的选集状态和提示；Spider 选集不再被原始地址误判为不支持，虎牙直播按 HLS / FLV 线路显示格式。',
       '修复开启代理的 fake-ip 模式时，Spider 的 JAR、脚本与配置被误判为私网地址而加载失败的问题；三类 Spider 统一走代理感知网络。',
