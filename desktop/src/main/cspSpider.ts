@@ -275,7 +275,6 @@ export class CspSpiderService {
   private readonly helperPath?: string
   private readonly javaExecutable?: string
   private readonly command?: CspSpiderServiceOptions['command']
-  private javaPromise?: Promise<string>
   private readonly pendingDownloads = new Map<string, Promise<DownloadedFile>>()
   private readonly pendingHome = new Map<string, Promise<string>>()
   private recentJar?: { key: string; file: DownloadedFile; timer: NodeJS.Timeout }
@@ -383,7 +382,7 @@ export class CspSpiderService {
     }
   }
 
-  private async materializeJar(target: CspSpiderTarget, tempDir: string, signal?: AbortSignal) {
+  private async materializeJar(target: CspSpiderTarget, jarPath: string, signal?: AbortSignal) {
     const descriptor = target.jar?.trim() || target.spider?.trim() || ''
     const { reference, md5 } = parseCspJarDescriptor(descriptor)
     let bytes: Buffer
@@ -418,10 +417,9 @@ export class CspSpiderService {
       const actual = createHash('md5').update(bytes).digest('hex')
       if (actual !== md5) throw new Error('Android Spider JAR 与配置声明的 MD5 不一致')
     }
-    const jarPath = path.join(tempDir, 'input.jar')
     await fs.writeFile(jarPath, bytes, { mode: 0o600, flag: 'wx' })
     await fs.chmod(jarPath, 0o400)
-    return { jarPath, remember }
+    return { remember }
   }
 
   private async materializeExt(target: CspSpiderTarget, signal?: AbortSignal): Promise<string> {
@@ -448,8 +446,9 @@ export class CspSpiderService {
     const helperPath = this.helperPath ?? defaultHelperPath()
     const stat = await fs.stat(helperPath).catch(() => undefined)
     if (!stat?.isFile()) throw new Error('Android Spider helper 未安装，请先构建或安装 csp-helper')
-    this.javaPromise ??= this.javaExecutable ? Promise.resolve(this.javaExecutable) : findJava17()
-    const executable = await this.javaPromise
+    const executable = this.javaExecutable
+      ? await assertJava17(path.resolve(this.javaExecutable))
+      : await findJava17()
     const javaHome = path.dirname(path.dirname(executable))
     const env: Record<string, string> = {
       HOME: context.tempDir,
@@ -490,12 +489,16 @@ export class CspSpiderService {
     signal?.addEventListener('abort', abortFromParent, { once: true })
     if (signal?.aborted) controller.abort()
     try {
-      const { jarPath, remember } = await this.materializeJar(target, tempDir, signal)
-      const ext = await this.materializeExt(target, signal)
       const helperPath = this.helperPath ?? defaultHelperPath()
-      const command = this.command
-        ? await this.command({ helperPath, tempDir, jarPath })
+      const jarPath = path.join(tempDir, 'input.jar')
+      // Production prerequisites are checked once per invocation, before any
+      // remote JAR/ext request. Fixture commands deliberately skip host Java.
+      const preparedCommand = this.command
+        ? undefined
         : await this.productionCommand({ helperPath, tempDir, jarPath })
+      const { remember } = await this.materializeJar(target, jarPath, signal)
+      const ext = await this.materializeExt(target, signal)
+      const command = preparedCommand ?? await this.command!({ helperPath, tempDir, jarPath })
       child = spawn(command.executable, command.args, {
         cwd: tempDir,
         env: command.env ?? { HOME: tempDir, TMPDIR: tempDir },
