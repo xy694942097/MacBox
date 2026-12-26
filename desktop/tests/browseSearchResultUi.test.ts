@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { deriveSourceCapabilities } from '../src/core/sourceCapabilities'
+import { deriveSourceCapabilities, deriveSourceRuntimeSupport } from '../src/core/sourceCapabilities'
 import type { ScopedSearchResult } from '../src/core/scopedSearch'
 import { BrowseView } from '../src/renderer/src/components/BrowseView'
 import type { SiteView } from '../src/shared/ipc'
@@ -20,7 +20,8 @@ const site: SiteView = {
   name: '当前源',
   api: source.compatibility.baseURL,
   ...source,
-  capabilities: deriveSourceCapabilities(source)
+  capabilities: deriveSourceCapabilities(source),
+  runtimeSupport: deriveSourceRuntimeSupport(source, 'darwin')
 }
 
 function result(partial: boolean): ScopedSearchResult {

@@ -101,7 +101,7 @@ export default function App(): JSX.Element {
         id: site.id,
         configId: site.configId,
         name: site.name,
-        searchAvailable: sourceOperationAvailable(
+        searchAvailable: site.runtimeSupport.supported && sourceOperationAvailable(
           site.capabilities.operations.search,
           site.spiderEnabled === true
         )

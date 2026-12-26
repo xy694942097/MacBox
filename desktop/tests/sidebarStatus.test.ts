@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SiteCompatibility } from '../src/core/tvbox'
-import { deriveSourceCapabilities } from '../src/core/sourceCapabilities'
+import { deriveSourceCapabilities, deriveSourceRuntimeSupport } from '../src/core/sourceCapabilities'
 import type { SiteView } from '../src/shared/ipc'
 import { isSiteStatusOk, siteBadgeClass, siteStatus } from '../src/core/sourceLibrary'
 
@@ -20,6 +20,7 @@ function site(compatibility: SiteCompatibility, spiderEnabled?: boolean): SiteVi
     api: '',
     ...source,
     capabilities: deriveSourceCapabilities(source),
+    runtimeSupport: deriveSourceRuntimeSupport(source, 'darwin'),
     ...(spiderEnabled === undefined ? {} : { spiderEnabled })
   }
 }

@@ -19,7 +19,8 @@ const site: SiteView = {
   name: '玩偶哥哥',
   api: source.compatibility.baseURL,
   ...source,
-  capabilities: deriveSourceCapabilities(source)
+  capabilities: deriveSourceCapabilities(source),
+  runtimeSupport: { supported: true }
 }
 
 describe('BrowseView Wogg discovery', () => {

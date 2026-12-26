@@ -22,9 +22,38 @@ export interface SourceCapabilities {
   operations: SourceOperationCapabilities
 }
 
+export interface SourceRuntimeSupport {
+  supported: boolean
+  reason?: string
+}
+
+export function deriveSourceRuntimeSupport(
+  site: Pick<TVBoxSite, 'compatibility'>,
+  platform: NodeJS.Platform
+): SourceRuntimeSupport {
+  if (site.compatibility.kind === 'pythonSpider' && platform !== 'darwin') {
+    return { supported: false, reason: 'Python Spider 当前仅支持 macOS' }
+  }
+  return { supported: true }
+}
+
 export type SourceCapabilityInput = Pick<TVBoxSite, 'searchable' | 'compatibility'>
 
-export function deriveSourceCapabilities(site: SourceCapabilityInput): SourceCapabilities {
+export function deriveSourceCapabilities(
+  site: SourceCapabilityInput,
+  platform?: NodeJS.Platform
+): SourceCapabilities {
+  if (platform !== undefined && !deriveSourceRuntimeSupport(site, platform).supported) {
+    return {
+      operations: {
+        categories: 'unsupported',
+        browse: 'unsupported',
+        search: 'unsupported',
+        detail: 'unsupported',
+        playback: 'unsupported'
+      }
+    }
+  }
   const kind = site.compatibility.kind
   if (isSpiderSourceKind(kind)) {
     return {

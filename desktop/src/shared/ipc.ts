@@ -20,6 +20,7 @@ import type {
   SearchHistoryEntry,
   SiteCompatibility,
   SourceCapabilities,
+  SourceRuntimeSupport,
   SourceLibraryPreferences,
   SourceLibraryPreferencesPatch
 } from '../core'
@@ -83,6 +84,8 @@ export interface SiteView {
   compatibility: SiteCompatibility
   /** Derived per-site capabilities; never inferred from repository structure. */
   capabilities: SourceCapabilities
+  /** Supplied by main so the renderer never infers runtime support from a platform string. */
+  runtimeSupport: SourceRuntimeSupport
   /** Present for JS Spider sources; false forbids loading any rule script. */
   spiderEnabled?: boolean
 }
