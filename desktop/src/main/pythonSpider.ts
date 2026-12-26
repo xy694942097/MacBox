@@ -471,6 +471,9 @@ export class PythonSpiderService {
     args: Record<string, unknown>,
     signal?: AbortSignal
   ): Promise<string> {
+    if (process.platform !== 'darwin') {
+      throw new Error('Python Spider 当前仅支持 macOS：沙箱依赖系统的 sandbox-exec')
+    }
     if (!(OPERATIONS as readonly string[]).includes(operation)) {
       throw new Error('不允许调用未知 Python Spider 方法')
     }
