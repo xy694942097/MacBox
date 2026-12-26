@@ -17,6 +17,12 @@ import {
   type PlaybackProgressInput
 } from '../../../core/playbackHistory'
 import { mediaFormatBadge, type MediaFormat } from '../../../core/media'
+import {
+  decideLiveRecovery,
+  LIVE_RETRY_DELAY_MS,
+  MAX_LIVE_AUTO_STEPS,
+  type LiveRecoveryDecision
+} from '../../../core/liveRecovery'
 import { describeEpisodePlayback } from '../../../core/episodePlayback'
 import { describePlaybackResource } from '../../../core/playbackResource'
 import type { DanmakuResult } from '../../../core/danmaku'
@@ -85,35 +91,16 @@ function formatFileSize(bytes: number): string {
   return `${Math.ceil(bytes / 1024)} KB`
 }
 
-// Live playback follows Box's live controller behavior: on failure re-resolve a
-// fresh temporary URL for the current line, switch to the next line once that
-// line keeps failing, and wrap around when the list is exhausted. The budget is
-// bounded so a dead room cannot loop forever, and it is restored once the
-// stream actually plays again.
-const MAX_LIVE_AUTO_STEPS = 6
-const SAME_LINE_RETRIES = 2
-const LIVE_RETRY_DELAY_MS = 1200
-
-interface LineRef {
-  sourceIndex: number
-  episodeIndex: number
-}
-
-function nextLiveLine(
-  detail: CMSVideoDetail,
-  sourceIndex: number,
-  episodeIndex: number
-): LineRef | undefined {
-  const flat: LineRef[] = []
-  detail.playSources.forEach((item, si) => {
-    item.episodes.forEach((_episode, ei) => flat.push({ sourceIndex: si, episodeIndex: ei }))
-  })
-  if (flat.length === 0) return undefined
-  const current = flat.findIndex(
-    (item) => item.sourceIndex === sourceIndex && item.episodeIndex === episodeIndex
-  )
-  if (current < 0) return flat[0]
-  return flat[(current + 1) % flat.length]
+export function applyLiveRecoveryDecision(
+  decision: LiveRecoveryDecision,
+  onRetry: () => void,
+  onNavigate: (sourceIndex: number, episodeIndex: number) => void
+): void {
+  if (decision.action === 'retry') {
+    onRetry()
+  } else if (decision.action === 'switch') {
+    onNavigate(decision.line.sourceIndex, decision.line.episodeIndex)
+  }
 }
 
 export function PlayerView({
@@ -357,26 +344,28 @@ export function PlayerView({
 
   const scheduleLiveAdvance = useCallback(() => {
     if (!isHuya) return
-    if (autoStepRef.current >= MAX_LIVE_AUTO_STEPS) return
+    const decision = decideLiveRecovery({
+      detail,
+      sourceIndex: safeSourceIndex,
+      episodeIndex: safeEpisodeIndex,
+      sameLineFailures: lineFailuresRef.current,
+      consumedAutoSteps: autoStepRef.current
+    })
+    if (decision.action === 'stop') return
     // Measured Huya CDNs answer intermittently with 403, so re-resolving the same
     // line usually recovers; only move on after repeated failures on that line.
-    const retrySameLine = lineFailuresRef.current < SAME_LINE_RETRIES
-    const next = retrySameLine
-      ? { sourceIndex: safeSourceIndex, episodeIndex: safeEpisodeIndex }
-      : nextLiveLine(detail, safeSourceIndex, safeEpisodeIndex)
-    if (!next) return
     clearAdvanceTimer()
     advanceTimerRef.current = window.setTimeout(() => {
       advanceTimerRef.current = null
       autoStepRef.current += 1
       autoNavRef.current = true
-      lineFailuresRef.current = retrySameLine ? lineFailuresRef.current + 1 : 0
+      lineFailuresRef.current = decision.action === 'retry' ? lineFailuresRef.current + 1 : 0
       setAutoStep(autoStepRef.current)
-      if (retrySameLine) {
-        setRetryToken((value) => value + 1)
-      } else {
-        onNavigateRef.current(next.sourceIndex, next.episodeIndex)
-      }
+      applyLiveRecoveryDecision(
+        decision,
+        () => setRetryToken((value) => value + 1),
+        (sourceIndex, episodeIndex) => onNavigateRef.current(sourceIndex, episodeIndex)
+      )
     }, LIVE_RETRY_DELAY_MS)
   }, [isHuya, detail, safeSourceIndex, safeEpisodeIndex, clearAdvanceTimer])
 

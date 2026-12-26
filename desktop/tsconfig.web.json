@@ -31,6 +31,7 @@
     "tests/woggBrowseUi.test.ts",
     "tests/useBrowseContent.test.ts",
     "tests/browseEmptyState.test.ts",
-    "tests/runtimeSupportUi.test.ts"
+    "tests/runtimeSupportUi.test.ts",
+    "tests/liveRecovery.test.ts"
   ]
 }
