@@ -49,6 +49,7 @@ function makeSite(id: string, kind: 'appleCMSJSON' | 'jsSpider'): SiteView {
     ...source,
     compatibility: source.compatibility as SiteView['compatibility'],
     capabilities: deriveSourceCapabilities(source as never),
+    runtimeSupport: { supported: true },
     ...(kind === 'jsSpider' ? { spiderEnabled: true } : {})
   }
 }
@@ -147,6 +148,26 @@ describe('useBrowseContent category request failures', () => {
     expect(current.categoriesSupported).toBe(false)
     expect(current.categoriesError).toBeUndefined()
     expect(api.cmsCategories).not.toHaveBeenCalled()
+  })
+
+  it('does not browse a runtime-unsupported Python source even if previously enabled', async () => {
+    const unsupportedPython: SiteView = {
+      ...spiderSite,
+      compatibility: { kind: 'pythonSpider' },
+      capabilities: deriveSourceCapabilities({
+        searchable: true,
+        compatibility: { kind: 'pythonSpider' }
+      }, 'win32'),
+      runtimeSupport: { supported: false, reason: 'Python Spider 当前仅支持 macOS' },
+      spiderEnabled: true
+    }
+    await mount(unsupportedPython)
+
+    expect(current.categoriesSupported).toBe(false)
+    expect(current.latestSupported).toBe(false)
+    expect(api.cmsCategories).not.toHaveBeenCalled()
+    expect(api.cmsVideos).not.toHaveBeenCalled()
+    expect(api.cmsSearchScoped).not.toHaveBeenCalled()
   })
 })
 

@@ -48,6 +48,7 @@ const SORT_OPTIONS: Array<{ mode: SiteSortMode; label: string }> = [
 ]
 
 function siteStatusLabel(site: SiteView): string {
+  if (!site.runtimeSupport.supported) return site.runtimeSupport.reason ?? '当前平台不支持'
   switch (siteStatus(site)) {
     case 'ok':
       return '稳定'
@@ -56,6 +57,15 @@ function siteStatusLabel(site: SiteView): string {
     case 'unsupported':
       return '不支持'
   }
+}
+
+function siteBadgeText(site: SiteView): string {
+  if (!site.runtimeSupport.supported) {
+    return site.compatibility.kind === 'pythonSpider' ? '仅 macOS' : '当前平台不支持'
+  }
+  if (site.compatibility.kind === 'jsSpider' && !site.spiderEnabled) return 'JS 待启用'
+  if (site.compatibility.kind === 'pythonSpider' && !site.spiderEnabled) return 'Python 待启用'
+  return compatibilityBadgeText(site.compatibility)
 }
 
 export function SiteKindHelp({ site }: { site: Pick<SiteView, 'key' | 'name' | 'compatibility'> }): JSX.Element {
@@ -145,8 +155,8 @@ export function Sidebar({
         name: site.name,
         key: site.key,
         api: site.api,
-        isSupported: site.compatibility.kind !== 'unsupported',
-        status: siteStatus(site)
+        isSupported: site.compatibility.kind !== 'unsupported' && site.runtimeSupport.supported,
+        status: site.runtimeSupport.supported ? siteStatus(site) : 'unsupported'
       })),
     [bootstrap.sites]
   )
@@ -601,7 +611,7 @@ export function Sidebar({
                         <div className="site-row" key={site.id}>
                           <button
                             type="button"
-                            className={`site-item${active ? ' active' : ''}${site.compatibility.kind === 'unsupported' ? ' unsupported' : ''}`}
+                            className={`site-item${active ? ' active' : ''}${site.compatibility.kind === 'unsupported' || !site.runtimeSupport.supported ? ' unsupported' : ''}`}
                             onClick={() => onSelectSite(site.id)}
                             data-testid={`site-${site.key || site.name}`}
                             title={tooltip}
@@ -613,16 +623,13 @@ export function Sidebar({
                               title={siteStatusLabel(site)}
                               aria-label={siteStatusLabel(site)}
                             >
-                              {site.compatibility.kind === 'jsSpider' && !site.spiderEnabled
-                                ? 'JS 待启用'
-                                : site.compatibility.kind === 'pythonSpider' && !site.spiderEnabled
-                                  ? 'Python 待启用'
-                                  : compatibilityBadgeText(site.compatibility)}
+                              {siteBadgeText(site)}
                             </span>
                           </button>
                           <SiteKindHelp site={site} />
                           <div className="site-row-actions">
-                            {(site.compatibility.kind === 'jsSpider' || site.compatibility.kind === 'pythonSpider') && (
+                            {(site.compatibility.kind === 'jsSpider' || site.compatibility.kind === 'pythonSpider')
+                              && site.runtimeSupport.supported && (
                               <button
                                 type="button"
                                 className="site-action"

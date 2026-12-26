@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { CMSCategory } from '../src/core/cmsModels'
-import { deriveSourceCapabilities } from '../src/core/sourceCapabilities'
+import { deriveSourceCapabilities, deriveSourceRuntimeSupport } from '../src/core/sourceCapabilities'
 import type { ScopedSearchResult } from '../src/core/scopedSearch'
 import { BrowseView, type BrowseViewProps } from '../src/renderer/src/components/BrowseView'
 import type { SiteView } from '../src/shared/ipc'
@@ -24,6 +24,7 @@ function makeSite(kind: 'appleCMSJSON' | 'huyaLive' | 'jsSpider', searchable = t
     ...source,
     compatibility: source.compatibility as SiteView['compatibility'],
     capabilities: deriveSourceCapabilities(source as never),
+    runtimeSupport: deriveSourceRuntimeSupport(source, 'darwin'),
     ...(kind === 'jsSpider' ? { spiderEnabled: true } : {})
   }
 }

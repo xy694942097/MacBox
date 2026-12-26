@@ -37,6 +37,7 @@ import {
   createFetchHttpClient,
   defaultPlaybackPreferences,
   deriveSourceCapabilities,
+  deriveSourceRuntimeSupport,
   isSupportedSite,
   normalizeConfigAlias,
   normalizePlaybackHistory,
@@ -143,9 +144,14 @@ export class StateStore {
   private persistQueue: Promise<void> = Promise.resolve()
   private persistSequence = 0
   private readonly httpClientFactory: () => HttpClient
+  private readonly platform: NodeJS.Platform
 
-  constructor(httpClientFactory: () => HttpClient = createFetchHttpClient) {
+  constructor(
+    httpClientFactory: () => HttpClient = createFetchHttpClient,
+    platform: NodeJS.Platform = process.platform
+  ) {
     this.httpClientFactory = httpClientFactory
+    this.platform = platform
     const stateDirOverride = process.env.MACBOX_STATE_DIR
     this.stateDir = stateDirOverride
       ? path.resolve(stateDirOverride)
@@ -409,6 +415,10 @@ export class StateStore {
     if (!found || !requiresSpiderAuthorization(found.site.compatibility)) {
       throw new Error('只有需要逐源授权的 Spider 源可以设置启用状态')
     }
+    const runtimeSupport = deriveSourceRuntimeSupport(found.site, this.platform)
+    if (enabled && !runtimeSupport.supported) {
+      throw new Error(runtimeSupport.reason ?? '当前平台不支持此源')
+    }
     const current = this.getPreferences()
     const ids = current.enabledSpiderSiteIds.filter((id) => id !== siteId)
     if (enabled) ids.push(siteId)
@@ -437,7 +447,7 @@ export class StateStore {
         id: site.id,
         configId: site.configId,
         name: site.name,
-        searchAvailable: sourceOperationAvailable(
+        searchAvailable: site.runtimeSupport.supported && sourceOperationAvailable(
           site.capabilities.operations.search,
           site.spiderEnabled === true
         )
@@ -470,7 +480,8 @@ export class StateStore {
         name: site.name,
         key: site.key,
         api: site.api,
-        isSupported: site.compatibility.kind !== 'unsupported',
+        isSupported: site.compatibility.kind !== 'unsupported'
+          && deriveSourceRuntimeSupport(site, this.platform).supported,
         isSelectable: !requiresSpiderAuthorization(site.compatibility) || this.isSpiderEnabled(id)
       }
     })
@@ -538,7 +549,8 @@ export class StateStore {
         quickSearch: site.quickSearch,
         filterable: site.filterable,
         compatibility: site.compatibility,
-        capabilities: deriveSourceCapabilities(site)
+        capabilities: deriveSourceCapabilities(site, this.platform),
+        runtimeSupport: deriveSourceRuntimeSupport(site, this.platform)
       }
       if (site.type !== undefined) view.type = site.type
       if (requiresSpiderAuthorization(site.compatibility)) view.spiderEnabled = this.isSpiderEnabled(view.id)

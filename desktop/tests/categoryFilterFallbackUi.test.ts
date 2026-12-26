@@ -28,7 +28,8 @@ function renderBrowse(
     name: '测试源',
     api: 'https://cms.example.com/api/',
     ...source,
-    capabilities: deriveSourceCapabilities(source)
+    capabilities: deriveSourceCapabilities(source),
+    runtimeSupport: { supported: true }
   }
   return renderToStaticMarkup(createElement(BrowseView, {
     site,

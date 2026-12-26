@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SiteCompatibility } from '../src/core/tvbox'
 import {
   deriveSourceCapabilities,
+  deriveSourceRuntimeSupport,
   sourceOperationAvailable,
   type SourceCapabilityInput
 } from '../src/core/sourceCapabilities'
@@ -104,5 +105,26 @@ describe('per-site source capabilities', () => {
   it('does not treat an unavailable operation as supported even after authorization', () => {
     expect(sourceOperationAvailable('unsupported', true)).toBe(false)
     expect(sourceOperationAvailable('supported', false)).toBe(true)
+  })
+
+  it('limits Python Spider to macOS without changing JS or Android runtime support', () => {
+    expect(deriveSourceRuntimeSupport(site('pythonSpider'), 'win32')).toEqual({
+      supported: false,
+      reason: 'Python Spider 当前仅支持 macOS'
+    })
+    expect(deriveSourceCapabilities(site('pythonSpider'), 'win32').operations).toEqual({
+      categories: 'unsupported',
+      browse: 'unsupported',
+      search: 'unsupported',
+      detail: 'unsupported',
+      playback: 'unsupported'
+    })
+    expect(deriveSourceRuntimeSupport(site('pythonSpider'), 'linux')).toEqual({
+      supported: false,
+      reason: 'Python Spider 当前仅支持 macOS'
+    })
+    expect(deriveSourceRuntimeSupport(site('pythonSpider'), 'darwin')).toEqual({ supported: true })
+    expect(deriveSourceRuntimeSupport(site('jsSpider'), 'win32')).toEqual({ supported: true })
+    expect(deriveSourceRuntimeSupport(site('androidSpider'), 'win32')).toEqual({ supported: true })
   })
 })

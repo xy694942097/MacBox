@@ -99,6 +99,14 @@ export function BrowseView({
     page.failures.length > 0 && page.failures.length < page.searchedRepositoryCount
       ? `${page.failures.length} / ${page.searchedRepositoryCount} 个源搜索失败，已显示其他源的结果。`
       : undefined
+  if (!site.runtimeSupport.supported) {
+    return (
+      <div className="banner error" data-testid="runtime-unsupported-banner">
+        <strong>当前平台不支持：{site.name}</strong>
+        <div className="banner-line">{site.runtimeSupport.reason ?? '此源无法在当前平台运行'}</div>
+      </div>
+    )
+  }
   if (requiresSpiderAuthorization(site.compatibility) && site.spiderEnabled !== true && !isSearch) {
     return (
       <div className="banner warn" data-testid="spider-enable-banner">
